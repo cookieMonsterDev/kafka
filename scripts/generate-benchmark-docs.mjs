@@ -3,14 +3,13 @@
 // (`benchmarks/results/raw/<session>/`) in two steps that always run together:
 //
 //   1. With session directories: builds one dataset (the numbers the page shows, the provenance of each
-//      one, and the workload the session ran) and stores it in
-//      `packages/docs/src/data/benchmarks/comparison.json` under the session's payload. Datasets of the
-//      other payload are kept, so the 1 KiB and 100 B results can be re-measured separately. Without
+//      one, and the workload the session ran) and stores the 1 KiB dataset in
+//      `packages/docs/src/data/benchmarks/comparison.json`. Without
 //      session directories, the committed JSON is reused, so a layout change needs no session data.
 //   2. Writes the whole page, `packages/docs/src/content/docs/core/reference/benchmarks.md`: the setup
 //      (payloads, record counts, wire settings, environment), then one ```chart block (ApexCharts options
-//      as JSON, rendered by `packages/docs/src/lib/rehype-chart.ts`) and one table per entry in `CHARTS`,
-//      with both payloads side by side, and last the install-size table, which compares nothing. Change
+//      as JSON, rendered by `packages/docs/src/lib/rehype-chart.ts`) and one table per measured entry in
+//      `CHARTS`, and last the install-size table, which compares nothing. Change
 //      the page here, not in the Markdown file.
 //
 // Usage:
@@ -40,6 +39,8 @@ const DATA_PATH = join(ROOT, 'packages/docs/src/data/benchmarks/comparison.json'
 const PAGE_PATH = join(ROOT, 'packages/docs/src/content/docs/core/reference/benchmarks.md');
 const BENCHMARKS_MANIFEST_PATH = join(ROOT, 'benchmarks/package.json');
 const BENCHMARKS_README_URL = 'https://github.com/cookieMonsterDev/kafka/blob/develop/benchmarks/README.md';
+const ADAPTER_OPTIONS_URL =
+  'https://github.com/cookieMonsterDev/kafka/blob/develop/benchmarks/client/adapters/option-mapping.md';
 const COMPATIBILITY_PAGE_URL = '../compatibility/';
 
 /**
@@ -56,12 +57,8 @@ const CLIENT_COVERAGE = `kafka-core implements KIP-848 consumer groups, KIP-932 
 const NEW_ISSUE_URL = 'https://github.com/cookieMonsterDev/kafka/issues/new/choose';
 const SCHEMA_VERSION = 4;
 
-/** Payloads in page order: the headline first. `id` is the runner's `--payload` value. */
-const PAYLOADS = [
-  { id: 'medium', label: '1 KiB', role: 'Headline' },
-  { id: 'small', label: '100 B', role: 'Per-record overhead stress test' },
-];
-const [HEADLINE_PAYLOAD, STRESS_PAYLOAD] = PAYLOADS;
+/** The docs page uses the runner's default payload. */
+const DOCS_PAYLOAD = { id: 'medium', label: '1 KiB' };
 
 const CLIENTS = [
   { id: 'kafka-core', label: 'kafka-core', packageName: '@cookiemonsterdev/kafka-core' },
@@ -128,6 +125,28 @@ const CHARTS = [
       'Up to 256 concurrent single-record `send()` calls with linger 5 ms. This favours clients that merge separate calls into one batch, as kafka-core does.',
   },
   {
+    id: 'concurrent-sends-gzip',
+    section: 'Produce',
+    heading: 'Concurrent sends with gzip',
+    name: 'Concurrent sends with gzip',
+    scenario: 'P4',
+    profile: 'normalized',
+    metric: 'recordsPerSecond',
+    better: 'higher',
+    description: 'Concurrent single-record sends with gzip compression.',
+  },
+  {
+    id: 'concurrent-sends-idempotent',
+    section: 'Produce',
+    heading: 'Idempotent concurrent sends',
+    name: 'Idempotent concurrent sends',
+    scenario: 'P5',
+    profile: 'normalized',
+    metric: 'recordsPerSecond',
+    better: 'higher',
+    description: 'Concurrent single-record sends with idempotence and acks all.',
+  },
+  {
     id: 'consume-per-message',
     section: 'Consume',
     heading: 'Per message',
@@ -136,8 +155,7 @@ const CHARTS = [
     profile: 'normalized',
     metric: 'recordsPerSecond',
     better: 'higher',
-    description:
-      'Reads 2,000,000 preloaded records with a per-record handler and the same fetch settings for every client.',
+    description: 'Reads preloaded records with a per-record handler and the same fetch settings for every client.',
   },
   {
     id: 'consume-per-message-defaults',
@@ -160,6 +178,28 @@ const CHARTS = [
     metric: 'recordsPerSecond',
     better: 'higher',
     description: "The same read through each client's batch API. Platformatic has none, so its adapter emulates one.",
+  },
+  {
+    id: 'consume-gzip',
+    section: 'Consume',
+    heading: 'Per message with gzip',
+    name: 'Consume (per message with gzip)',
+    scenario: 'C3',
+    profile: 'normalized',
+    metric: 'recordsPerSecond',
+    better: 'higher',
+    description: 'Reads preloaded gzip-compressed record batches through a per-record handler.',
+  },
+  {
+    id: 'consume-commit',
+    section: 'Consume',
+    heading: 'Per message with offset commits',
+    name: 'Consume (per message with offset commits)',
+    scenario: 'C4',
+    profile: 'normalized',
+    metric: 'recordsPerSecond',
+    better: 'higher',
+    description: 'Reads through a per-record handler and waits for an offset commit every 1,000 records.',
   },
   {
     id: 'latency-median',
@@ -267,6 +307,9 @@ function describeSession({ summary, runtimeVersions }) {
     payload: manifest.payload,
     countScale: manifest.countScale,
     repetitions: manifest.repetitions,
+    plannedRuns: manifest.plannedRuns,
+    passedRuns: summary.cells.reduce((total, cell) => total + cell.passedRuns, 0),
+    failedRuns: summary.failures.length,
     startedAt: manifest.startedAt,
     finishedAt: manifest.finishedAt,
     scenarios: manifest.scenarios,
@@ -452,7 +495,14 @@ function medianElapsedSeconds(session, scenario, clientIds) {
 
 function countsOf(spec) {
   const { messageCount, warmupCount, rateMessagesPerSecond, durationMs } = spec;
-  return { messageCount, warmupCount, rateMessagesPerSecond, durationMs };
+  const consumePasses = spec.consumePasses ?? 1;
+  return {
+    messageCount,
+    warmupCount,
+    rateMessagesPerSecond,
+    durationMs,
+    ...(consumePasses > 1 ? { consumePasses } : {}),
+  };
 }
 
 /**
@@ -594,10 +644,6 @@ function runtimeLabel(runtimeId) {
   return RUNTIMES.find((runtime) => runtime.id === runtimeId).label;
 }
 
-function payloadLabel(payloadId) {
-  return PAYLOADS.find((payload) => payload.id === payloadId).label;
-}
-
 function formatBytesAsGiB(bytes) {
   return `${trimZeros((bytes / 1024 ** 3).toFixed(1))} GiB`;
 }
@@ -644,7 +690,7 @@ function chartTitle(chart) {
 
 /** The stored datasets in page order, headline payload first. */
 function orderedDatasets(comparison) {
-  return PAYLOADS.map((payload) => comparison.datasets[payload.id]).filter((dataset) => dataset !== undefined);
+  return [comparison.datasets[DOCS_PAYLOAD.id]];
 }
 
 function chartData(chart, dataset) {
@@ -653,7 +699,7 @@ function chartData(chart, dataset) {
 
 /** Whether the dataset has anything to show for the chart: a value, or runs that failed. */
 function hasResults(chart, dataset) {
-  return chartData(chart, dataset).cells.some((cell) => isMeasured(cell) || cell.status === 'failed');
+  return chartData(chart, dataset)?.cells.some((cell) => isMeasured(cell) || cell.status === 'failed') ?? false;
 }
 
 /** Rows of one chart, grouped by runtime. */
@@ -697,9 +743,7 @@ function bestPerGroupText(chart, dataset) {
 /** Kept under about 50 characters so it fits a 320 px wide chart; caveats live on the page. */
 function chartSubtitle(chart, dataset) {
   const rows = chartGroups(chart, dataset).flatMap((group) => group.rows);
-  const parts = [
-    `Draft. ${payloadLabel(dataset.payload)} values, median of ${dataset.sessions.competitors.repetitions} runs.`,
-  ];
+  const parts = [`Draft. ${DOCS_PAYLOAD.label} values, median of ${dataset.sessions.competitors.repetitions} runs.`];
   if (rows.some((row) => isEarlierCoreBuild(row, dataset))) parts.push('kafka-core: earlier build.');
   return parts.join(' ');
 }
@@ -730,7 +774,7 @@ function chartBlock(chart, dataset) {
   }));
   const bestLabel = chart.better === 'higher' ? 'Highest' : 'Lowest';
   const largestValue = Math.max(...series.flatMap((entry) => entry.data).filter((value) => value !== null));
-  const subject = `${chart.name.toLowerCase()} with ${payloadLabel(dataset.payload)} values by runtime and client`;
+  const subject = `${chart.name.toLowerCase()} with ${DOCS_PAYLOAD.label} values by runtime and client`;
   const options = {
     description: `Bar chart of ${subject}, ${chart.better} is better. ${bestLabel}: ${bestPerGroupText(chart, dataset)}. The table below lists every value.`,
     chart: { type: 'bar', height: 420 },
@@ -752,39 +796,35 @@ function resultCells(cell, metric) {
   if (cell === undefined || cell.status === 'not-measured') return ['not measured', '—'];
   if (cell.status === 'unsupported') return ['not supported', '—'];
   if (cell.status === 'failed') return [`all ${cell.runs} runs failed`, '—'];
+  const median = formatTableValue(cell.median, metric);
   return [
-    formatTableValue(cell.median, metric),
+    cell.status === 'partial' ? `${median} (${cell.passedRuns}/${cell.runs} passed)` : median,
     `${formatTableValue(cell.min, metric)}–${formatTableValue(cell.max, metric)}`,
   ];
 }
 
-/** Every value of the chart, with one median and range column pair per payload that has results. */
-function chartTable(chart, datasets) {
+/** Every value of the chart, with a median and range for each client and runtime. */
+function chartTable(chart, dataset) {
   const metric = METRICS[chart.metric];
-  const header = ['Runtime', 'Client'];
-  for (const dataset of datasets) {
-    const label = payloadLabel(dataset.payload);
-    header.push(`${label} median (${metric.unit})`, `${label} min–max`);
-  }
+  const header = ['Runtime', 'Client', `Median (${metric.unit})`, 'Min–max'];
+  const { cells } = chartData(chart, dataset);
   const rows = RUNTIMES.flatMap((runtime) =>
     CLIENTS.map((client) => [
       runtimeLabel(runtime.id),
       client.label,
-      ...datasets.flatMap((dataset) =>
-        resultCells(
-          chartData(chart, dataset).cells.find((cell) => cell.runtime === runtime.id && cell.client === client.id),
-          chart.metric,
-        ),
+      ...resultCells(
+        cells.find((cell) => cell.runtime === runtime.id && cell.client === client.id),
+        chart.metric,
       ),
     ]),
   );
   return markdownTable(header, rows);
 }
 
-function chartSection(chart, comparison) {
-  const datasets = orderedDatasets(comparison).filter((dataset) => hasResults(chart, dataset));
-  if (datasets.length === 0) return ['Not measured in the published sessions yet.'];
-  return [chartBlock(chart, datasets[0]), '', chartTable(chart, datasets)];
+function chartSection(chart, dataset) {
+  if (!hasResults(chart, dataset)) return ['No results for this scenario in the displayed session.'];
+  const hasMeasurements = chartData(chart, dataset).cells.some(isMeasured);
+  return [...(hasMeasurements ? [chartBlock(chart, dataset), ''] : []), chartTable(chart, dataset)];
 }
 
 function formatMegabytes(bytes) {
@@ -817,7 +857,7 @@ function installSizeText(comparison) {
   const dataset = orderedDatasets(comparison).find((entry) =>
     entry.footprints.some((footprint) => footprint.status === 'ok'),
   );
-  if (dataset === undefined) return [...lines, 'Not measured in the published sessions yet.'];
+  if (dataset === undefined) return [...lines, 'The displayed session did not measure install size.'];
   // Split rows show their totals too, so the total columns have a value for every measured client.
   const hasTotals = hasUnsplitFootprint(dataset.footprints);
   const header = [
@@ -858,73 +898,89 @@ function listText(items) {
   return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
-function introText(comparison) {
+function introText() {
   const competitorsText = listText(
     CLIENTS.filter((client) => client.id !== CORE_CLIENT_ID).map((client) => `\`${client.packageName}\``),
   );
   const runtimesText = listText(RUNTIMES.map((runtime) => runtime.label));
-  const isEveryPayloadPublished = orderedDatasets(comparison).length === PAYLOADS.length;
-  const lines = [
-    `How \`@cookiemonsterdev/kafka-core\` compares with ${competitorsText} on ${runtimesText}. The headline workload sends ${HEADLINE_PAYLOAD.label} values with a key and headers. A second workload with ${STRESS_PAYLOAD.label} values is a stress test of per-record client overhead.${isEveryPayloadPublished ? ' Each table shows both side by side.' : ''}`,
+  return `How \`@cookiemonsterdev/kafka-core\` compares with ${competitorsText} on ${runtimesText} using 1 KiB message values. The benchmarks use a single Kafka broker and controlled workloads to measure throughput, latency, startup time and peak client memory.`;
+}
+
+function platformaticComparisonText(dataset) {
+  const chartIds = [
+    'batched-send',
+    'consume-per-message',
+    'consume-batch',
+    'consume-gzip',
+    'latency-p99',
+    'memory-batched-send',
+    'memory-consume-per-message',
+    'memory-consume-batch',
   ];
-  if (!isEveryPayloadPublished) {
-    const missing = PAYLOADS.filter((payload) => comparison.datasets[payload.id] === undefined);
-    const shown = orderedDatasets(comparison).map((dataset) => payloadLabel(dataset.payload));
-    lines.push(
-      '',
-      `**${listText(missing.map((payload) => payload.label))} results are not published yet.** Until they are, the tables have only ${listText(shown)} columns, and every chart shows ${listText(shown)} values and says so in its subtitle.`,
-    );
+  const rows = [];
+  for (const id of chartIds) {
+    const chart = CHARTS.find((entry) => entry.id === id);
+    if (!hasResults(chart, dataset)) continue;
+    const rule = comparisonRule(chart, dataset);
+    const results = chartGroups(chart, dataset).map(({ rows: cells }) => {
+      const core = cells.find((cell) => cell.client === CORE_CLIENT_ID);
+      const platformatic = cells.find((cell) => cell.client === 'platformatic');
+      if (core?.status !== 'ok' || platformatic?.status !== 'ok') return 'Incomplete';
+      const leader = findClearBest([core, platformatic], rule);
+      if (leader === null) return 'Inconclusive';
+      const other = leader === core ? platformatic : core;
+      const difference = Math.abs(leader.median / other.median - 1) * 100;
+      return `${clientLabel(leader.client)} ${trimZeros(difference.toFixed(1))}% ${rule.isLowerBetter ? 'lower' : 'higher'}`;
+    });
+    rows.push([chart.name, ...results]);
   }
-  return lines;
+  return [
+    '## Kafka-core and Platformatic',
+    '',
+    'These head-to-head results compare the median of each client’s normalized runs. The percentage is relative to the other client. Overlapping ranges, high variability or a difference within the noise floor make a result inconclusive.',
+    ...(!dataset.charts.some((chart) => chart.noiseFloor > 0)
+      ? [
+          '',
+          'This draft session used run-to-run variability to screen differences. The A/A noise floor was uncalibrated.',
+        ]
+      : []),
+    '',
+    markdownTable(['Metric', ...RUNTIMES.map(({ label }) => label)], rows),
+    '',
+    'Kafka-core supports [share groups](../../guides/share-consumers/) and powers two tools in the same project. Use the [Kafka CLI](../../../cli/start/introduction/) for administration from the terminal and [Kafka Studio](../../../studio/start/introduction/) to inspect topics, messages and consumer groups in a local web UI.',
+  ];
 }
 
 const CAVEATS = [
-  `The ${STRESS_PAYLOAD.label} results stress per-record client overhead: with little data per record, they rank clients mostly by the work each does per record. The ${HEADLINE_PAYLOAD.label} results are the headline.`,
   'Only kafka-core verifies record-batch CRCs while consuming, so it does extra work in the consume and latency results.',
   'Concurrent sends favour clients that merge separate `send()` calls into one batch, as kafka-core does. Batched send is the fairer produce comparison.',
   "Confluent's client runs on Node.js 24 only. Its consume runs can run out of memory under the 2 GiB limit: a median covers the runs that finished, and a cell where every run failed has no value.",
-  'All results come from one machine. Treat small differences as inconclusive.',
+  'All results come from one machine with a single broker. Workloads on other hardware or multi-broker clusters can behave differently.',
   `A chart names the highest or lowest client on a runtime only when that client's runs separate from each other client's beyond noise: neither client's runs are noisy, their min–max ranges do not overlap, and their medians differ by more than the noise floor. Otherwise it says there is no clear highest or lowest. The [comparison rule](${BENCHMARKS_README_URL}#comparison-rule) has the details.`,
 ];
 
 /** One column per stored dataset, headline payload first. */
 function payloadColumns(datasets) {
-  return datasets.map((dataset) => payloadLabel(dataset.payload));
+  return datasets.map(() => DOCS_PAYLOAD.label);
 }
 
 function payloadText() {
-  const shapeRows = PAYLOADS.map((payload) => {
-    const shape = payloadShapes[payload.id];
-    const headers = shape.headerCount === 0 ? 'none' : `${shape.headerCount}, ${headerValueBytes} B values`;
-    return [payload.label, payload.role, `${shape.keyBytes} B`, `${formatCount(shape.valueBytes)} B`, headers];
-  });
-  const examples = PAYLOADS.flatMap((payload, index) => {
-    const [record] = createRecordPool(payload.id, payloadSeed, 1);
-    const value = record.value.toString('latin1');
-    const headers =
-      record.headers === undefined
-        ? 'none'
-        : Object.entries(record.headers)
-            .map(([name, headerValue]) => `${name}=${headerValue.toString('latin1')}`)
-            .join(', ');
-    return [
-      ...(index === 0 ? [] : ['']),
-      `${payload.label} payload`,
-      `  key:     ${record.key.toString('latin1')}`,
-      `  value:   ${value.slice(0, 32)}… (${formatCount(value.length)} bytes)`,
-      `  headers: ${headers}`,
-    ];
-  });
+  const { keyBytes, valueBytes, headerCount } = payloadShapes[DOCS_PAYLOAD.id];
+  const [record] = createRecordPool(DOCS_PAYLOAD.id, payloadSeed, 1);
+  const value = record.value.toString('latin1');
+  const headers = Object.entries(record.headers)
+    .map(([name, headerValue]) => `${name}=${headerValue.toString('latin1')}`)
+    .join(', ');
   return [
-    '### Payloads',
+    '### Message payload',
     '',
-    markdownTable(['Payload', 'Role', 'Key', 'Value', 'Headers'], shapeRows),
+    `Produce scenarios send a ${keyBytes} B key, a ${formatCount(valueBytes)} B value and ${headerCount} headers with ${headerValueBytes} B values. The fixed seed gives every client the same bytes. Consume topics are seeded with values only using Kafka's \`kafka-producer-perf-test.sh\`.`,
     '',
-    `Records come from a fixed seed, so every client sends the same bytes in every session. Produce scenarios send the key, value and headers. Consume topics are seeded by Kafka's own \`kafka-producer-perf-test.sh\` with values only. The first record of each pool:`,
-    '',
-    '```text',
-    ...examples,
-    '```',
+    '\`\`\`text',
+    `key:     ${record.key.toString('latin1')}`,
+    `value:   ${value.slice(0, 32)}… (${formatCount(value.length)} bytes)`,
+    `headers: ${headers}`,
+    '\`\`\`',
   ];
 }
 
@@ -942,15 +998,16 @@ function workloadScenarios(datasets) {
 function countCells(entry) {
   if (entry === undefined) return ['not run', '—', '—'];
   const { kind } = scenarioDefinitions[entry.scenario];
+  const passes = entry.consumePasses ?? 1;
   const records =
     kind === 'e2e'
       ? `${formatCount(entry.rateMessagesPerSecond)}/s for ${trimZeros((entry.durationMs / 1000).toFixed(1))} s`
-      : formatCount(entry.messageCount);
+      : formatCount(entry.messageCount * passes);
   const measured =
     entry.measuredSeconds === null
       ? '—'
       : `${entry.measuredSeconds.fastest.toFixed(1)}–${entry.measuredSeconds.slowest.toFixed(1)} s`;
-  return [records, formatCount(entry.warmupCount), measured];
+  return [records, formatCount(entry.warmupCount * passes), measured];
 }
 
 function recordCountsText(datasets) {
@@ -963,10 +1020,20 @@ function recordCountsText(datasets) {
     ...datasets.flatMap((dataset) => countCells(dataset.workload.find((entry) => entry.scenario === scenario))),
   ]);
   const partitions = [...new Set(datasets.flatMap((dataset) => dataset.workload.map((entry) => entry.partitions)))];
+  const repeatedReads = datasets.flatMap((dataset) => {
+    const passes = [...new Set(dataset.workload.map((entry) => entry.consumePasses).filter((count) => count > 1))];
+    return passes.map((count) => `${DOCS_PAYLOAD.label} values use ${count} passes`);
+  });
   return [
     '### Record counts',
     '',
     `Each run sends or reads its warm-up records first and measures only the rest. Measured time is the median time of the fastest and of the slowest client and runtime under the normalized profile; E1 instead runs for its fixed duration, and L1 times one record from process start. Every run gets a fresh topic with ${listText(partitions.map(String))} partitions, deleted before the next run starts.`,
+    ...(repeatedReads.length === 0
+      ? []
+      : [
+          '',
+          `Full-tier consume runs replay the seeded topic using a fresh consumer group for each pass (${repeatedReads.join(', ')}). The table sums the planned record counts and the observed measurement windows across passes. A batch that crosses the warm-up boundary counts toward warm-up.`,
+        ]),
     '',
     markdownTable(header, rows),
   ];
@@ -978,7 +1045,7 @@ function scenarioWire(datasets, scenario) {
     .map((dataset) => dataset.workload.find((entry) => entry.scenario === scenario)?.wire)
     .filter((wire) => wire !== undefined);
   if (new Set(wires.map((wire) => JSON.stringify(wire))).size > 1) {
-    throw new Error(`The published datasets ran ${scenario} with different wire settings; re-measure them together`);
+    throw new Error(`The sessions ran ${scenario} with different wire settings; re-measure them together`);
   }
   return wires[0];
 }
@@ -1028,7 +1095,7 @@ function wireSettingsText(datasets) {
   return [
     '### Wire settings',
     '',
-    'The normalized profile pins these settings for every client; each adapter maps them to its own options. The library-defaults chart sets only brokers, client id and group id.',
+    `The normalized profile requests these wire settings. Each adapter applies the settings its client supports. See the [adapter option mapping](${ADAPTER_OPTIONS_URL}) for exceptions, including Platformatic's one in-flight request limit for idempotent sends. The library-defaults chart sets only brokers, client id and group id.`,
     '',
     markdownTable(
       ['Scenario', 'Produce calls', 'Acks', 'Linger', 'Batch size', 'Max in-flight', 'Compression', 'Idempotent'],
@@ -1054,6 +1121,13 @@ function environmentText(datasets) {
     ['Session', sessionCellText],
     ['Date', (dataset) => dataset.sessions.competitors.startedAt.slice(0, 10)],
     ['Repetitions', (dataset) => `${dataset.sessions.competitors.repetitions}, interleaved`],
+    [
+      'Run verification',
+      ({ sessions: { competitors } }) =>
+        competitors.plannedRuns === undefined
+          ? '—'
+          : `${competitors.passedRuns} of ${competitors.plannedRuns} scheduled runs passed, ${competitors.failedRuns} failed`,
+    ],
     [
       'Clients',
       ({ sessions }) =>
@@ -1107,32 +1181,31 @@ function environmentText(datasets) {
   ];
 }
 
-function reproduceText(comparison) {
-  const lines = [
+function reproduceText(dataset) {
+  const { seed, tier } = dataset.sessions.competitors;
+  return [
     '## How to reproduce',
     '',
-    'From the repository root, with Docker running, run one session per payload. Regenerating the page from a session replaces only the results of its payload. A seed repeats the run order of the published session; record counts come from the current runner, so they can differ from the published ones listed under [Record counts](#record-counts).',
-  ];
-  for (const payload of PAYLOADS) {
-    const seed = comparison.datasets[payload.id]?.sessions.competitors.seed;
-    lines.push(
-      '',
-      `### ${payload.label} values`,
-      '',
-      '```sh',
-      `pnpm benchmarks:run --tier standard --payload ${payload.id}${seed === undefined ? '' : ` --seed ${seed}`}`,
-      'pnpm docs:benchmarks --competitors benchmarks/results/raw/<session> --core benchmarks/results/raw/<session>',
-      '```',
-    );
-  }
-  lines.push(
+    'Run from the repository root with Docker running. The command pins the measured kafka-core commit, and the seed repeats the run order for the same set of supported clients. Message counts come from the current runner.',
+    '',
+    '\`\`\`sh',
+    `pnpm benchmarks:run --tier ${tier} --payload ${DOCS_PAYLOAD.id} --seed ${seed} --core-ref ${dataset.sessions.core.coreSha}`,
+    '\`\`\`',
+    '',
+    'On macOS, prefix the benchmark command with \`caffeinate -is\` while connected to AC power to keep the Mac awake.',
+    '',
+    'To regenerate the page, replace \`SESSION_ID\` with the session directory name printed by the runner.',
+    '',
+    '\`\`\`sh',
+    'session_dir="benchmarks/results/raw/SESSION_ID"',
+    'pnpm docs:benchmarks --competitors "$session_dir" --core "$session_dir"',
+    '\`\`\`',
     '',
     '### Results from other hardware',
     '',
-    `Results hold as ratios on the machine that produced them. To contribute results from another machine, run \`pnpm benchmarks:doctor\` and fix what it reports, run both sessions above, then [open an issue](${NEW_ISSUE_URL}) with each session's \`summary.json\` and \`report.md\` from \`benchmarks/results/raw/<session>/\`. Do not edit this page: it is generated.`,
+    `To contribute results from another machine, run \`pnpm benchmarks:doctor\` and fix what it reports. Run the benchmark above, then [open an issue](${NEW_ISSUE_URL}) with the session's \`summary.json\` and \`report.md\` from \`benchmarks/results/raw/<session>/\`.`,
     '',
-  );
-  return lines;
+  ];
 }
 
 function renderPage(comparison) {
@@ -1140,18 +1213,20 @@ function renderPage(comparison) {
   const lines = [
     '---',
     'title: Benchmarks',
-    "description: Draft comparison of kafka-core with @platformatic/kafka, KafkaJS and Confluent's client on Node.js and Bun",
+    "description: Throughput, latency and memory benchmarks for kafka-core, Platformatic, KafkaJS and Confluent's client on Node.js and Bun using 1 KiB message values",
     'order: 12',
     'section: reference',
     '---',
     '',
     '<!-- Generated by scripts/generate-benchmark-docs.mjs. Edit the script, not this file. -->',
     '',
-    ...introText(comparison),
+    introText(),
     '',
     '## Read this first',
     '',
     ...CAVEATS.map((caveat) => `- ${caveat}`),
+    '',
+    ...platformaticComparisonText(datasets[0]),
     '',
     '## Setup',
     '',
@@ -1165,14 +1240,15 @@ function renderPage(comparison) {
   ];
   let currentSection = null;
   for (const chart of CHARTS) {
+    if (!datasets.some((dataset) => dataset.workload.some((entry) => entry.scenario === chart.scenario))) continue;
     if (chart.section !== currentSection) {
       currentSection = chart.section;
       lines.push('', `## ${chart.section}`);
     }
     if (chart.heading !== undefined) lines.push('', `### ${chart.heading}`);
-    lines.push('', chart.description, '', ...chartSection(chart, comparison));
+    lines.push('', chart.description, '', ...chartSection(chart, datasets[0]));
   }
-  lines.push('', ...installSizeText(comparison), '', ...reproduceText(comparison));
+  lines.push('', ...installSizeText(comparison), '', ...reproduceText(datasets[0]));
   return lines.join('\n');
 }
 
@@ -1251,21 +1327,19 @@ function expectedOutputs(options) {
       core: load(options.core),
       coreFallback: load(options['core-fallback'] ?? options.competitors),
     });
-    datasets[dataset.payload] = dataset;
+    if (dataset.payload !== DOCS_PAYLOAD.id) {
+      throw new Error(`The docs page requires a ${DOCS_PAYLOAD.label} session (payload ${DOCS_PAYLOAD.id}).`);
+    }
+    datasets[DOCS_PAYLOAD.id] = dataset;
   }
-  if (Object.keys(datasets).length === 0) {
+  if (datasets[DOCS_PAYLOAD.id] === undefined) {
     throw new Error(`${DATA_PATH} holds no results; pass --competitors and --core session directories.`);
   }
   const comparison = {
     schemaVersion: SCHEMA_VERSION,
     status: 'draft',
     generator: 'scripts/generate-benchmark-docs.mjs',
-    datasets: Object.fromEntries(
-      PAYLOADS.filter((payload) => datasets[payload.id] !== undefined).map((payload) => [
-        payload.id,
-        datasets[payload.id],
-      ]),
-    ),
+    datasets: { [DOCS_PAYLOAD.id]: datasets[DOCS_PAYLOAD.id] },
   };
   return new Map([
     [DATA_PATH, `${formatJson(comparison)}\n`],

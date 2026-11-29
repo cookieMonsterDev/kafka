@@ -147,8 +147,8 @@ client overhead, where differences between clients come mostly from the work eac
 
 ¹ P3, and P4 and P5 built on it, are structurally biased. Each of the 256 workers awaits its own single-record
 `send()`, so the result shows whether and when a client merges records from separate calls, not protocol speed.
-kafkajs and Platformatic send one request per call, librdkafka waits out `linger.ms` for each partition batch, and
-kafka-core flushes once its buffered bytes across all partitions reach `batchSize`
+kafkajs sends one request per call, librdkafka waits out `linger.ms` for each partition batch, and kafka-core and
+Platformatic flush once their buffered bytes across all partitions reach `batchSize`
 ([option mapping](client/adapters/option-mapping.md#kafka-core)). Use P2 as the headline produce comparison; the
 report repeats this note under each of these scenarios.
 

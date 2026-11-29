@@ -11,7 +11,7 @@ import { runHooks } from '../utils/run-hooks';
 import type { IdempotenceLedger } from './idempotence-ledger';
 import { mergeTopicMessages } from './merge-topic-messages';
 import { createNodeLatencyTracker, type NodeLatencyTracker } from './node-latency-tracker';
-import { createRecordAccumulator } from './record-accumulator';
+import { createRecordAccumulator, type ProduceCall } from './record-accumulator';
 import { createSendMessages, type OpenTransaction } from './send-messages';
 import type {
   CustomPartitioner,
@@ -212,10 +212,12 @@ export function createMessageProducer({
     validateConnectionStatus();
 
     const versions = cluster.brokerPool.versions;
-    const hasHeaders = topicMessages.some(({ messages }) =>
-      messages.some((message) => message.headers != null && Object.keys(message.headers).length > 0),
-    );
-    if (hasHeaders && (versions == null || !supportsHeaders(versions))) {
+    if (
+      (versions == null || !supportsHeaders(versions)) &&
+      topicMessages.some(({ messages }) =>
+        messages.some((message) => message.headers != null && Object.keys(message.headers).length > 0),
+      )
+    ) {
       throw new KafkaNonRetriableError('Message headers require Produce API version 3 or higher (Kafka 0.11+)');
     }
 
@@ -228,45 +230,38 @@ export function createMessageProducer({
     return totalBytes;
   }
 
-  async function sendBatch({
-    acks,
-    timeout,
-    compression,
-    compressionLevel,
-    topicMessages = [],
-    signal,
-  }: ProducerBatch & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
-    const resolvedAcks = acks ?? defaultAcks ?? DEFAULT_ACKS;
-    const resolvedTimeout = timeout ?? DEFAULT_TIMEOUT;
-    const resolvedCompression = compression ?? defaultCompression;
-    const resolvedCompressionLevel = compressionLevel ?? defaultCompressionLevel;
+  function sendBatch(batch: ProducerBatch & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
+    try {
+      const { acks, timeout, compression, compressionLevel, topicMessages = [], signal } = batch;
+      const resolvedAcks = acks ?? defaultAcks ?? DEFAULT_ACKS;
+      const resolvedTimeout = timeout ?? DEFAULT_TIMEOUT;
+      const resolvedCompression = compression ?? defaultCompression;
+      const resolvedCompressionLevel = compressionLevel ?? defaultCompressionLevel;
+      const bytes = validateBatch(topicMessages, resolvedAcks, resolvedCompression);
+      const call = {
+        topicMessages: mergeTopicMessages(topicMessages),
+        acks: resolvedAcks,
+        timeout: resolvedTimeout,
+        compression: resolvedCompression,
+        compressionLevel: resolvedCompressionLevel,
+        bytes,
+      };
+      if (hooks?.onSend?.length || hooks?.onAck?.length) return sendWithHooks(call, signal);
+      return rejectOnAbort(accumulator.append(call), signal);
+    } catch (error) {
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- keep the async send contract
+      return Promise.reject(error);
+    }
+  }
 
-    const totalBytes = validateBatch(topicMessages, resolvedAcks, resolvedCompression);
-    const mergedTopicMessages = mergeTopicMessages(topicMessages);
-
-    // `runHooks` is async, so awaiting it always costs a microtask tick even when there is
-    // nothing to run. Guard on hooks being configured so a hookless producer keeps the exact
-    // same synchronous-until-dispatch/enqueue timing as before this feature existed.
-    const hookEvent = {
-      topicMessages: mergedTopicMessages,
-      acks: resolvedAcks,
-      timeout: resolvedTimeout,
-      compression: resolvedCompression,
-    };
+  async function sendWithHooks(call: ProduceCall, signal: AbortSignal | undefined): Promise<RecordMetadata[]> {
+    const { topicMessages, acks, timeout, compression } = call;
+    const hookEvent = { topicMessages, acks, timeout, compression };
     if (hooks?.onSend?.length) {
       await runHooks(hooks.onSend, hookEvent, 'onSend', logger);
     }
 
-    const produce = accumulator.append({
-      topicMessages: mergedTopicMessages,
-      acks: resolvedAcks,
-      timeout: resolvedTimeout,
-      compression: resolvedCompression,
-      compressionLevel: resolvedCompressionLevel,
-      bytes: totalBytes,
-    });
-
-    const settled = rejectOnAbort(produce, signal);
+    const settled = rejectOnAbort(accumulator.append(call), signal);
     if (!hooks?.onAck?.length) return settled;
 
     try {
@@ -279,16 +274,14 @@ export function createMessageProducer({
     }
   }
 
-  async function send({
-    acks,
-    timeout,
-    compression,
-    compressionLevel,
-    topic,
-    messages,
-    signal,
-  }: ProducerRecord & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
-    return sendBatch({ acks, timeout, compression, compressionLevel, topicMessages: [{ topic, messages }], signal });
+  function send(record: ProducerRecord & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
+    try {
+      const { acks, timeout, compression, compressionLevel, topic, messages, signal } = record;
+      return sendBatch({ acks, timeout, compression, compressionLevel, topicMessages: [{ topic, messages }], signal });
+    } catch (error) {
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- keep the async send contract
+      return Promise.reject(error);
+    }
   }
 
   return { send, sendBatch, flush: accumulator.flush };

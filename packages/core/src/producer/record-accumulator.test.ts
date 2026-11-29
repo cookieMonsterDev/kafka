@@ -146,6 +146,19 @@ describe('producer/RecordAccumulator', () => {
       expect((await second).map(({ topicName }) => topicName)).toEqual(['other']);
     });
 
+    it('settles coalesced callers with separately mutable metadata arrays', async () => {
+      const { dispatch } = recordingDispatch();
+      const accumulator = createAccumulator(dispatch, {});
+      const first = accumulator.append(call('a'));
+      const second = accumulator.append(call('b'));
+      await accumulator.flush();
+
+      const firstMetadata = await first;
+      firstMetadata.length = 0;
+      await expect(second).resolves.toHaveLength(1);
+      expect(dispatch).toHaveBeenCalledOnce();
+    });
+
     it('rejects every caller in a request when it fails', async () => {
       const error = new KafkaNonRetriableError('produce failed');
       const dispatch = vi.fn(() => Promise.reject(error));

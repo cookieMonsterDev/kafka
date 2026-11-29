@@ -123,10 +123,9 @@ export function encodeRecordBatch({
 
   const writeBatch = (compressedRecords: Buffer | undefined): Encoder => {
     const estimatedSize =
-      estimatedBytes ??
-      (compressedRecords !== undefined
+      compressedRecords !== undefined
         ? RECORD_BATCH_OVERHEAD_BYTES + compressedRecords.length
-        : RECORD_BATCH_OVERHEAD_BYTES + sizeOfEncodedRecords(records));
+        : (estimatedBytes ?? RECORD_BATCH_OVERHEAD_BYTES + sizeOfEncodedRecords(records));
 
     const encoder = new Encoder(estimatedSize);
     encoder.writeInt64(firstOffset);

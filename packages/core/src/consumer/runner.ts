@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { isRebalancing, isRejectedMember } from '../cluster/error-classifier';
+import { INT_32_MAX_VALUE } from '../constants';
 import { isKafkaError } from '../errors';
 import type { InstrumentationEventEmitter } from '../instrumentation/emitter';
 import type { Logger } from '../loggers/index';
@@ -21,6 +22,8 @@ const CONSUMING_STOP = 'consuming-stop';
  * default cap: a batch handler is designed to receive a whole batch unless the caller opts in.
  */
 const DEFAULT_MAX_RECORDS_EACH_MESSAGE = 500;
+/** Bound the number of records between clock reads when handlers prevent timers from running. */
+const HEARTBEAT_CLOCK_CHECK_RECORDS = 16;
 
 export interface RunnerOptions {
   logger: Logger;
@@ -97,6 +100,9 @@ export class Runner extends EventEmitter {
   #consuming = false;
   #starting = false;
   #stopPromise: Promise<void> | null = null;
+  #heartbeatDue = false;
+  #heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
+  #heartbeatTimerAt = Infinity;
 
   constructor({
     logger,
@@ -271,6 +277,7 @@ export class Runner extends EventEmitter {
   async #performStop(): Promise<void> {
     this.shuttingDown = true;
     this.consumerGroup.shuttingDown = true;
+    clearTimeout(this.#heartbeatTimer);
 
     const shouldCleanup = this.running || this.#starting || this.#consuming;
     this.running = false;
@@ -327,18 +334,38 @@ export class Runner extends EventEmitter {
     }
   }
 
-  /** Runs per record, so it stays synchronous until a heartbeat is actually due. */
+  #refreshHeartbeatTimer(): void {
+    const dueAt = this.shuttingDown ? Infinity : this.consumerGroup.nextHeartbeatAt;
+    const delay = dueAt === Infinity ? Infinity : dueAt - Date.now();
+    this.#heartbeatDue = delay <= 0;
+    const timerAt = delay > 0 ? dueAt : Infinity;
+    if (timerAt === this.#heartbeatTimerAt) return;
+
+    clearTimeout(this.#heartbeatTimer);
+    this.#heartbeatTimerAt = timerAt;
+    if (timerAt !== Infinity) {
+      this.#heartbeatTimer = setTimeout(
+        () => {
+          this.#heartbeatTimerAt = Infinity;
+          this.#heartbeatDue = true;
+        },
+        Math.min(delay, INT_32_MAX_VALUE),
+      );
+      this.#heartbeatTimer.unref();
+    }
+  }
+
   heartbeatIfDue(): Promise<void> | undefined {
-    const { nextHeartbeatAt } = this.consumerGroup;
-    // Assign mode never heartbeats; skip the clock read.
-    if (nextHeartbeatAt === Infinity || Date.now() < nextHeartbeatAt) return undefined;
-    return this.heartbeat();
+    this.#refreshHeartbeatTimer();
+    return this.#heartbeatDue ? this.heartbeat() : undefined;
   }
 
   async processEachMessage(batch: Batch): Promise<void> {
     const { topic, partition, partitionState } = batch;
     const eachMessage = this.eachMessage;
     if (!eachMessage) return;
+    const resolveOffset = this.consumerGroup.resolvePartitionOffset(topic, partition);
+    this.#refreshHeartbeatTimer();
 
     const pause = (): (() => void) => {
       this.consumerGroup.pause([{ topic, partitions: [partition] }]);
@@ -353,6 +380,7 @@ export class Runner extends EventEmitter {
     const maxRecords = this.maxRecords ?? DEFAULT_MAX_RECORDS_EACH_MESSAGE;
     let recordsInCurrentSlice = 0;
     let handledMessages = 0;
+    let recordsUntilHeartbeatCheck = HEARTBEAT_CLOCK_CHECK_RECORDS;
 
     for (const message of batch.messages) {
       // Checked before every message: the handler, or anything else, may seek this partition.
@@ -383,12 +411,16 @@ export class Runner extends EventEmitter {
         throw e;
       }
 
-      this.consumerGroup.resolveOffset({ topic, partition, offset: message.offset });
+      resolveOffset(message.offset);
       recordsInCurrentSlice += 1;
       handledMessages += 1;
 
-      const heartbeatDue = this.heartbeatIfDue();
-      if (heartbeatDue) await heartbeatDue;
+      recordsUntilHeartbeatCheck -= 1;
+      if (this.#heartbeatDue || recordsUntilHeartbeatCheck === 0) {
+        recordsUntilHeartbeatCheck = HEARTBEAT_CLOCK_CHECK_RECORDS;
+        const heartbeat = this.heartbeatIfDue();
+        if (heartbeat) await heartbeat;
+      }
 
       // Checked after every message: the handler may pause through `pause()` or `consumer.pause()`.
       if (partitionState?.isPaused === true) {
@@ -411,7 +443,7 @@ export class Runner extends EventEmitter {
       lastOffset > lastMessage.offset &&
       partitionState?.pendingSeek == null
     ) {
-      this.consumerGroup.resolveOffset({ topic, partition, offset: lastOffset });
+      resolveOffset(lastOffset);
     }
   }
 

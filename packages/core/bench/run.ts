@@ -8,6 +8,7 @@ import { benchConsumeHandlers } from './consume-handlers';
 import { benchCrc32c } from './crc32c';
 import { benchCompressionZlib } from './compression-zlib';
 import { benchShareAcknowledgements } from './share-acknowledgements';
+import { benchRunnerEachMessage } from './runner-each-message';
 
 export async function main(): Promise<void> {
   console.log('kafka-core microbenches (local, not CI-gated)');
@@ -26,6 +27,8 @@ export async function main(): Promise<void> {
   await benchProduceLinger();
   console.log('');
   await benchConsumeHandlers();
+  console.log('');
+  await benchRunnerEachMessage();
   console.log('');
   await benchCrc32c();
   console.log('');

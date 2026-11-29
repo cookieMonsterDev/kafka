@@ -74,6 +74,8 @@ describe('consumer/runner', () => {
   }
 
   function fakeConsumerGroup(overrides: Partial<Record<string, unknown>> = {}): ConsumerGroupHandle {
+    const resolveOffset = overrides.resolveOffset as ConsumerGroupHandle['resolveOffset'] | undefined;
+    const resolve = resolveOffset ?? vi.fn();
     return withSend({
       groupId: 'group',
       memberId: 'member',
@@ -82,7 +84,9 @@ describe('consumer/runner', () => {
       joinAndSync: vi.fn(async () => undefined),
       leave: vi.fn(async () => undefined),
       fetch: vi.fn(async () => [new Batch(topicName, 0n, { partition, highWatermark: 5n, messages: [] })]),
-      resolveOffset: vi.fn(),
+      resolveOffset: resolve,
+      resolvePartitionOffset: (topic: string, partition: number) => (offset: bigint) =>
+        resolve({ topic, partition, offset }),
       commitOffsets: vi.fn(async () => undefined),
       commitOffsetsIfNecessary: vi.fn(async () => undefined),
       uncommittedOffsets: vi.fn(() => ({ topics: [] })),
@@ -681,34 +685,50 @@ describe('consumer/runner', () => {
   });
 
   it('heartbeats from the runner only when the interval has elapsed', async () => {
-    const consumerGroup = fakeConsumerGroup();
-    const nextHeartbeatAt = vi
-      .fn(() => 0)
-      .mockReturnValueOnce(Date.now() + 60_000)
-      .mockReturnValueOnce(Date.now() + 60_000);
-    Object.defineProperty(consumerGroup, 'nextHeartbeatAt', { get: nextHeartbeatAt });
-    runner = new Runner({
-      consumerGroup,
-      onCrash: vi.fn(),
-      instrumentationEmitter: new InstrumentationEventEmitter(),
-      logger: silentLogger,
-      eachMessage: async () => undefined,
-      concurrency: 1,
-    });
-    runner.scheduleFetchManager = vi.fn();
-    await runner.start();
+    vi.useFakeTimers();
+    try {
+      let dueAt = Date.now() + 100;
+      const order: string[] = [];
+      let finishFirstHandler = (): void => {};
+      const firstHandler = new Promise<void>((resolve) => {
+        finishFirstHandler = resolve;
+      });
+      const consumerGroup = fakeConsumerGroup({
+        heartbeat: vi.fn(async () => {
+          order.push('heartbeat');
+          dueAt = Infinity;
+        }),
+      });
+      Object.defineProperty(consumerGroup, 'nextHeartbeatAt', { get: () => dueAt });
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachMessage: async ({ message }) => {
+          order.push(`message ${message.offset}`);
+          if (message.offset === 1n) await firstHandler;
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
 
-    const batch = new Batch(topicName, 0n, {
-      partition,
-      highWatermark: 5n,
-      messages: [kafkaMessage(1n), kafkaMessage(2n), kafkaMessage(3n)],
-    });
-    await runner.handleBatch(batch);
-
-    expect(nextHeartbeatAt).toHaveBeenCalledTimes(4);
-    expect(consumerGroup.heartbeat).toHaveBeenCalledTimes(2);
-    expect(consumerGroup.commitOffsetsIfNecessary).toHaveBeenCalledTimes(1);
-    expect(consumerGroup.commitOffsets).not.toHaveBeenCalled();
+      const handling = runner.handleBatch(
+        new Batch(topicName, 0n, {
+          partition,
+          highWatermark: 5n,
+          messages: [kafkaMessage(1n), kafkaMessage(2n)],
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      expect(order).toEqual(['message 1']);
+      finishFirstHandler();
+      await handling;
+      expect(order).toEqual(['message 1', 'heartbeat', 'message 2']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('honors autoCommitInterval after eachBatch instead of committing every batch', async () => {

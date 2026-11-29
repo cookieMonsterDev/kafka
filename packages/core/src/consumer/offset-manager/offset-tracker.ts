@@ -146,6 +146,10 @@ export class OffsetTracker {
     this.#resolvedOffsets.resolve(topic, partition, offset);
   }
 
+  resolvePartitionOffset(topic: string, partition: number): (offset: bigint) => void {
+    return this.#resolvedOffsets.resolvePartition(topic, partition);
+  }
+
   /** How many offsets were resolved past the committed ones, across the assignment. */
   countResolvedOffsets(): bigint {
     const resolvedOffsets = this.#resolvedOffsets.snapshot();

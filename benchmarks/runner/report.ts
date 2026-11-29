@@ -195,9 +195,9 @@ function renderSupportMatrix(summary: SessionSummary): string {
 
 const concurrentSendBias =
   'Structurally biased: 256 workers each await their own single-record `send()`, so this measures whether and when a ' +
-  'client merges records from separate calls, not protocol speed. kafkajs and Platformatic send one request per ' +
-  'call, librdkafka flushes each partition batch at `batch.size` or after `linger.ms`, and kafka-core flushes once ' +
-  'its buffered bytes across all partitions reach `batchSize`. Use P2 as the headline produce comparison.';
+  'client merges records from separate calls, not protocol speed. kafkajs sends one request per call, librdkafka ' +
+  'flushes each partition batch at `batch.size` or after `linger.ms`, and kafka-core and Platformatic flush once ' +
+  'their buffered bytes across all partitions reach `batchSize`. Use P2 as the headline produce comparison.';
 
 /** Reading notes printed under a scenario heading, for results that need context to compare fairly. */
 const scenarioNotes: Partial<Record<ScenarioId, string>> = {

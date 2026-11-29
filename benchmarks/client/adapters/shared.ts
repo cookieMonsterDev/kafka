@@ -42,10 +42,10 @@ export function nextOffsetAfter(lastOffset: bigint | string): bigint {
 }
 
 /** Sum of value lengths, for `ConsumeOptions.onBatch`; a null value counts as 0 bytes. */
-export function sumValueBytes(messages: readonly { value: Buffer | null }[]): number {
+export function sumValueBytes(messages: readonly { value?: Buffer | null }[]): number {
   let valueBytes = 0;
   for (const message of messages) {
-    valueBytes += message.value === null ? 0 : message.value.length;
+    valueBytes += message.value?.length ?? 0;
   }
   return valueBytes;
 }
@@ -103,7 +103,7 @@ export function unverifiedCrcGaps(scenario: ScenarioDefinition): string[] {
 
 /**
  * Gaps of a producer that turns each `send()` call into requests at once, with no linger and no
- * byte-based batching (kafkajs, Platformatic).
+ * byte-based batching (kafkajs).
  */
 export function perSendBatchingGaps(wire: WireSettings): string[] {
   const gaps = ['batchBytes: no byte-based batching; a produce batch is exactly the records of one send() call'];

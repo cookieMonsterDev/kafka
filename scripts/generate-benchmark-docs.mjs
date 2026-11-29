@@ -48,7 +48,7 @@ const COMPATIBILITY_PAGE_URL = '../compatibility/';
  * competitor version, so a bump cannot leave this sentence unchecked: re-check it, then update both.
  */
 const CLIENT_COVERAGE_CHECKED_VERSIONS = {
-  '@platformatic/kafka': '2.15.0',
+  '@platformatic/kafka': '2.20.0',
   kafkajs: '2.2.4',
   '@confluentinc/kafka-javascript': '1.11.0',
 };

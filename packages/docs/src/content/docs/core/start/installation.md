@@ -57,6 +57,10 @@ import { getCrc32cImplementation } from '@cookiemonsterdev/kafka-core';
 console.log(getCrc32cImplementation()); // 'native' when @node-rs/crc32 loaded
 ```
 
+Use `getCrc32cImplementation({ loadNative: false })` to inspect the current
+implementation without loading the binding. It returns `'javascript'` before
+the client first loads the native implementation.
+
 To leave the package out, install with `npm install --omit=optional`,
 `pnpm install --no-optional`, or `bun install --omit=optional`.
 

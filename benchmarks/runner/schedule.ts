@@ -86,8 +86,11 @@ const standardCounts: Readonly<Record<PayloadSize, CountTable>> = {
 
 /** Counts for one scenario and payload after `countScale`; L1 is never scaled. */
 export function runCounts(tier: Tier, scenario: ScenarioId, countScale: number, payload: PayloadSize): RunCounts {
-  const base = (tier === 'smoke' ? smokeCounts : standardCounts[payload])[scenario];
   const kind = scenarios[scenario].kind;
+  const base =
+    tier === 'full' && payload === 'small' && kind === 'consume'
+      ? sized(5_000_000, 50_000, 300_000)
+      : (tier === 'smoke' ? smokeCounts : standardCounts[payload])[scenario];
   if (kind === 'startup') {
     return base;
   }
@@ -102,6 +105,8 @@ export function runCounts(tier: Tier, scenario: ScenarioId, countScale: number, 
     timeoutMs,
   );
 }
+
+const fullConsumePasses: Record<PayloadSize, number> = { medium: 9, small: 6 };
 
 export function defaultScenarios(tier: Tier): ScenarioId[] {
   return scenarioIds.filter((id) => scenarios[id].tiers.includes(tier));
@@ -205,6 +210,10 @@ export interface RunSpecOptions {
 export function createRunSpec(options: RunSpecOptions): RunSpec {
   const { cell, repetition, runId, context } = options;
   const counts = runCounts(context.tier, cell.scenario, context.countScale, context.payload);
+  const consumePasses =
+    context.tier === 'full' && scenarios[cell.scenario].kind === 'consume'
+      ? fullConsumePasses[context.payload]
+      : undefined;
   return {
     runId,
     scenario: cell.scenario,
@@ -221,10 +230,11 @@ export function createRunSpec(options: RunSpecOptions): RunSpec {
     seed: payloadSeed,
     messageCount: counts.messageCount,
     warmupCount: counts.warmupCount,
+    consumePasses,
     rateMessagesPerSecond: counts.rateMessagesPerSecond,
     durationMs: counts.durationMs,
     wire: scenarios[cell.scenario].wire,
-    timeoutMs: counts.timeoutMs,
+    timeoutMs: counts.timeoutMs * (consumePasses ?? 1),
   };
 }
 

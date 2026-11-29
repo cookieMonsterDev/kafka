@@ -32,6 +32,9 @@ Platformatic section was re-read for 2.20.0 on 2026-11-29.
   uses the same `createOffsetCommitter` from [`shared.ts`](shared.ts). Under `defaults` with `commitEvery` 0 the
   library's auto-commit stays on, so `defaults` changes the commit cadence as well as the wire settings. Each table
   below gives the library's default cadence in its auto-commit row.
+  For C1 under `defaults`, Platformatic commits a fetch's offsets when pushing it to the stream. A crash
+  can skip records the application has yet to handle. kafka-core commits after processing. See
+  [Platformatic's auto-commit discussion](https://github.com/platformatic/kafka/issues/534).
 - **CRC checks.** kafka-core verifies the CRC32C of every consumed record batch by default (`checkCrcs: true`).
   kafkajs and Platformatic read the CRC field without checking it, and librdkafka's `check.crcs` defaults to false.
   Every adapter keeps its library default under both profiles. The kafkajs, Platformatic and Confluent adapters

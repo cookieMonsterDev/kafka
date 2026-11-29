@@ -1,4 +1,5 @@
 import { CompressionTypes, Kafka, logLevel } from '@cookiemonsterdev/kafka-core';
+import * as kafkaCore from '@cookiemonsterdev/kafka-core';
 import type {
   Consumer,
   ConsumerConfig,
@@ -126,6 +127,11 @@ export const adapter: ClientAdapter = {
   id: 'kafka-core',
   packageName,
   version: () => readInstalledVersion(packageName),
+  // Older core refs exported a zero-argument getter that eagerly loads the binding.
+  crc32cImplementation: () =>
+    kafkaCore.getCrc32cImplementation?.length === 1
+      ? kafkaCore.getCrc32cImplementation({ loadNative: false })
+      : undefined,
   // Every WireSettings field maps to a kafka-core option, so nothing is missing under either profile.
   // `checkCrcs` stays at its default (true); the other adapters declare that they skip the check.
   capabilityGaps: () => [],

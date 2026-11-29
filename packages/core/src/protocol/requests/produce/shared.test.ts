@@ -5,6 +5,7 @@ import { COMPRESSION_TYPES, type CompressionType } from '../../compression/index
 import { Encoder } from '../../encoder';
 import { decodeRecordBatch, encodeRecordBatch } from '../../records/batch';
 import type * as BatchModule from '../../records/batch';
+import { createRequest } from '../../request';
 import {
   createProduceRequest,
   readProducePartitionTaggedFields,
@@ -62,6 +63,15 @@ describe('protocol/requests/produce/shared', () => {
     expect(batch.firstTimestamp).toBeLessThanOrEqual(BigInt(after));
   });
 
+  it('uses the same timestamp wire encoding at and above the int32 limit', async () => {
+    const firstTimestamp = 1_700_000_000_000;
+    const deltas = [0, 2 ** 31 - 1, 2 ** 31, 2 ** 40];
+    const batch = await decodeFirstBatch(deltas.map((delta) => ({ timestamp: firstTimestamp + delta, value: 'a' })));
+    expect(batch.records.map(({ timestamp }) => timestamp)).toEqual(
+      deltas.map((delta) => BigInt(firstTimestamp + delta)),
+    );
+  });
+
   it('ignores missing timestamps when computing min/max', async () => {
     const batch = await decodeFirstBatch([
       { value: 'a', timestamp: 200 },
@@ -85,6 +95,30 @@ describe('protocol/requests/produce/shared', () => {
   });
 
   describe('createProduceRequest', () => {
+    it.each([COMPRESSION_TYPES.None, COMPRESSION_TYPES.GZIP])(
+      'frames Produce v13 directly with compression %s',
+      async (compression) => {
+        const request = createProduceRequest(13, {
+          acks: -1,
+          timeout: 1000,
+          compression,
+          topicData: [
+            {
+              topic: 'test',
+              topicId: Buffer.alloc(16, 1),
+              partitions: [{ partition: 0, messages: [{ value: Buffer.alloc(1024, 1), timestamp: 1000 }] }],
+            },
+          ],
+        });
+        const options = { correlationId: 123, clientId: 'test' };
+        const direct = await createRequest({ ...options, request });
+        const framed = await createRequest({
+          ...options,
+          request: { apiKey: request.apiKey, apiVersion: request.apiVersion, encode: () => request.encode() },
+        });
+        expect(direct.buffer).toEqual(framed.buffer);
+      },
+    );
     it('does not expect a response when acks is 0', () => {
       const request = createProduceRequest(3, {
         acks: 0,

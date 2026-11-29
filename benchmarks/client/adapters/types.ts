@@ -1,4 +1,4 @@
-import type { ClientId, Profile, ScenarioDefinition, WireSettings } from '../spec.ts';
+import type { ClientId, ClientResult, Profile, ScenarioDefinition, WireSettings } from '../spec.ts';
 
 /** One record as every adapter receives it: `Buffer` key, value and header values, no serializers. */
 export interface BenchRecord {
@@ -57,6 +57,7 @@ export interface ClientAdapter {
   packageName: string;
   /** Installed package version, read from its package.json at run time. */
   version(): string;
+  crc32cImplementation?(): ClientResult['crc32cImplementation'];
   capabilityGaps: CapabilityGaps;
   createProducer(options: AdapterOptions): BenchProducer;
   createConsumer(options: AdapterOptions): BenchConsumer;

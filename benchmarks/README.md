@@ -72,6 +72,13 @@ initial estimates based on P3. C1–C4 use 1,350,000 measured records and 50,000
 test's storage budget. At the observed C1 and C2 rates, the fastest cells are projected to take about 0.8 s.
 Verify the new counts in Docker before publishing, especially Confluent's consume runs under the 2 GiB client cap.
 
+Full-tier C1–C4 replays each seeded topic with fresh consumer groups to target at least 5 s of measured reads
+without increasing the topic beyond the tmpfs budget. Each run uses nine passes with 1 KiB records or six passes
+with 5 million 100 B records per pass. The metrics sum delivered records, measured time and CPU across the
+passes. Memory and event-loop p99 use the largest value across passes. Each pass excludes its warm-up.
+Raw kafka-core results record the active CRC32C provider at the end of the run. Small batches can use the
+JavaScript path until the native provider loads.
+
 Before publishing on a machine:
 
 1. Select a scenario with `--scenarios` and check its estimated topic size, including warm-up, before raising

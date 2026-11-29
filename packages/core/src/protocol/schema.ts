@@ -391,6 +391,8 @@ export interface RequestDefinition {
   apiName: string;
   /** Returns a promise only when encoding has to wait, such as for a compression codec. */
   encode(): Encoder | Promise<Encoder>;
+  /** Allows large bodies to be written directly after an already-encoded request header. */
+  encodeWithHeader?(header: Encoder): Encoder | Promise<Encoder>;
   /**
    * Whether the broker actually writes a response to the wire for this request - false only for
    * a `Produce` sent with `acks: 0`, which the broker acknowledges by staying silent. Absent

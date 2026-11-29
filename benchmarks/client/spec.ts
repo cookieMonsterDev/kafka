@@ -200,6 +200,8 @@ export interface RunSpec {
   messageCount: number;
   /** Records sent or consumed before the measured window starts. */
   warmupCount: number;
+  /** Full-tier consume only: independent replays of the same seeded topic. Defaults to one. */
+  consumePasses?: number;
   /** E1 only: open-loop send rate and measured duration. */
   rateMessagesPerSecond: number;
   durationMs: number;
@@ -247,6 +249,8 @@ export interface ClientResult {
   error: string | null;
   runtime: { id: RuntimeId; name: 'node' | 'bun'; version: string };
   clientVersion: string | null;
+  /** kafka-core's active CRC32C provider at the end of the run. */
+  crc32cImplementation?: 'native' | 'javascript';
   capabilityGaps: string[];
   /** Records and bytes the client itself counted; the runner compares them with the broker. */
   observed: { producedRecords: number; consumedRecords: number; consumedBytes: number };

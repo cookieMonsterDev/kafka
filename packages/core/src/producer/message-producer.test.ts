@@ -118,6 +118,20 @@ function createTestProducer(broker: ReturnType<typeof fakeBroker>, overrides: Pa
 }
 
 describe('producer/messageProducer', () => {
+  it('rejects through the returned promise when a send or sendBatch option throws', async () => {
+    const producer = createTestProducer(fakeBroker(1));
+    const error = new Error('cannot read options');
+    const options = {
+      topic,
+      messages: [{ value: 'value' }],
+      get acks(): number {
+        throw error;
+      },
+    };
+    await expect(producer.send(options)).rejects.toBe(error);
+    await expect(producer.sendBatch(options)).rejects.toBe(error);
+  });
+
   afterEach(() => {
     // Restore spies before the fake timers, or restoring a spy would reinstall a fake setTimeout.
     vi.restoreAllMocks();

@@ -1,4 +1,4 @@
-import { type MeasurementWindow, startMeasurement } from '../measure.ts';
+import { combineConsumePasses, type MeasurementWindow, startMeasurement } from '../measure.ts';
 import type { RunMetrics } from '../spec.ts';
 import { createSignal, type ScenarioContext } from './harness.ts';
 
@@ -11,8 +11,20 @@ import { createSignal, type ScenarioContext } from './harness.ts';
  * hold slightly fewer than `messageCount` records; `metrics.records` reports the exact number.
  */
 export async function runConsumeScenario(context: ScenarioContext): Promise<RunMetrics> {
+  const passes = context.spec.consumePasses ?? 1;
+  if (passes === 1) return runConsumePass(context, context.spec.groupId);
+
+  const samples: RunMetrics[] = [];
+  for (let pass = 1; pass <= passes; pass++) {
+    samples.push(await runConsumePass(context, `${context.spec.groupId}-pass-${pass}`, true));
+  }
+  return combineConsumePasses(samples);
+}
+
+async function runConsumePass(context: ScenarioContext, groupId: string, disconnectAfter = false): Promise<RunMetrics> {
   const { spec, definition, observed } = context;
-  const totalRecords = spec.warmupCount + spec.messageCount;
+  const warmupEnd = observed.consumedRecords + spec.warmupCount;
+  const totalRecords = warmupEnd + spec.messageCount;
   const done = createSignal<RunMetrics>();
   let window: MeasurementWindow | null = null;
   let recordsAtWindowStart = 0;
@@ -26,7 +38,7 @@ export async function runConsumeScenario(context: ScenarioContext): Promise<RunM
   };
 
   const afterDelivery = (): void => {
-    if (window === null && observed.consumedRecords >= spec.warmupCount) {
+    if (window === null && observed.consumedRecords >= warmupEnd) {
       openWindow();
     }
     if (finished || window === null || observed.consumedRecords < totalRecords) {
@@ -47,7 +59,7 @@ export async function runConsumeScenario(context: ScenarioContext): Promise<RunM
   }
   await consumer.start({
     topic: spec.topic,
-    groupId: spec.groupId,
+    groupId,
     mode: definition.consumeMode,
     commitEvery: definition.commitEvery,
     onMessage(value) {
@@ -61,5 +73,7 @@ export async function runConsumeScenario(context: ScenarioContext): Promise<RunM
       afterDelivery();
     },
   });
-  return done.promise;
+  const metrics = await done.promise;
+  if (disconnectAfter) await context.clients.disconnect(consumer);
+  return metrics;
 }

@@ -10,7 +10,8 @@ import { crc32c } from '../crc32c';
 import { Decoder } from '../decoder';
 import { Encoder } from '../encoder';
 import { TIMESTAMP_TYPES } from '../enums/timestamp-types';
-import { decodeRecord, type DecodedRecord, type RecordBatchContext } from './record';
+import { decodeRecord, type DecodedRecord, type RecordBatchContext, type RecordTimestampCache } from './record';
+import type { RecordSetMetrics } from './record-set-metrics';
 
 /**
  * v2
@@ -122,10 +123,9 @@ export function encodeRecordBatch({
 
   const writeBatch = (compressedRecords: Buffer | undefined): Encoder => {
     const estimatedSize =
-      estimatedBytes ??
-      (compressedRecords !== undefined
+      compressedRecords !== undefined
         ? RECORD_BATCH_OVERHEAD_BYTES + compressedRecords.length
-        : RECORD_BATCH_OVERHEAD_BYTES + sizeOfEncodedRecords(records));
+        : (estimatedBytes ?? RECORD_BATCH_OVERHEAD_BYTES + sizeOfEncodedRecords(records));
 
     const encoder = new Encoder(estimatedSize);
     encoder.writeInt64(firstOffset);
@@ -183,33 +183,31 @@ export type DecodedRecordBatch = Omit<RecordBatchContext, 'magicByte'> & {
   records: DecodedRecord[];
 };
 
-async function decodeRecords(
-  codec: ReturnType<typeof lookupCodecByAttributes>,
-  recordsDecoder: Decoder,
+function decodeRecords(
+  decoder: Decoder,
+  length: number,
   batchContext: RecordBatchContext,
-): Promise<DecodedRecord[]> {
-  if (!codec) {
-    return recordsDecoder.readArray((decoder) => decodeOneRecord(decoder, batchContext));
-  }
-
-  const length = recordsDecoder.readInt32();
-  if (length <= 0) {
-    return [];
-  }
-
-  const compressedRecordsBuffer = recordsDecoder.readAll();
-  const decompressedRecordBuffer = await codec.decompress(compressedRecordsBuffer);
-  const decompressedRecordDecoder = new Decoder(decompressedRecordBuffer);
-
-  const records: DecodedRecord[] = new Array<DecodedRecord>(length);
+  records: DecodedRecord[],
+  metrics: RecordSetMetrics | undefined,
+): DecodedRecord[] {
+  const start = decoder.offset;
+  const timestamps = { delta: 0, timestamp: batchContext.firstTimestamp };
   for (let i = 0; i < length; i++) {
-    records[i] = decodeOneRecord(decompressedRecordDecoder, batchContext);
+    records.push(decodeOneRecord(decoder, batchContext, timestamps));
+  }
+  if (metrics && length > 0) {
+    metrics.bytes += RECORD_BATCH_OVERHEAD_BYTES + decoder.offset - start;
+    metrics.hasControlRecords ||= batchContext.isControlBatch;
   }
   return records;
 }
 
 /** Decodes a length-prefixed record in place, without a per-record buffer view or decoder. */
-function decodeOneRecord(decoder: Decoder, batchContext: RecordBatchContext): DecodedRecord {
+function decodeOneRecord(
+  decoder: Decoder,
+  batchContext: RecordBatchContext,
+  timestamps: RecordTimestampCache,
+): DecodedRecord {
   const recordLength = decoder.readVarInt();
   const recordEnd = decoder.offset + recordLength;
   if (recordLength < 0 || recordEnd > decoder.buffer.length) {
@@ -217,7 +215,7 @@ function decodeOneRecord(decoder: Decoder, batchContext: RecordBatchContext): De
       `Record length ${recordLength} does not fit the ${decoder.buffer.length - decoder.offset} remaining bytes`,
     );
   }
-  return decodeRecord(decoder, batchContext, recordEnd);
+  return decodeRecord(decoder, batchContext, recordEnd, timestamps);
 }
 
 export interface DecodeRecordBatchOptions {
@@ -227,12 +225,15 @@ export interface DecodeRecordBatchOptions {
    * throughput - silent data corruption then goes undetected.
    */
   checkCrcs?: boolean;
+  /** Append uncompressed records directly to the partition's array. */
+  records?: DecodedRecord[];
+  metrics?: RecordSetMetrics;
 }
 
-export async function decodeRecordBatch(
+export function decodeRecordBatch(
   fetchDecoder: Decoder,
-  { checkCrcs = true }: DecodeRecordBatchOptions = {},
-): Promise<DecodedRecordBatch> {
+  { checkCrcs = true, records, metrics }: DecodeRecordBatchOptions = {},
+): DecodedRecordBatch | Promise<DecodedRecordBatch> {
   const firstOffset = fetchDecoder.readInt64();
   const length = fetchDecoder.readInt32();
   const decoder = fetchDecoder.slice(length);
@@ -295,7 +296,14 @@ export async function decodeRecordBatch(
     }
   }
 
-  const records = await decodeRecords(codec, decoder, { ...batchContext, magicByte });
-
-  return { ...batchContext, records };
+  const lengthOnWire = decoder.readInt32();
+  const context = { ...batchContext, magicByte };
+  if (codec && lengthOnWire > 0) {
+    return Promise.resolve(codec.decompress(decoder.readAll())).then((output) => ({
+      ...batchContext,
+      records: decodeRecords(new Decoder(output), lengthOnWire, context, [], metrics),
+    }));
+  }
+  if (!codec && lengthOnWire < -1) throw new RangeError('Invalid record count');
+  return { ...batchContext, records: decodeRecords(decoder, lengthOnWire, context, records ?? [], metrics) };
 }

@@ -1,6 +1,7 @@
 import { KafkaNonRetriableError } from '../../errors';
 import type { CompressionCodec } from './index';
 import { MAX_DECOMPRESSED_SIZE } from './limits';
+import { compactZlibOutput, decompressionChunkSize } from './zlib-output';
 
 /** Loaded on first GZIP use, so importing the client loads neither `node:zlib` nor `node:util`. */
 async function importGzip() {
@@ -18,7 +19,8 @@ function loadGzip(): ReturnType<typeof importGzip> {
 export async function decompressGzip(buffer: Buffer, maxOutputLength = MAX_DECOMPRESSED_SIZE): Promise<Buffer> {
   const { unzip } = await loadGzip();
   try {
-    return await unzip(buffer, { maxOutputLength });
+    const output = await unzip(buffer, { maxOutputLength, chunkSize: decompressionChunkSize(buffer.length) });
+    return compactZlibOutput(output);
   } catch (e) {
     const error = e as NodeJS.ErrnoException;
     if (error.code === 'ERR_BUFFER_TOO_LARGE') {

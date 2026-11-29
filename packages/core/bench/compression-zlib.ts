@@ -17,7 +17,7 @@
  */
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
-import { gzip, unzip, zstdCompress, zstdDecompress } from 'node:zlib';
+import { gzip, unzip, unzipSync, zstdCompress, zstdDecompress } from 'node:zlib';
 
 type Bytes = Uint8Array;
 
@@ -37,7 +37,7 @@ interface Variant {
 }
 
 const BENCH_MS = Number(process.env.BENCH_MS ?? 400);
-const SIZES = [1024, 16 * 1024, 64 * 1024, 1024 * 1024];
+const SIZES = [1024, 16 * 1024, 64 * 1024, 256 * 1024, 1024 * 1024];
 const CONCURRENCY = 8;
 
 const nodeGzip = promisify(gzip);
@@ -87,11 +87,22 @@ async function timeConcurrent(variant: Variant, input: Bytes): Promise<number> {
 
 function variants(
   bun: BunCompression | undefined,
+  decompressionChunkSize: (compressedBytes: number) => number,
 ): Record<string, { input: (raw: Buffer) => Promise<Bytes>; list: Variant[] }> {
   const gzipCompress: Variant[] = [{ name: 'node:zlib gzip', run: (b) => nodeGzip(b) }];
-  const gzipDecompress: Variant[] = [{ name: 'node:zlib unzip', run: (b) => nodeUnzip(b) }];
+  const gzipDecompress: Variant[] = [
+    { name: 'node:zlib unzip', run: (b) => nodeUnzip(b) },
+    { name: 'node:zlib unzip sized', run: (b) => nodeUnzip(b, { chunkSize: decompressionChunkSize(b.length) }) },
+    { name: 'node:zlib unzipSync', run: (b) => unzipSync(b) },
+  ];
   const zstdCompressList: Variant[] = [{ name: 'node:zlib zstdCompress', run: (b) => nodeZstdCompress(b) }];
-  const zstdDecompressList: Variant[] = [{ name: 'node:zlib zstdDecompress', run: (b) => nodeZstdDecompress(b) }];
+  const zstdDecompressList: Variant[] = [
+    { name: 'node:zlib zstdDecompress', run: (b) => nodeZstdDecompress(b) },
+    {
+      name: 'node:zlib zstd sized',
+      run: (b) => nodeZstdDecompress(b, { chunkSize: decompressionChunkSize(b.length) }),
+    },
+  ];
   if (bun) {
     gzipCompress.push({ name: 'Bun.gzipSync', run: (b) => bun.gzipSync(b) });
     gzipDecompress.push({ name: 'Bun.gunzipSync', run: (b) => bun.gunzipSync(b) });
@@ -113,12 +124,15 @@ function variants(
 }
 
 export async function benchCompressionZlib(): Promise<void> {
+  const { decompressionChunkSize } = (await import(
+    /* @vite-ignore */ new URL('../src/protocol/compression/zlib-output.ts', import.meta.url).href
+  )) as typeof import('../src/protocol/compression/zlib-output');
   const bun = (globalThis as { Bun?: BunCompression }).Bun;
   const runtime = process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`;
   console.log(`compression: node:zlib vs Bun APIs (${runtime}, ${BENCH_MS} ms per row)`);
   console.log('case                    size      variant                     ops/s   ops/s x8   loop µs/op');
 
-  for (const [label, { input, list }] of Object.entries(variants(bun))) {
+  for (const [label, { input, list }] of Object.entries(variants(bun, decompressionChunkSize))) {
     for (const size of SIZES) {
       const data = await input(payload(size));
       for (const variant of list) {

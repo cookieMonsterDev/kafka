@@ -9,6 +9,7 @@ export interface AnyRequestDefinition {
   apiVersion: number;
   apiName: string;
   encode(): Encoder | Promise<Encoder>;
+  encodeWithHeader?(header: Encoder): Encoder | Promise<Encoder>;
   expectResponse?(): boolean;
 }
 

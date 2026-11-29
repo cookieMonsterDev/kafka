@@ -188,8 +188,7 @@ export interface ConsumerGroupHandle {
   readonly groupId: string | null;
   readonly memberId: string | null;
   /**
-   * When the next heartbeat is due, in epoch milliseconds, or `Infinity` when none is. Compared
-   * per record, so it is a number rather than a method.
+   * When the next heartbeat is due, in epoch milliseconds, or `Infinity` when none is.
    */
   readonly nextHeartbeatAt: number;
   shuttingDown?: boolean;
@@ -201,6 +200,7 @@ export interface ConsumerGroupHandle {
   fetch: (nodeId: string) => Promise<Batch[]>;
   getNodeIds: () => string[];
   resolveOffset: (topicPartitionOffset: TopicPartitionOffset) => void;
+  resolvePartitionOffset: (topic: string, partition: number) => (offset: bigint) => void;
   commitOffsets: (offsets?: Offsets) => Promise<void>;
   commitOffsetsIfNecessary: () => Promise<void>;
   uncommittedOffsets: () => OffsetsByTopicPartition;
@@ -592,6 +592,10 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
 
   resolveOffset({ topic, partition, offset }: TopicPartitionOffset): void {
     this.offsetTracker.resolveOffset({ topic, partition, offset });
+  }
+
+  resolvePartitionOffset(topic: string, partition: number): (offset: bigint) => void {
+    return this.offsetTracker.resolvePartitionOffset(topic, partition);
   }
 
   seek({ topic, partition, offset }: TopicPartitionOffset): void {

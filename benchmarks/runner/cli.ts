@@ -285,9 +285,13 @@ async function commandRun(options: RunArgs): Promise<number> {
     `${specs.length} runs planned (tier ${options.tier}, seed ${options.seed}, ${options.repetitions} repetition(s))`,
   );
 
-  const { failedRuns } = await executeSchedule(specs, context, sessionDir);
+  const { completedRuns, failedRuns } = await executeSchedule(specs, context, sessionDir);
+  if (context.isStopping() || completedRuns < specs.length) {
+    log(`interrupted after ${completedRuns}/${specs.length} runs`);
+    return 1;
+  }
   await writeJson(paths.session, { ...manifest, finishedAt: new Date().toISOString() });
-  log(`${specs.length - failedRuns}/${specs.length} runs passed verification; aggregating`);
+  log(`${completedRuns - failedRuns}/${completedRuns} runs passed verification; aggregating`);
   const summary = await aggregateSession(sessionDir);
   log(`report: ${await writeReport(sessionDir, summary)}`);
   return failedRuns === 0 ? 0 : 1;

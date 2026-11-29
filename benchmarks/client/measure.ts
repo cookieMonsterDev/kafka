@@ -211,3 +211,42 @@ export function startMeasurement(options: MeasurementOptions = {}): MeasurementW
     },
   };
 }
+
+/** Combines the timed portions of a replayed consume run, excluding rejoins and warm-up. */
+export function combineConsumePasses(samples: readonly RunMetrics[]): RunMetrics {
+  const sum = (metric: (sample: RunMetrics) => number): number =>
+    samples.reduce((total, sample) => total + metric(sample), 0);
+  const sumOptional = (metric: (sample: RunMetrics) => number | null): number | null =>
+    samples.every((sample) => metric(sample) !== null) ? sum((sample) => metric(sample) ?? 0) : null;
+  const maxOptional = (metric: (sample: RunMetrics) => number | null): number | null => {
+    const values = samples.map(metric).filter((value) => value !== null);
+    return values.length === 0 ? null : Math.max(...values);
+  };
+
+  const records = sum((sample) => sample.records);
+  const bytes = sum((sample) => sample.bytes);
+  const elapsedMs = sum((sample) => sample.elapsedMs);
+  const elapsedSeconds = elapsedMs / 1000;
+  const userSeconds = sum((sample) => sample.cpu.userSeconds);
+  const systemSeconds = sum((sample) => sample.cpu.systemSeconds);
+  const cpuSeconds = userSeconds + systemSeconds;
+  return {
+    records,
+    bytes,
+    elapsedMs,
+    recordsPerSecond: elapsedSeconds > 0 ? records / elapsedSeconds : 0,
+    megabytesPerSecond: elapsedSeconds > 0 ? bytes / bytesPerMegabyte / elapsedSeconds : 0,
+    latency: null,
+    cpu: { userSeconds, systemSeconds },
+    cgroupCpuSeconds: sumOptional((sample) => sample.cgroupCpuSeconds),
+    recordsPerCpuSecond: cpuSeconds > 0 ? records / cpuSeconds : 0,
+    peakMemoryBytes: maxOptional((sample) => sample.peakMemoryBytes),
+    rssBytes: Math.max(...samples.map((sample) => sample.rssBytes)),
+    heapUsedBytes: Math.max(...samples.map((sample) => sample.heapUsedBytes)),
+    gc: samples.every((sample) => sample.gc !== null)
+      ? { count: sum((sample) => sample.gc?.count ?? 0), totalMs: sum((sample) => sample.gc?.totalMs ?? 0) }
+      : null,
+    eventLoopDelayP99Ms: maxOptional((sample) => sample.eventLoopDelayP99Ms),
+    startup: null,
+  };
+}

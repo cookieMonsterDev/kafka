@@ -172,6 +172,7 @@ describe('protocol/crc32c deferred native loading', () => {
     for (const batch of smallBatches) {
       expect(deferred.checksum(batch)).toBe(crc32cJs(batch));
     }
+    expect(deferred.resolveImplementation(false)).toBe('javascript');
     expect(requireModule).not.toHaveBeenCalled();
   });
 
@@ -183,6 +184,7 @@ describe('protocol/crc32c deferred native loading', () => {
     expect(deferred.checksum(largeBatch)).toBe(crc32cJs(largeBatch));
     expect(requireModule).toHaveBeenCalledTimes(1);
     expect(nativeCrc32c).toHaveBeenLastCalledWith(largeBatch);
+    expect(deferred.resolveImplementation(false)).toBe('native');
 
     for (const batch of smallBatches) {
       expect(deferred.checksum(batch)).toBe(crc32cJs(batch));

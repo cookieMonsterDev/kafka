@@ -1,9 +1,13 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { KafkaOffsetOutOfRange, KafkaProtocolError } from '../../../errors';
+import { KafkaCorruptRecordError, KafkaOffsetOutOfRange, KafkaProtocolError } from '../../../errors';
+import { COMPRESSION_TYPES, CompressionCodecs, type CompressionCodecFactory } from '../../compression/index';
+import { gzipCodec } from '../../compression/gzip';
+import { crc32c } from '../../crc32c';
 import { Decoder } from '../../decoder';
 import { Encoder } from '../../encoder';
 import { encodeMessageSet } from '../../message-set/index';
-import { encodeRecordBatch } from '../../records/batch';
+import { encodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES } from '../../records/batch';
 import { encodeRecord } from '../../records/record';
 import {
   decodeCompactRecordSet,
@@ -202,6 +206,68 @@ describe('protocol/requests/fetch/shared', () => {
   });
 
   describe('decodeCompactRecordSet', () => {
+    it('keeps compressed batches in wire order and skips a trailing partial batch', async () => {
+      const first = await encodeRecordBatch({
+        compression: COMPRESSION_TYPES.GZIP,
+        firstOffset: 10n,
+        records: [encodeRecord({ value: Buffer.alloc(256 * 1024, 1) })],
+      });
+      const second = await encodeRecordBatch({
+        compression: COMPRESSION_TYPES.ZSTD,
+        firstOffset: 11n,
+        records: [encodeRecord({ value: Buffer.from([2]) })],
+      });
+      const partial = first.buffer.subarray(0, first.size() - 1);
+      const decoder = new Decoder(
+        new Encoder()
+          .writeUVarInt(first.size() + second.size() + partial.length + 1)
+          .writeEncoder(first)
+          .writeEncoder(second)
+          .writeBuffer(partial).buffer,
+      );
+      const records = await decodeCompactRecordSet(decoder);
+      expect(records.map(({ offset, value }) => [offset, value?.[0]])).toEqual([
+        [10n, 1],
+        [11n, 2],
+      ]);
+    });
+
+    it('prioritizes the first decompression failure over a read-ahead CRC failure', async () => {
+      const first = await encodeRecordBatch({ compression: COMPRESSION_TYPES.GZIP, records: [encodeRecord({})] });
+      first.buffer[RECORD_BATCH_OVERHEAD_BYTES] = 0; // Invalidate the GZIP header, then repair the batch CRC.
+      first.writeUInt32At(17, crc32c(first.buffer.subarray(21)));
+      const second = await encodeRecordBatch({ compression: COMPRESSION_TYPES.GZIP, records: [encodeRecord({})] });
+      second.writeUInt32At(17, 2);
+      const decoder = new Decoder(
+        new Encoder()
+          .writeUVarInt(first.size() + second.size() + 1)
+          .writeEncoder(first)
+          .writeEncoder(second).buffer,
+      );
+      const result = decodeCompactRecordSet(decoder);
+      await expect(result).rejects.toThrow();
+      await expect(result).rejects.not.toBeInstanceOf(KafkaCorruptRecordError);
+    });
+
+    it('accepts a custom codec that returns a promise from another realm', async () => {
+      const batch = await encodeRecordBatch({
+        compression: COMPRESSION_TYPES.GZIP,
+        records: [encodeRecord({ value: 'cross-realm' })],
+      });
+      const CrossRealmPromise = runInNewContext('Promise') as PromiseConstructor;
+      const original = CompressionCodecs[COMPRESSION_TYPES.GZIP] as CompressionCodecFactory;
+      CompressionCodecs[COMPRESSION_TYPES.GZIP] = () => ({
+        ...gzipCodec,
+        decompress: (buffer) => CrossRealmPromise.resolve(gzipCodec.decompress(buffer)),
+      });
+      try {
+        const decoder = new Decoder(new Encoder().writeUVarInt(batch.size() + 1).writeEncoder(batch).buffer);
+        const records = await decodeCompactRecordSet(decoder);
+        expect(records[0]?.value?.toString()).toBe('cross-realm');
+      } finally {
+        CompressionCodecs[COMPRESSION_TYPES.GZIP] = original;
+      }
+    });
     it('returns an empty list for a null compact records field', async () => {
       const decoder = new Decoder(new Encoder().writeUVarInt(0).buffer);
       await expect(decodeCompactRecordSet(decoder)).resolves.toEqual([]);

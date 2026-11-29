@@ -71,7 +71,7 @@ describe('protocol/records/batch', () => {
     const recordLengthIndex = RECORD_BATCH_OVERHEAD_BYTES; // the first record's length varint follows the header
     corrupted[recordLengthIndex] = 0x7e; // zigzag 63, longer than the record bytes that follow
 
-    await expect(decodeRecordBatch(new Decoder(corrupted), { checkCrcs: false })).rejects.toThrow(RangeError);
+    expect(() => decodeRecordBatch(new Decoder(corrupted), { checkCrcs: false })).toThrow(RangeError);
   });
 
   it('encodes an uncompressed batch synchronously and returns a promise only when compressing', async () => {
@@ -119,7 +119,7 @@ describe('protocol/records/batch', () => {
   it('throws KafkaPartialMessageError when the batch is truncated', async () => {
     const encoded = await encodeRecordBatch({ records: [encodeRecord({ value: 'v' })] });
     const truncated = encoded.buffer.subarray(0, encoded.buffer.length - 5);
-    await expect(decodeRecordBatch(new Decoder(truncated))).rejects.toThrow(/partial record batch/);
+    expect(() => decodeRecordBatch(new Decoder(truncated))).toThrow(/partial record batch/);
   });
 
   it('in-place writeRecords matches pre-encoded records byte-for-byte', async () => {
@@ -174,8 +174,8 @@ describe('protocol/records/batch', () => {
       const flipIndex = corrupted.length - 2;
       corrupted[flipIndex] = (corrupted[flipIndex] as number) ^ 0xff;
 
-      await expect(decodeRecordBatch(new Decoder(corrupted))).rejects.toBeInstanceOf(KafkaCorruptRecordError);
-      await expect(decodeRecordBatch(new Decoder(corrupted))).rejects.toThrow(/CRC mismatch/);
+      expect(() => decodeRecordBatch(new Decoder(corrupted))).toThrow(KafkaCorruptRecordError);
+      expect(() => decodeRecordBatch(new Decoder(corrupted))).toThrow(/CRC mismatch/);
     });
 
     it('checkCrcs: false skips the check and decodes the corrupted batch anyway', async () => {

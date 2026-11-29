@@ -1,5 +1,5 @@
-import { encodeRecord, sizeOfRecordHeaders, type RecordHeaders } from '../../records/record';
-import { encodeRecordBatch } from '../../records/batch';
+import { measureRecordBody, writeRecord, type RecordHeaders } from '../../records/record';
+import { encodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES } from '../../records/batch';
 import { COMPRESSION_TYPES, type CompressionType } from '../../compression/index';
 import { Decoder } from '../../decoder';
 import { Encoder } from '../../encoder';
@@ -46,7 +46,7 @@ export interface ProducePartitionData {
   partition: number;
   /** The idempotent producer's next sequence number for this partition; 0 for non-idempotent sends. */
   firstSequence?: number;
-  messages: ProduceMessage[];
+  messages: readonly ProduceMessage[];
 }
 
 export interface ProduceTopicData {
@@ -93,6 +93,11 @@ interface EncodedPartition {
   recordSet: Encoder;
 }
 
+function timestampDelta(timestamp: number, firstTimestamp: number): number | bigint {
+  const delta = timestamp - firstTimestamp;
+  return delta === (delta | 0) ? delta : BigInt(delta);
+}
+
 /** Synchronous for an uncompressed batch; a promise only when a codec has to compress the records. */
 function encodePartition(
   { partition, firstSequence = 0, messages }: ProducePartitionData,
@@ -114,7 +119,6 @@ function encodePartition(
   let firstTimestamp = dateNow;
   let maxTimestamp = dateNow;
   let seenTimestamp = false;
-  let estimatedBytes = 61;
 
   for (const message of messages) {
     const timestamp = message.timestamp;
@@ -128,11 +132,20 @@ function encodePartition(
         if (timestamp > maxTimestamp) maxTimestamp = timestamp;
       }
     }
+  }
 
-    estimatedBytes += 32;
-    if (message.key != null) estimatedBytes += Buffer.byteLength(message.key);
-    if (message.value != null) estimatedBytes += Buffer.byteLength(message.value);
-    if (message.headers != null) estimatedBytes += sizeOfRecordHeaders(message.headers);
+  const bodySizes = new Int32Array(messages.length);
+  const headerCounts = new Int32Array(messages.length);
+  const headers = { count: 0, size: 0 };
+  let estimatedBytes = RECORD_BATCH_OVERHEAD_BYTES;
+  let offsetDelta = 0;
+  for (const message of messages) {
+    const delta = timestampDelta(message.timestamp ?? dateNow, firstTimestamp);
+    const bodyBytes = measureRecordBody(message, offsetDelta, delta, headers);
+    bodySizes[offsetDelta] = bodyBytes;
+    headerCounts[offsetDelta] = headers.count;
+    estimatedBytes += Encoder.sizeOfVarInt(bodyBytes) + bodyBytes;
+    offsetDelta += 1;
   }
 
   const recordBatch = encodeRecordBatch({
@@ -150,15 +163,13 @@ function encodePartition(
     writeRecords: (encoder) => {
       let offsetDelta = 0;
       for (const message of messages) {
-        encodeRecord(
-          {
-            offsetDelta,
-            timestampDelta: BigInt((message.timestamp ?? dateNow) - firstTimestamp),
-            key: message.key ?? null,
-            value: message.value ?? null,
-            headers: message.headers ?? {},
-          },
+        writeRecord(
           encoder,
+          message,
+          offsetDelta,
+          timestampDelta(message.timestamp ?? dateNow, firstTimestamp),
+          bodySizes[offsetDelta] as number,
+          headerCounts[offsetDelta] as number,
         );
         offsetDelta += 1;
       }
@@ -226,6 +237,24 @@ export function createProduceRequest(apiVersion: number, options: ProduceRequest
   const partitionOptions = { compression, compressionLevel, transactionalId, producerId, producerEpoch };
   const schema = apiVersion >= 9 ? flexibleRequestBodySchema : requestBodySchema;
 
+  function encode(header?: Encoder): Encoder | Promise<Encoder> {
+    // When compressing, `async` turns a partition's encode throw into a rejection that
+    // `Promise.all` observes, so batches already compressing never reject unhandled.
+    const encodeTopicPartition =
+      compression === COMPRESSION_TYPES.None
+        ? (partition: ProducePartitionData) => encodePartition(partition, partitionOptions)
+        : async (partition: ProducePartitionData) => encodePartition(partition, partitionOptions);
+    const topicPartitions = topicData.map(({ partitions }) => partitions.map(encodeTopicPartition));
+    // Uncompressed batches are already encoded, so the body is written without a promise hop.
+    if (isEncoded(topicPartitions)) {
+      return writeBody(topicPartitions, header);
+    }
+    return Promise.all(
+      // eslint-disable-next-line @typescript-eslint/await-thenable -- only the compressed partitions are promises
+      topicPartitions.map((partitions) => Promise.all(partitions)),
+    ).then((partitions) => writeBody(partitions, header));
+  }
+
   return {
     apiKey: API_KEYS.Produce,
     apiVersion,
@@ -233,28 +262,20 @@ export function createProduceRequest(apiVersion: number, options: ProduceRequest
     // A request sent with acks=0 gets no response at all - the broker never writes one to the
     // wire, so the network layer must know not to wait for one.
     expectResponse: () => acks !== 0,
-    encode: () => {
-      // When compressing, `async` turns a partition's encode throw into a rejection that
-      // `Promise.all` observes, so batches already compressing never reject unhandled.
-      const encodeTopicPartition =
-        compression === COMPRESSION_TYPES.None
-          ? (partition: ProducePartitionData) => encodePartition(partition, partitionOptions)
-          : async (partition: ProducePartitionData) => encodePartition(partition, partitionOptions);
-      const topicPartitions = topicData.map(({ partitions }) => partitions.map(encodeTopicPartition));
-      // Uncompressed batches are already encoded, so the body is written without a promise hop.
-      if (isEncoded(topicPartitions)) {
-        return writeBody(topicPartitions);
-      }
-      return Promise.all(
-        // eslint-disable-next-line @typescript-eslint/await-thenable -- only the compressed partitions are promises
-        topicPartitions.map((partitions) => Promise.all(partitions)),
-      ).then(writeBody);
-    },
+    encode: () => encode(),
+    encodeWithHeader: encode,
   };
 
   /** `encodedPartitions[i]` holds the encoded partitions of `topicData[i]`. */
-  function writeBody(encodedPartitions: readonly EncodedPartition[][]): Encoder {
-    const encoder = new Encoder();
+  function writeBody(encodedPartitions: readonly EncodedPartition[][], header: Encoder | undefined): Encoder {
+    // Upper-bound the framing, including room for the encoder's speculative varint writes.
+    let bytes = (header?.size() ?? 0) + 32 + Buffer.byteLength(transactionalId ?? '');
+    for (const [index, topic] of topicData.entries()) {
+      bytes += apiVersion >= PRODUCE_TOPIC_ID_MIN_VERSION ? 24 : 16 + Buffer.byteLength(topic.topic);
+      for (const { recordSet } of encodedPartitions[index] ?? []) bytes += 10 + recordSet.size();
+    }
+    const encoder = new Encoder(bytes);
+    if (header) encoder.writeEncoder(header, { release: true });
 
     if (apiVersion >= PRODUCE_TOPIC_ID_MIN_VERSION) {
       const encodedTopicData = topicData.map((topic, index) => ({

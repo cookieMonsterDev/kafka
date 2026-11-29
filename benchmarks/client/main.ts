@@ -167,6 +167,7 @@ function parseRunSpec(raw: string | undefined): RunSpec {
     seed: requireNumber(parsed, 'seed', 0),
     messageCount: requireNumber(parsed, 'messageCount', 0),
     warmupCount: requireNumber(parsed, 'warmupCount', 0),
+    consumePasses: parsed.consumePasses === undefined ? undefined : requireNumber(parsed, 'consumePasses', 1),
     rateMessagesPerSecond: requireNumber(parsed, 'rateMessagesPerSecond', 0, { isInteger: false }),
     durationMs: requireNumber(parsed, 'durationMs', 0),
     wire: parseWire(parsed.wire),
@@ -191,6 +192,7 @@ interface RunState {
   runtime: RuntimeInfo;
   spec: RunSpec | null;
   clientVersion: string | null;
+  crc32cImplementation?: () => ClientResult['crc32cImplementation'];
   capabilityGaps: string[];
   observed: ObservedCounts;
   clients: ClientTracker;
@@ -243,6 +245,7 @@ async function finish(
       version: state.runtime.version,
     },
     clientVersion: state.clientVersion,
+    crc32cImplementation: state.crc32cImplementation?.(),
     capabilityGaps: state.capabilityGaps,
     observed: { ...state.observed },
     metrics: status === 'ok' ? metrics : null,
@@ -270,6 +273,7 @@ async function execute(state: RunState, mode: Mode, spec: RunSpec): Promise<RunM
   const definition = scenarios[spec.scenario];
   const records = createRecordPool(spec.payload, spec.seed);
   const adapter = await loadAdapter(spec.client);
+  state.crc32cImplementation = adapter.crc32cImplementation;
   try {
     state.clientVersion = adapter.version();
   } catch (error) {

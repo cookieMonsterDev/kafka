@@ -329,6 +329,10 @@ function isClientResult(value: unknown): value is ClientResult {
   if (!isStringOrNull(value.clientVersion)) {
     return false;
   }
+  const crc32c = value.crc32cImplementation;
+  if (crc32c !== undefined && crc32c !== 'native' && crc32c !== 'javascript') {
+    return false;
+  }
   if (!Array.isArray(capabilityGaps) || !capabilityGaps.every((gap) => typeof gap === 'string')) {
     return false;
   }

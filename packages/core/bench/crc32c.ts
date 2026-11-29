@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 
 type Crc32cModule = typeof import('../src/protocol/crc32c');
 
-const SIZES = [256, 1024, 16 * 1024, 1024 * 1024];
+const SIZES = [256, 1024, 16 * 1024, 256 * 1024, 1024 * 1024];
 const ROUNDS = 5;
 const MIN_ROUND_MS = Number(process.env.BENCH_CRC32C_MS ?? 200);
 

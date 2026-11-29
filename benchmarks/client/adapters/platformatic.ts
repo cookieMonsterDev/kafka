@@ -188,6 +188,9 @@ function createConsumer(options: AdapterOptions): BenchConsumer {
 
 function capabilityGaps(options: AdapterOptions, scenario: ScenarioDefinition): string[] {
   const gaps = unverifiedCrcGaps(scenario);
+  if (options.profile === 'defaults' && scenario.kind === 'consume' && scenario.commitEvery === 0) {
+    gaps.push('auto-commit: commits when a fetch enters the stream; offsets can advance before application delivery');
+  }
   if (options.profile !== 'normalized' || scenario.kind === 'consume') {
     return gaps;
   }

@@ -1,5 +1,6 @@
 import { Encoder } from '../protocol/encoder';
 import { RECORD_BATCH_OVERHEAD_BYTES } from '../protocol/records/batch';
+import { recordSetMetrics } from '../protocol/records/record-set-metrics';
 import type { RecordBatchContext } from '../protocol/records/record';
 import type { QueueItem, Worker } from './worker';
 
@@ -33,6 +34,8 @@ export function estimatePrefetchBytes(batch: PrefetchSizedBatch): number {
   if (cached !== undefined) return cached;
 
   const messages = batch.rawMessages ?? batch.messages;
+  const decoded = messages && recordSetMetrics.get(messages);
+  if (decoded) return Math.max(1, decoded.bytes);
   let bytes = 0;
   let previousBatchContext: RecordBatchContext | undefined;
   for (const message of messages ?? []) {

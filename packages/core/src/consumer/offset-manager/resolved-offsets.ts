@@ -16,13 +16,25 @@ export class ResolvedOffsets {
   #hasPending = false;
 
   resolve(topic: string, partition: number, offset: bigint): void {
+    this.#pendingForTopic(topic).set(partition, offset);
+    this.#hasPending = true;
+  }
+
+  resolvePartition(topic: string, partition: number): (offset: bigint) => void {
+    const pendingTopic = this.#pendingForTopic(topic);
+    return (offset) => {
+      pendingTopic.set(partition, offset);
+      this.#hasPending = true;
+    };
+  }
+
+  #pendingForTopic(topic: string): Map<number, bigint> {
     let pendingTopic = this.#pending.get(topic);
     if (pendingTopic === undefined) {
       pendingTopic = new Map();
       this.#pending.set(topic, pendingTopic);
     }
-    pendingTopic.set(partition, offset);
-    this.#hasPending = true;
+    return pendingTopic;
   }
 
   /** Applies pending offsets and returns the map; callers may edit it until the next `resolve()`. */

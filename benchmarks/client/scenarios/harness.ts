@@ -24,6 +24,10 @@ export class ClientTracker {
     return consumer;
   }
 
+  async disconnect(client: BenchProducer | BenchConsumer): Promise<void> {
+    if (this.#open.delete(client)) await client.disconnect();
+  }
+
   /** Disconnects every open client in parallel; returns the error messages instead of throwing. */
   async disconnectAll(): Promise<string[]> {
     const clients = [...this.#open];

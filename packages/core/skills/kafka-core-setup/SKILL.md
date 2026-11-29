@@ -40,7 +40,8 @@ npm install @cookiemonsterdev/kafka-core
 
 This also installs the optional `@node-rs/crc32` package for faster record batch checksums. Keep
 it unless the user asks otherwise (no `--omit=optional`). `getCrc32cImplementation()` returns
-`'native'` or `'javascript'`.
+`'native'` or `'javascript'`. Pass `{ loadNative: false }` to inspect the current
+implementation without loading the binding.
 
 Minimal client:
 

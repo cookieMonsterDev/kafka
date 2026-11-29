@@ -1,9 +1,9 @@
 /**
  * TypeScript Kafka client for Kafka 0.10+.
  *
- * @see https://kafka.apache.org/43/getting-started/introduction/
- * @see https://kafka.apache.org/43/design/design/
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/getting-started/introduction/
+ * @see https://kafka.apache.org/44/design/design/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export { Kafka } from './client';
 
@@ -59,6 +59,10 @@ export { ACL_PERMISSION_TYPES as AclPermissionTypes } from './protocol/enums/acl
 export { RESOURCE_PATTERN_TYPES as ResourcePatternTypes } from './protocol/enums/resource-pattern-types';
 export { SCRAM_MECHANISMS as ScramMechanisms } from './protocol/enums/scram-mechanisms';
 export { FEATURE_UPDATE_UPGRADE_TYPES as FeatureUpdateUpgradeTypes } from './admin/types';
+export { OFFSET_SPECS as OffsetSpecs } from './protocol/enums/offset-specs';
+export { STREAMS_TOPOLOGY_DESCRIPTION_STATUSES as StreamsTopologyDescriptionStatuses } from './protocol/enums/streams-topology-description-statuses';
+export type { StreamsTopologyDescriptionStatus } from './protocol/enums/streams-topology-description-statuses';
+export type { OffsetSpec } from './protocol/enums/offset-specs';
 export { SHARE_ACKNOWLEDGE_TYPE, SHARE_ACQUIRE_MODE } from './share-consumer/index';
 
 export {
@@ -188,9 +192,13 @@ export type {
   ActiveProducerState,
   AclEntry,
   AclFilter,
+  ApiVersionDescription,
+  BrokerApiVersionsDescription,
+  DescribeApiVersionsOptions,
   DescribeFeaturesResult,
   DescribeMetadataQuorumResult,
   DescribeProducersOptions,
+  AlterPartitionReassignmentsOptions,
   DescribeReplicaLogDirsReplica,
   DescribeReplicaLogDirsResult,
   DescribeTopicPartitionsCursor,
@@ -199,19 +207,31 @@ export type {
   DescribeTopicPartitionsResult,
   DescribeTopicPartitionsTopic,
   DescribeTopicPartitionsTopicInput,
+  LogDirDescription,
+  ListedGroup,
+  ListGroupsOptions,
   FeatureUpdate,
   FeatureUpdateUpgradeType,
+  FetchTopicOffsetsOptions,
+  ListConsumerGroupOffsetsGroupInput,
+  ListConsumerGroupOffsetsOptions,
   ListTransactionsOptions,
   PartitionProducerState,
   AddRaftVoterOptions,
   RemoveRaftVoterOptions,
   UnregisterBrokerOptions,
+  UnregisterControllerOptions,
   AssignReplicasToDirsOptions,
   AssignReplicasToDirsReplica,
   TopicConfig,
   TopicOffset,
   ConsumerGroupDescription,
   ConsumerGroupMemberDescription,
+  ConsumerGroupOffsets,
+  DescribeStreamsGroupsOptions,
+  StreamsGroupDescription,
+  StreamsGroupMemberDescription,
+  StreamsTopologyDescription,
   CreateDelegationTokenOptions,
   CreateDelegationTokenResult,
   DelegationToken,

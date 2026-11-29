@@ -137,7 +137,7 @@ export interface ConsumerGroupOptions {
   /**
    * Group membership protocol. `'classic'` uses JoinGroup/SyncGroup; `'consumer'` uses
    * ConsumerGroupHeartbeat (KIP-848). Default `'classic'`.
-   * @see https://kafka.apache.org/43/configuration/consumer-configs/#group.protocol
+   * @see https://kafka.apache.org/44/configuration/consumer-configs/#group.protocol
    */
   groupProtocol?: 'classic' | 'consumer';
   /**
@@ -145,7 +145,7 @@ export interface ConsumerGroupOptions {
    * (`serverAssignor` on ConsumerGroupHeartbeat). Only meaningful when `groupProtocol` is
    * `'consumer'`; set with `groupProtocol: 'classic'` it is ignored (logged at debug level),
    * the same as this codebase's other consumer-protocol-only options.
-   * @see https://kafka.apache.org/43/configuration/consumer-configs/#group.remote.assignor
+   * @see https://kafka.apache.org/44/configuration/consumer-configs/#group.remote.assignor
    */
   groupRemoteAssignor?: 'uniform' | 'range';
   /**
@@ -167,7 +167,7 @@ export interface ConsumerGroupOptions {
   /**
    * Verify each fetched record batch's CRC on decode; `false` skips the check for throughput.
    * Default `true`.
-   * @see https://kafka.apache.org/43/configuration/consumer-configs/#check.crcs
+   * @see https://kafka.apache.org/44/configuration/consumer-configs/#check.crcs
    */
   checkCrcs?: boolean;
   /** See {@link ConsumerRunConfig.onPartitionsRevoked}. */
@@ -188,8 +188,7 @@ export interface ConsumerGroupHandle {
   readonly groupId: string | null;
   readonly memberId: string | null;
   /**
-   * When the next heartbeat is due, in epoch milliseconds, or `Infinity` when none is. Compared
-   * per record, so it is a number rather than a method.
+   * When the next heartbeat is due, in epoch milliseconds, or `Infinity` when none is.
    */
   readonly nextHeartbeatAt: number;
   shuttingDown?: boolean;
@@ -201,6 +200,7 @@ export interface ConsumerGroupHandle {
   fetch: (nodeId: string) => Promise<Batch[]>;
   getNodeIds: () => string[];
   resolveOffset: (topicPartitionOffset: TopicPartitionOffset) => void;
+  resolvePartitionOffset: (topic: string, partition: number) => (offset: bigint) => void;
   commitOffsets: (offsets?: Offsets) => Promise<void>;
   commitOffsetsIfNecessary: () => Promise<void>;
   uncommittedOffsets: () => OffsetsByTopicPartition;
@@ -363,7 +363,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     // A group member without a group id never joins, so it has nowhere to commit either.
     const target =
       this.#membership.isGroupMember && groupId !== null
-        ? new GroupMemberCommitTarget(cluster, groupId, this.#membership)
+        ? new GroupMemberCommitTarget(cluster, groupId, this.#membership, groupProtocol)
         : new AssignModeCommitTarget(cluster, groupId);
     this.offsetTracker = new OffsetTracker({
       cluster,
@@ -592,6 +592,10 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
 
   resolveOffset({ topic, partition, offset }: TopicPartitionOffset): void {
     this.offsetTracker.resolveOffset({ topic, partition, offset });
+  }
+
+  resolvePartitionOffset(topic: string, partition: number): (offset: bigint) => void {
+    return this.offsetTracker.resolvePartitionOffset(topic, partition);
   }
 
   seek({ topic, partition, offset }: TopicPartitionOffset): void {

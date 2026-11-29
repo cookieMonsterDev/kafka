@@ -54,11 +54,18 @@ export class Batch {
     this.rawMessages = partitionData.messages;
 
     this.messagesWithinOffset = messagesFromOffset(this.rawMessages, fetchedOffset);
-    const messages = filterAbortedMessages({
-      messages: this.messagesWithinOffset,
-      abortedTransactions: partitionData.abortedTransactions,
-      excludeControlRecords: true,
-    });
+    const { abortedTransactions } = partitionData;
+    const canSkipFiltering =
+      partitionState !== null &&
+      !abortedTransactions?.length &&
+      recordSetMetrics.get(this.rawMessages)?.hasControlRecords === false;
+    const messages = canSkipFiltering
+      ? this.messagesWithinOffset
+      : filterAbortedMessages({
+          messages: this.messagesWithinOffset,
+          abortedTransactions,
+          excludeControlRecords: true,
+        });
     // Handlers can mutate the public `messages`; sharing the array would change `lastOffset()`.
     this.messages = messages === this.messagesWithinOffset ? messages.slice() : messages;
     this.partitionState = partitionState;
@@ -123,3 +130,4 @@ export class Batch {
     return this.highWatermark - 1n - firstOffset;
   }
 }
+import { recordSetMetrics } from '../protocol/records/record-set-metrics';

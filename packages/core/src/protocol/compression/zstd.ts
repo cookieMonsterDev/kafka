@@ -2,6 +2,7 @@ import { KafkaNonRetriableError } from '../../errors';
 import { isBunNativeEnabled } from '../../runtime/runtime';
 import type { CompressionCodec } from './index';
 import { MAX_DECOMPRESSED_SIZE } from './limits';
+import { compactZlibOutput, decompressionChunkSize } from './zlib-output';
 
 /** Loaded on first ZSTD use that needs `node:zlib`, so importing the client loads neither it nor `node:util`. */
 async function importZstd() {
@@ -43,7 +44,8 @@ function bunZstdCompressorFor(level: number | undefined): BunZstd | undefined {
 export async function decompressZstd(buffer: Buffer, maxOutputLength = MAX_DECOMPRESSED_SIZE): Promise<Buffer> {
   const { decompress } = await loadZstd();
   try {
-    return await decompress(buffer, { maxOutputLength });
+    const output = await decompress(buffer, { maxOutputLength, chunkSize: decompressionChunkSize(buffer.length) });
+    return compactZlibOutput(output);
   } catch (e) {
     const error = e as NodeJS.ErrnoException;
     if (error.code === 'ERR_BUFFER_TOO_LARGE') {

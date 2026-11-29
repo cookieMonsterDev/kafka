@@ -19,6 +19,15 @@ describe('protocol/error-codes', () => {
   });
 
   describe('createErrorFromCode', () => {
+    it("uses the broker's message when one is given and the generic one otherwise", () => {
+      expect(createErrorFromCode(69, { message: 'Group g1 not found.' })).toMatchObject({
+        type: 'GROUP_ID_NOT_FOUND',
+        code: 69,
+        message: 'Group g1 not found.',
+      });
+      expect(createErrorFromCode(69, { message: null }).message).toBe('The group id was not found');
+    });
+
     it('builds a KafkaProtocolError from a known code', () => {
       const error = createErrorFromCode(1);
       expect(error.type).toBe('OFFSET_OUT_OF_RANGE');
@@ -39,8 +48,8 @@ describe('protocol/error-codes', () => {
       expect(error.retriable).toBe(true);
     });
 
-    it('includes official error codes 90-133', () => {
-      for (let code = 90; code <= 133; code++) {
+    it('includes official error codes 90-136', () => {
+      for (let code = 90; code <= 136; code++) {
         expect(ERROR_CODES.some((entry) => entry.code === code)).toBe(true);
       }
     });
@@ -48,6 +57,12 @@ describe('protocol/error-codes', () => {
     it('treats UNKNOWN_TOPIC_ID as retriable', () => {
       const error = createErrorFromCode(100);
       expect(error.type).toBe('UNKNOWN_TOPIC_ID');
+      expect(error.retriable).toBe(true);
+    });
+
+    it('treats STALE_MEMBER_EPOCH as retriable', () => {
+      const error = createErrorFromCode(113);
+      expect(error.type).toBe('STALE_MEMBER_EPOCH');
       expect(error.retriable).toBe(true);
     });
 
@@ -67,6 +82,14 @@ describe('protocol/error-codes', () => {
       const error = createErrorFromCode(133);
       expect(error.type).toBe('SHARE_SESSION_LIMIT_REACHED');
       expect(error.retriable).toBe(true);
+    });
+
+    it.each([
+      [134, 'GROUP_DELETION_FAILED'],
+      [135, 'STREAMS_TOPOLOGY_DESCRIPTION_UPDATE_FAILED'],
+      [136, 'CONTROLLER_ID_NOT_REGISTERED'],
+    ])('maps Kafka 4.4 code %i to non-retriable %s', (code, type) => {
+      expect(createErrorFromCode(code)).toMatchObject({ type, code, retriable: false });
     });
 
     it('falls back to a KAFKA_UNKNOWN_ERROR_CODE placeholder for unknown codes', () => {

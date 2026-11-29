@@ -31,7 +31,7 @@ export type DescribeLogDirsResponseV2Body = DescribeLogDirsResponseV0Body;
  * Flexible-version API. Response header v1's trailing TAG_BUFFER is skipped by `Connection`
  * before `decode()` runs.
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 const partitionSchema = flexibleObject([
   field('partition', int32),
@@ -39,8 +39,11 @@ const partitionSchema = flexibleObject([
   field('offsetLag', int64),
   field('isFuture', boolean),
 ]);
-const topicSchema = flexibleObject([field('topic', compactString), field('partitions', compactArray(partitionSchema))]);
-const logDirSchema = flexibleObject([
+export const topicSchema = flexibleObject([
+  field('topic', compactString),
+  field('partitions', compactArray(partitionSchema)),
+]);
+export const logDirSchema = flexibleObject([
   field('errorCode', int16),
   field('logDir', compactString),
   field('topics', compactArray(topicSchema)),

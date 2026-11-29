@@ -48,7 +48,7 @@ const smokeCounts: CountTable = {
 };
 
 // Standard counts aim at a 10 to 20 s measured window for the slowest client, and each run's topic must fit
-// the broker's tmpfs (README, "Calibrating"). P2 is calibrated for both payloads; the rest are first estimates.
+// the broker's tmpfs (README, "Calibrating"). For 100 B, only P2 has been calibrated.
 const smallStandardCounts: CountTable = {
   P1: sized(30_000, 2_000, 300_000),
   P2: sized(3_000_000, 100_000, 300_000),
@@ -63,18 +63,18 @@ const smallStandardCounts: CountTable = {
   L1: sized(1, 0, 60_000),
 };
 
-// 1 KiB records are about 10 times larger on disk, so the uncalibrated scenarios run a quarter of the
-// 100 B counts.
+// For 1 KiB, storage caps consume counts before every client can reach the target window.
+// 1.4M records including warm-up fit within the schedule test's 75% tmpfs budget.
 const mediumStandardCounts: CountTable = {
-  P1: sized(7_500, 500, 300_000),
+  P1: sized(120_000, 5_000, 300_000),
   P2: sized(1_200_000, 60_000, 300_000),
-  P3: sized(250_000, 12_500, 300_000),
-  P4: sized(125_000, 6_250, 300_000),
-  P5: sized(250_000, 12_500, 300_000),
-  C1: sized(500_000, 12_500, 300_000),
-  C2: sized(500_000, 12_500, 300_000),
-  C3: sized(250_000, 12_500, 300_000),
-  C4: sized(250_000, 12_500, 300_000),
+  P3: sized(350_000, 17_500, 300_000),
+  P4: sized(250_000, 12_500, 300_000),
+  P5: sized(350_000, 17_500, 300_000),
+  C1: sized(1_350_000, 50_000, 300_000),
+  C2: sized(1_350_000, 50_000, 300_000),
+  C3: sized(1_350_000, 50_000, 300_000),
+  C4: sized(1_350_000, 50_000, 300_000),
   E1: rated(5_000, 15_000, 5_000, 120_000),
   L1: sized(1, 0, 60_000),
 };
@@ -86,8 +86,11 @@ const standardCounts: Readonly<Record<PayloadSize, CountTable>> = {
 
 /** Counts for one scenario and payload after `countScale`; L1 is never scaled. */
 export function runCounts(tier: Tier, scenario: ScenarioId, countScale: number, payload: PayloadSize): RunCounts {
-  const base = (tier === 'smoke' ? smokeCounts : standardCounts[payload])[scenario];
   const kind = scenarios[scenario].kind;
+  const base =
+    tier === 'full' && payload === 'small' && kind === 'consume'
+      ? sized(5_000_000, 50_000, 300_000)
+      : (tier === 'smoke' ? smokeCounts : standardCounts[payload])[scenario];
   if (kind === 'startup') {
     return base;
   }
@@ -102,6 +105,8 @@ export function runCounts(tier: Tier, scenario: ScenarioId, countScale: number, 
     timeoutMs,
   );
 }
+
+const fullConsumePasses: Record<PayloadSize, number> = { medium: 9, small: 6 };
 
 export function defaultScenarios(tier: Tier): ScenarioId[] {
   return scenarioIds.filter((id) => scenarios[id].tiers.includes(tier));
@@ -205,6 +210,10 @@ export interface RunSpecOptions {
 export function createRunSpec(options: RunSpecOptions): RunSpec {
   const { cell, repetition, runId, context } = options;
   const counts = runCounts(context.tier, cell.scenario, context.countScale, context.payload);
+  const consumePasses =
+    context.tier === 'full' && scenarios[cell.scenario].kind === 'consume'
+      ? fullConsumePasses[context.payload]
+      : undefined;
   return {
     runId,
     scenario: cell.scenario,
@@ -221,10 +230,11 @@ export function createRunSpec(options: RunSpecOptions): RunSpec {
     seed: payloadSeed,
     messageCount: counts.messageCount,
     warmupCount: counts.warmupCount,
+    consumePasses,
     rateMessagesPerSecond: counts.rateMessagesPerSecond,
     durationMs: counts.durationMs,
     wire: scenarios[cell.scenario].wire,
-    timeoutMs: counts.timeoutMs,
+    timeoutMs: counts.timeoutMs * (consumePasses ?? 1),
   };
 }
 

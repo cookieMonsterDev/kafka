@@ -10,7 +10,7 @@ import { zstdCodec } from './zstd';
  * equally async `Bun.zstdCompress` unless `KAFKA_BUN_NATIVE=0`. Snappy and LZ4 run the JS
  * codecs on `worker_threads` so compress/decompress does not stall the event
  * loop; optional native `snappy` / `lz4` packages are used when present and async.
- * @see https://kafka.apache.org/43/implementation/messages/
+ * @see https://kafka.apache.org/44/implementation/messages/
  */
 export const COMPRESSION_TYPES = Object.freeze({
   None: 0,
@@ -37,17 +37,26 @@ export interface CompressionCodec {
 
 export type CompressionCodecFactory = () => CompressionCodec;
 
+const gzipFactory = (): CompressionCodec => gzipCodec;
+const zstdFactory = (): CompressionCodec => zstdCodec;
+
 /**
  * GZIP, Snappy, LZ4, and ZSTD are built in. Built-in entries remain overridable
  * through this mutable registry:
  * `CompressionCodecs[CompressionTypes.LZ4] = () => myLz4Codec`.
  */
 export const CompressionCodecs: Record<number, CompressionCodecFactory> = {
-  [COMPRESSION_TYPES.GZIP]: () => gzipCodec,
+  [COMPRESSION_TYPES.GZIP]: gzipFactory,
   [COMPRESSION_TYPES.Snappy]: () => snappyCodec,
   [COMPRESSION_TYPES.LZ4]: () => lz4Codec,
-  [COMPRESSION_TYPES.ZSTD]: () => zstdCodec,
+  [COMPRESSION_TYPES.ZSTD]: zstdFactory,
 };
+
+/** Only these codecs guarantee both bounded output and asynchronous decompression. */
+export function isBuiltInZlibCodec(attributes: number): boolean {
+  const factory = CompressionCodecs[attributes & COMPRESSION_CODEC_MASK];
+  return factory === gzipFactory || factory === zstdFactory;
+}
 
 export function lookupCodec(type: number): CompressionCodec | null {
   const factory = CompressionCodecs[type];

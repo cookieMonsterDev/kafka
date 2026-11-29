@@ -13,6 +13,13 @@ export interface FinalizedFeature {
   minVersionLevel: number;
 }
 
+/** Each finalized feature's level (its max version level) by feature name; empty before ApiVersions v3. */
+export type FinalizedFeatureLevels = Readonly<Record<string, number>>;
+
+export function finalizedFeatureLevels(finalizedFeatures: readonly FinalizedFeature[]): FinalizedFeatureLevels {
+  return Object.fromEntries(finalizedFeatures.map(({ name, maxVersionLevel }) => [name, maxVersionLevel]));
+}
+
 export interface ApiVersionsFeatureFields {
   supportedFeatures: SupportedFeature[];
   finalizedFeaturesEpoch: bigint;
@@ -38,7 +45,7 @@ const finalizedFeaturesSchema = compactArray(finalizedFeatureSchema);
 /**
  * Parses ApiVersions v3+ body tagged fields (KIP-584 / KIP-482).
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export function readApiVersionsFeatureFields(decoder: Decoder): ApiVersionsFeatureFields {
   const supportedFeatures: SupportedFeature[] = [];

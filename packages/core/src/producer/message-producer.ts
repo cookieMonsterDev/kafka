@@ -11,7 +11,7 @@ import { runHooks } from '../utils/run-hooks';
 import type { IdempotenceLedger } from './idempotence-ledger';
 import { mergeTopicMessages } from './merge-topic-messages';
 import { createNodeLatencyTracker, type NodeLatencyTracker } from './node-latency-tracker';
-import { createRecordAccumulator } from './record-accumulator';
+import { createRecordAccumulator, type ProduceCall } from './record-accumulator';
 import { createSendMessages, type OpenTransaction } from './send-messages';
 import type {
   CustomPartitioner,
@@ -44,7 +44,7 @@ export interface MessageProducerOptions {
   /**
    * Delay in ms to wait for more records before sending a Produce request. Default 5. `0` adds no
    * delay: calls made in the same event-loop turn still leave together, as one Produce per broker.
-   * @see https://kafka.apache.org/43/configuration/producer-configs/#linger.ms
+   * @see https://kafka.apache.org/44/configuration/producer-configs/#linger.ms
    */
   lingerMs?: number;
   /**
@@ -53,13 +53,13 @@ export interface MessageProducerOptions {
    * including records from an earlier flush still awaiting their response. The buffer flushes as
    * soon as that total reaches `batchSize`, without waiting out `lingerMs`. Ignored when lingerMs
    * is 0. Default 16384; pass `0` to not flush by size.
-   * @see https://kafka.apache.org/43/configuration/producer-configs/#batch.size
+   * @see https://kafka.apache.org/44/configuration/producer-configs/#batch.size
    */
   batchSize?: number;
   /**
    * Max bytes of linger-buffered records. `send()` waits until a flush frees space,
    * or rejects with `KafkaTimeout` after the send timeout. Unset or 0 is unlimited.
-   * Ignored when lingerMs is 0. @see https://kafka.apache.org/43/configuration/producer-configs/#buffer.memory
+   * Ignored when lingerMs is 0. @see https://kafka.apache.org/44/configuration/producer-configs/#buffer.memory
    */
   bufferMemory?: number;
   /**
@@ -67,7 +67,7 @@ export interface MessageProducerOptions {
    * retry attempt, together. Once it elapses, the call rejects with `KafkaDeliveryTimeoutError`
    * regardless of retries remaining. Default 120_000; 0 (or below) disables the deadline.
    * No retry starts after the deadline; an attempt already in flight is left to finish.
-   * @see https://kafka.apache.org/43/configuration/producer-configs/#delivery.timeout.ms
+   * @see https://kafka.apache.org/44/configuration/producer-configs/#delivery.timeout.ms
    */
   deliveryTimeoutMs?: number;
   /**
@@ -76,7 +76,7 @@ export interface MessageProducerOptions {
    * occupies a linger slot. Records accumulating in the linger buffer are flushed before a new
    * call would push the pending total past the cap, so no single flush groups more than
    * `maxRequestSize` bytes together. Default 1_048_576 (1 MiB), matching Java's default.
-   * @see https://kafka.apache.org/43/configuration/producer-configs/#max.request.size
+   * @see https://kafka.apache.org/44/configuration/producer-configs/#max.request.size
    */
   maxRequestSize?: number;
   /** Ordered async `onSend`/`onAck` hooks. See {@link ProducerHooks}. */
@@ -96,7 +96,7 @@ const DEFAULT_TIMEOUT = 30_000;
 const DEFAULT_LINGER_MS = 5;
 const DEFAULT_BATCH_SIZE = 16_384;
 const DEFAULT_DELIVERY_TIMEOUT_MS = 120_000;
-/** Java `max.request.size` default. @see https://kafka.apache.org/43/configuration/producer-configs/#max.request.size */
+/** Java `max.request.size` default. @see https://kafka.apache.org/44/configuration/producer-configs/#max.request.size */
 const DEFAULT_MAX_REQUEST_SIZE = 1_048_576;
 
 function fieldBytes(value: Buffer | string | null | undefined): number {
@@ -212,10 +212,12 @@ export function createMessageProducer({
     validateConnectionStatus();
 
     const versions = cluster.brokerPool.versions;
-    const hasHeaders = topicMessages.some(({ messages }) =>
-      messages.some((message) => message.headers != null && Object.keys(message.headers).length > 0),
-    );
-    if (hasHeaders && (versions == null || !supportsHeaders(versions))) {
+    if (
+      (versions == null || !supportsHeaders(versions)) &&
+      topicMessages.some(({ messages }) =>
+        messages.some((message) => message.headers != null && Object.keys(message.headers).length > 0),
+      )
+    ) {
       throw new KafkaNonRetriableError('Message headers require Produce API version 3 or higher (Kafka 0.11+)');
     }
 
@@ -228,45 +230,38 @@ export function createMessageProducer({
     return totalBytes;
   }
 
-  async function sendBatch({
-    acks,
-    timeout,
-    compression,
-    compressionLevel,
-    topicMessages = [],
-    signal,
-  }: ProducerBatch & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
-    const resolvedAcks = acks ?? defaultAcks ?? DEFAULT_ACKS;
-    const resolvedTimeout = timeout ?? DEFAULT_TIMEOUT;
-    const resolvedCompression = compression ?? defaultCompression;
-    const resolvedCompressionLevel = compressionLevel ?? defaultCompressionLevel;
+  function sendBatch(batch: ProducerBatch & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
+    try {
+      const { acks, timeout, compression, compressionLevel, topicMessages = [], signal } = batch;
+      const resolvedAcks = acks ?? defaultAcks ?? DEFAULT_ACKS;
+      const resolvedTimeout = timeout ?? DEFAULT_TIMEOUT;
+      const resolvedCompression = compression ?? defaultCompression;
+      const resolvedCompressionLevel = compressionLevel ?? defaultCompressionLevel;
+      const bytes = validateBatch(topicMessages, resolvedAcks, resolvedCompression);
+      const call = {
+        topicMessages: mergeTopicMessages(topicMessages),
+        acks: resolvedAcks,
+        timeout: resolvedTimeout,
+        compression: resolvedCompression,
+        compressionLevel: resolvedCompressionLevel,
+        bytes,
+      };
+      if (hooks?.onSend?.length || hooks?.onAck?.length) return sendWithHooks(call, signal);
+      return rejectOnAbort(accumulator.append(call), signal);
+    } catch (error) {
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- keep the async send contract
+      return Promise.reject(error);
+    }
+  }
 
-    const totalBytes = validateBatch(topicMessages, resolvedAcks, resolvedCompression);
-    const mergedTopicMessages = mergeTopicMessages(topicMessages);
-
-    // `runHooks` is async, so awaiting it always costs a microtask tick even when there is
-    // nothing to run. Guard on hooks being configured so a hookless producer keeps the exact
-    // same synchronous-until-dispatch/enqueue timing as before this feature existed.
-    const hookEvent = {
-      topicMessages: mergedTopicMessages,
-      acks: resolvedAcks,
-      timeout: resolvedTimeout,
-      compression: resolvedCompression,
-    };
+  async function sendWithHooks(call: ProduceCall, signal: AbortSignal | undefined): Promise<RecordMetadata[]> {
+    const { topicMessages, acks, timeout, compression } = call;
+    const hookEvent = { topicMessages, acks, timeout, compression };
     if (hooks?.onSend?.length) {
       await runHooks(hooks.onSend, hookEvent, 'onSend', logger);
     }
 
-    const produce = accumulator.append({
-      topicMessages: mergedTopicMessages,
-      acks: resolvedAcks,
-      timeout: resolvedTimeout,
-      compression: resolvedCompression,
-      compressionLevel: resolvedCompressionLevel,
-      bytes: totalBytes,
-    });
-
-    const settled = rejectOnAbort(produce, signal);
+    const settled = rejectOnAbort(accumulator.append(call), signal);
     if (!hooks?.onAck?.length) return settled;
 
     try {
@@ -279,16 +274,14 @@ export function createMessageProducer({
     }
   }
 
-  async function send({
-    acks,
-    timeout,
-    compression,
-    compressionLevel,
-    topic,
-    messages,
-    signal,
-  }: ProducerRecord & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
-    return sendBatch({ acks, timeout, compression, compressionLevel, topicMessages: [{ topic, messages }], signal });
+  function send(record: ProducerRecord & { signal?: AbortSignal }): Promise<RecordMetadata[]> {
+    try {
+      const { acks, timeout, compression, compressionLevel, topic, messages, signal } = record;
+      return sendBatch({ acks, timeout, compression, compressionLevel, topicMessages: [{ topic, messages }], signal });
+    } catch (error) {
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- keep the async send contract
+      return Promise.reject(error);
+    }
   }
 
   return { send, sendBatch, flush: accumulator.flush };

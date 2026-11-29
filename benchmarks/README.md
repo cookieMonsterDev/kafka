@@ -64,19 +64,35 @@ in [`client/spec.ts`](client/spec.ts), and the message counts per tier and paylo
 Each payload has its own `standard` counts. P2 is calibrated for both, from P2-only sessions on 2026-11-16. With
 1,000,000 records of 1 KiB (40,000 warm-up), the slowest series, KafkaJS on Node.js 24, measured 9.3 s, so the
 default is 1,200,000 records with 60,000 warm-up. With 3,000,000 records of 100 B (120,000 warm-up), the slowest,
-Confluent, measured 15.2 s; the default keeps 3,000,000 records with 100,000 warm-up. The other scenarios are
-still first estimates, and 1 KiB runs a quarter of their 100 B counts. Before publishing on a machine:
+Confluent, measured 15.2 s; the default keeps 3,000,000 records with 100,000 warm-up.
 
-1. Scale the counts (`--count-scale`) until the measured window lasts 10–20 s for the slowest client, then
-   update `runner/schedule.ts`. Keep each run's topic, warm-up included, well inside the broker's 2 GiB tmpfs:
-   1,260,000 records of 1 KiB take about 1.4 GB. The runner deletes every run's topic and waits for
-   its files to go before the next run starts, so only one topic's data is on the tmpfs at a time;
-   `runner/schedule.test.ts` checks the default counts against that limit.
-2. Run an A/A session: `pnpm benchmarks:run --tier standard --clients kafka-core --aa`. It adds a second
+For 1 KiB, session `20261116193938-e9d9dad43d38` put the slowest P1 and P3 medians at 0.80 s for 7,500 records
+and 12.1 s for 250,000 records. Those rates project to about 13 s and 17 s at the new counts. P4 and P5 use
+initial estimates based on P3. C1–C4 use 1,350,000 measured records and 50,000 warm-up records, near the
+test's storage budget. At the observed C1 and C2 rates, the fastest cells are projected to take about 0.8 s.
+Verify the new counts in Docker before publishing, especially Confluent's consume runs under the 2 GiB client cap.
+
+Full-tier C1–C4 replays each seeded topic with fresh consumer groups to target at least 5 s of measured reads
+without increasing the topic beyond the tmpfs budget. Each run uses nine passes with 1 KiB records or six passes
+with 5 million 100 B records per pass. The metrics sum delivered records, measured time and CPU across the
+passes. Memory and event-loop p99 use the largest value across passes. Each pass excludes its warm-up.
+Raw kafka-core results record the active CRC32C provider at the end of the run. Small batches can use the
+JavaScript path until the native provider loads.
+
+Before publishing on a machine:
+
+1. Select a scenario with `--scenarios` and check its estimated topic size, including warm-up, before raising
+   `--count-scale`. Aim for 10–20 s for the slowest client or stop when the topic reaches the storage budget.
+   Update `runner/schedule.ts` with the resulting counts. The runner deletes each topic and waits for its files
+   to go before starting the next run. `runner/schedule.test.ts` checks that every default topic fits within
+   75% of the broker's 2 GiB tmpfs. This leaves room for internal topics and for error in the size estimate.
+2. Run an A/A session: `pnpm benchmarks:run --tier standard --payload medium --clients kafka-core --aa`.
+   Match the payload and tier of the comparison you plan to publish. This adds a second
    kafka-core series, `kafka-core#2`; the report lists the largest difference between the two per scenario.
    That is the noise floor of the machine. A/A sessions themselves cannot be published.
-3. Pass the floor, and a coefficient-of-variation threshold if 5% does not fit, to `report` and `publish`:
-   `--noise-floor 0.03 --noise-threshold 0.04`. Differences inside the floor are reported as inconclusive.
+3. Pass the largest A/A floor among the scenarios and metrics you plan to compare to `report` and `publish`:
+   `--noise-floor 0.03`. Differences inside the floor are reported as inconclusive. Set `--noise-threshold`
+   separately if you need a coefficient-of-variation threshold other than 5%.
 
 ### What one session does
 
@@ -109,7 +125,7 @@ because it used more CPU" stays visible.
 On macOS the VM's vCPUs cannot be pinned to performance cores. That is the main remaining source of noise, and the
 reason for interleaved repetitions and the A/A test.
 
-The broker is `apache/kafka:4.3.2` in KRaft mode, PLAINTEXT only, on an internal Docker network with no published
+The broker is `apache/kafka:4.4.0` in KRaft mode, PLAINTEXT only, on an internal Docker network with no published
 ports ([`docker/compose.yml`](docker/compose.yml)). Client containers have no internet access, no bind mounts, a
 read-only root filesystem, all capabilities dropped, `no-new-privileges` and a pids limit.
 
@@ -138,8 +154,8 @@ client overhead, where differences between clients come mostly from the work eac
 
 ¹ P3, and P4 and P5 built on it, are structurally biased. Each of the 256 workers awaits its own single-record
 `send()`, so the result shows whether and when a client merges records from separate calls, not protocol speed.
-kafkajs and Platformatic send one request per call, librdkafka waits out `linger.ms` for each partition batch, and
-kafka-core flushes once its buffered bytes across all partitions reach `batchSize`
+kafkajs sends one request per call, librdkafka waits out `linger.ms` for each partition batch, and kafka-core and
+Platformatic flush once their buffered bytes across all partitions reach `batchSize`
 ([option mapping](client/adapters/option-mapping.md#kafka-core)). Use P2 as the headline produce comparison; the
 report repeats this note under each of these scenarios.
 
@@ -216,20 +232,19 @@ Recorded from session `20261112113347-fe9c38b14aa8` (tier `standard`, 2026-11-12
   979–2,029 MiB against the 2 GiB client limit, so these are out-of-memory kills inside the library's process, not
   kafka-core failures. The limit stays the same for every client to keep results comparable. `publish` refuses a
   session with these failures.
-- **Consume counts are not calibrated for the faster clients.** With 2,000,000 measured records, the slowest
+- **100 B consume runs finish quickly for faster clients.** With 2,000,000 measured records, the slowest
   passing series took 11.3 s for C1 `normalized` and 8.2 s for C2 (both Confluent; only 2 of its 5 C2 runs passed).
   kafka-core's C1 `defaults` took about 50 s on Node because it committed every 500 records; that build predates
-  the once-per-batch default. Every other series finished in 0.9–6.4 s, which makes those cells the noisiest. The counts stay unchanged, because
-  larger topics would push Confluent into more out-of-memory failures. Recalibrate them, as described in
-  [Calibrating](#calibrating-before-the-first-published-run), once kafka-core's consumer changes have landed.
+  the once-per-batch default. Every other series finished in 0.9–6.4 s, which makes those cells the noisiest.
+  The 100 B counts stay unchanged because larger topics would push Confluent into more out-of-memory failures.
 
 ## Results
 
 - `results/raw/<UTC yyyymmddHHMMSS>-<core sha>/`: one directory per session, gitignored. It holds
   `session.json`, `environment.json`, `support-matrix.json`, `footprint.json`, `runs/<runId>.json`,
   `summary.json` and `report.md`.
-- `results/published/`: committed summaries, one per published session, plus `latest.json`. The docs site reads
-  these, so it never runs benchmarks itself.
+- `results/published/`: committed summaries accepted by `benchmarks:publish`, one per session, plus `latest.json`.
+  The docs page uses the separate generated comparison JSON and can show draft results with failed runs.
 - [`results/schema/summary.schema.json`](results/schema/summary.schema.json): the schema every summary must match.
   Bump `schemaVersion` for incompatible changes.
 
@@ -240,7 +255,7 @@ repetitions than `--min-repetitions` (default 5). Publishing is always a deliber
 ### Docs page
 
 The [Benchmarks page](../packages/docs/src/content/docs/core/reference/benchmarks.md) is generated by
-[`scripts/generate-benchmark-docs.mjs`](../scripts/generate-benchmark-docs.mjs) from one session per payload:
+[`scripts/generate-benchmark-docs.mjs`](../scripts/generate-benchmark-docs.mjs) from a 1 KiB session:
 
 ```sh
 pnpm docs:benchmarks --competitors benchmarks/results/raw/<session> --core benchmarks/results/raw/<session>
@@ -248,10 +263,8 @@ pnpm docs:benchmarks           # re-render from the committed packages/docs/src/
 pnpm docs:benchmarks --check   # fail if the page or the JSON is out of date
 ```
 
-A session replaces only the results of its own payload, so the 1 KiB and 100 B sessions can be run separately.
-The page prints the setup each session ran: payload shape and an example record, record counts, warm-up and
-measured time, the pinned wire settings per scenario, the broker, the host and the resource limits. A chart
-whose headline payload has no published results shows the other payload, and its subtitle names the payload.
+The page shows the payload shape and an example record, planned counts, measured time, wire settings, and the
+broker and client resource limits. The runner also supports 100 B values for investigating per-message overhead.
 
 ## Development
 
@@ -280,7 +293,9 @@ docker/            Dockerfile (core-builder, deps, runtime stages) and the broke
   they need no Docker and no installed dependencies (the footprint test runs the in-image script on a temporary
   directory). Shutdown waits for in-flight topic setup and client-container
   cancellation before disposing attempt topics, including probes when `--keep-broker` retains the broker.
-- ESLint covers `benchmarks/**/*.ts` with non-type-aware rules from the repository root (`pnpm lint`).
+- Oxlint covers `benchmarks/**/*.ts` with non-type-aware rules from the repository root (`pnpm lint`). It still
+  loads `benchmarks/tsconfig.json`, so the root `@types/node` devDependency resolves its `types: ["node"]` when the
+  benchmark dependencies are not installed, as in CI.
 - Dependabot proposes competitor bumps monthly. Re-run and re-publish after merging one, and re-check what the
   docs page says each client implements (`CLIENT_COVERAGE` in `scripts/generate-benchmark-docs.mjs`). The docs
   generator, `--check` included, fails until `CLIENT_COVERAGE_CHECKED_VERSIONS` there matches the versions

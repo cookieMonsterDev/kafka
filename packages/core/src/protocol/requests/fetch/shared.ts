@@ -1,7 +1,9 @@
 import { KafkaOffsetOutOfRange, KafkaPartialMessageError } from '../../../errors';
+import { isBuiltInZlibCodec } from '../../compression/index';
 import { createErrorFromCode, ERROR_CODES, failure } from '../../error-codes';
 import { decodeMessageSet } from '../../message-set/decoder';
 import { decodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES, type DecodedRecordBatch } from '../../records/batch';
+import { recordSetMetrics } from '../../records/record-set-metrics';
 import { Decoder } from '../../decoder';
 import { Encoder } from '../../encoder';
 import { ISOLATION_LEVEL } from '../../enums/isolation-level';
@@ -18,7 +20,7 @@ import {
   type RequestDefinition,
 } from '../../schema';
 import { API_KEYS } from '../api-keys';
-import { ZERO_TOPIC_ID } from '../metadata/shared';
+import { isUsableTopicId, requireTopicId } from '../topic-ids';
 
 /** The wire's `topic` field is a non-nullable STRING; every version's response decode uses this. */
 export function readTopicName(decoder: Decoder): string {
@@ -84,24 +86,12 @@ export const FETCH_TOPIC_ID_MIN_VERSION = 13;
 /** First Fetch version that moves ReplicaId into tagged ReplicaState (KIP-903). */
 export const FETCH_REPLICA_STATE_MIN_VERSION = 15;
 
-/** True when `topicId` is a non-zero 16-byte UUID the broker can look up. */
-export function isUsableTopicId(topicId: Buffer | undefined): topicId is Buffer {
-  return topicId != null && topicId.length === 16 && !topicId.equals(ZERO_TOPIC_ID);
-}
-
 /** Topics and forgotten topics all carry a usable KIP-516 UUID. */
 export function fetchRequestHasUsableTopicIds(options: FetchRequestOptions): boolean {
   return (
     options.topics.every((topic) => isUsableTopicId(topic.topicId)) &&
     (options.forgottenTopics ?? []).every((topic) => isUsableTopicId(topic.topicId))
   );
-}
-
-export function resolveFetchTopicName(topicId: Buffer, index: number, topics: readonly FetchTopicRequest[]): string {
-  const byId = topics.find((entry) => entry.topicId != null && entry.topicId.equals(topicId));
-  if (byId) return byId.topic;
-  const byIndex = topics[index];
-  return byIndex?.topic ?? '';
 }
 
 const OFFSET_OUT_OF_RANGE_ERROR_CODE = ERROR_CODES.find((e) => e.type === 'OFFSET_OUT_OF_RANGE')?.code;
@@ -132,7 +122,7 @@ const fetchNodeEndpointsArraySchema = compactArray(fetchNodeEndpointSchema);
  * surfaced today; DivergingEpoch and SnapshotId stay skipped until truncation detection needs
  * them. Each tag's value is `tag:uvarint, size:uvarint, <size> bytes` (KIP-482).
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export function readFetchPartitionTaggedFields(decoder: Decoder): LeaderIdAndEpoch | null {
   let currentLeader: LeaderIdAndEpoch | null = null;
@@ -150,7 +140,7 @@ export function readFetchPartitionTaggedFields(decoder: Decoder): LeaderIdAndEpo
  * broker addresses for any `currentLeader.leaderId` values in the response the client may not
  * already have cached.
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export function readFetchResponseNodeEndpoints(decoder: Decoder): FetchNodeEndpoint[] {
   let nodeEndpoints: FetchNodeEndpoint[] = [];
@@ -169,7 +159,7 @@ export function readFetchResponseNodeEndpoints(decoder: Decoder): FetchNodeEndpo
  * and there is nothing partition-level to report), then scan partitions for the first failure.
  * `OFFSET_OUT_OF_RANGE` becomes {@link KafkaOffsetOutOfRange} with topic and partition.
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export async function parseFetchResponse<
   T extends {
@@ -210,6 +200,25 @@ export async function parseFetchResponse<
  */
 const MAGIC_OFFSET = 16;
 const RECORD_BATCH_MAGIC = 2;
+const BATCH_LENGTH_OFFSET = 8;
+const BATCH_PREFIX_BYTES = BATCH_LENGTH_OFFSET + 4;
+const ATTRIBUTES_OFFSET = 21;
+const FIXED_BATCH_BYTES = RECORD_BATCH_OVERHEAD_BYTES - 4;
+// At most one extra batch per record set and 1 MiB of combined compressed input.
+// Each zlib operation independently enforces MAX_DECOMPRESSED_SIZE.
+const MAX_READ_AHEAD_BYTES = 1024 * 1024;
+
+function completeBatchBytes(decoder: Decoder): number {
+  if (!decoder.canReadBytes(FIXED_BATCH_BYTES)) return 0;
+  const length = decoder.buffer.readInt32BE(decoder.offset + BATCH_LENGTH_OFFSET);
+  const bytes = BATCH_PREFIX_BYTES + length;
+  if (bytes < FIXED_BATCH_BYTES) return -1;
+  return decoder.canReadBytes(bytes) ? bytes : 0;
+}
+
+function canDecompressAhead(decoder: Decoder): boolean {
+  return isBuiltInZlibCodec(decoder.buffer.readInt16BE(decoder.offset + ATTRIBUTES_OFFSET));
+}
 
 /**
  * Decode a Fetch `record_set`: a length-prefixed blob that may hold MessageSet entries
@@ -219,7 +228,7 @@ const RECORD_BATCH_MAGIC = 2;
  * Mixed 0.10 + 0.11 formats in one response (cluster upgrading the message format) stop on
  * `KafkaUnsupportedMagicByteInMessageSet` so the next fetch can finish the RecordBatch.
  *
- * @see https://kafka.apache.org/43/implementation/messages/
+ * @see https://kafka.apache.org/44/implementation/messages/
  */
 export async function decodeRecordSet(decoder: Decoder, checkCrcs?: boolean): Promise<DecodedRecordBatch['records']> {
   const messagesSize = decoder.readInt32();
@@ -256,20 +265,42 @@ async function decodeRecordSetBuffer(
   }
 
   const records: DecodedRecordBatch['records'] = [];
-  // The fixed v2 RecordBatch fields, baseOffset through firstSequence: the full header without its
-  // trailing 4-byte records count. Stop once fewer than that remain, rather than attempting one
-  // more decode: reading the header fields themselves would throw a raw out-of-bounds `RangeError`
-  // (from `Buffer#readInt32BE`/`readBigInt64BE`) before `decodeRecordBatch`'s own
-  // `KafkaPartialMessageError` truncation check ever runs.
-  const RECORD_BATCH_FIXED_FIELDS_BYTES = RECORD_BATCH_OVERHEAD_BYTES - Decoder.int32Size();
-  while (messagesDecoder.canReadBytes(RECORD_BATCH_FIXED_FIELDS_BYTES)) {
+  const metrics = { bytes: 0, hasControlRecords: false };
+  let batchBytes = completeBatchBytes(messagesDecoder);
+  const options = { checkCrcs, records, metrics };
+  while (batchBytes !== 0) {
+    if (batchBytes < 0) throw new RangeError('Invalid record batch length');
     try {
-      const batch = await decodeRecordBatch(messagesDecoder, { checkCrcs });
+      const canReadAhead = batchBytes < MAX_READ_AHEAD_BYTES && canDecompressAhead(messagesDecoder);
+      const batch = decodeRecordBatch(messagesDecoder, options);
+      if (!(batch instanceof Promise)) {
+        batchBytes = completeBatchBytes(messagesDecoder);
+        continue;
+      }
+      const nextBytes = completeBatchBytes(messagesDecoder);
+      let next: DecodedRecordBatch | Promise<DecodedRecordBatch> | undefined;
+      if (
+        canReadAhead &&
+        nextBytes >= RECORD_BATCH_OVERHEAD_BYTES &&
+        batchBytes + nextBytes <= MAX_READ_AHEAD_BYTES &&
+        canDecompressAhead(messagesDecoder)
+      ) {
+        try {
+          next = decodeRecordBatch(messagesDecoder, { checkCrcs, metrics });
+        } catch (error) {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- preserve the original decode error
+          next = Promise.reject(error);
+        }
+        // The first batch can fail before we await the second one.
+        if (next instanceof Promise) void next.catch(() => {});
+      }
       // A loop, not `push(...batch.records)`: spreading a large batch overflows the call stack
       // (from about 200,000 records on Node.js 26) and throws a RangeError.
-      for (const record of batch.records) {
-        records.push(record);
+      for (const record of (await batch).records) records.push(record);
+      if (next) {
+        for (const record of (await next).records) records.push(record);
       }
+      batchBytes = next ? completeBatchBytes(messagesDecoder) : nextBytes;
     } catch (e) {
       // The tail of the record batches can have incomplete records due to how max_bytes works.
       // @see https://kafka.apache.org/protocol#The_Messages_Fetch
@@ -278,6 +309,7 @@ async function decodeRecordSetBuffer(
     }
   }
 
+  recordSetMetrics.set(records, metrics);
   return records;
 }
 
@@ -338,7 +370,7 @@ function encodeFetchPartitions(partitions: FetchPartitionRequest[]) {
  * (replicaId -1 / replicaEpoch -1). v17–v18 add tagged replica directory id and high-watermark
  * on partitions, also omitted at consumer defaults.
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export function createFetchRequest(apiVersion: number, options: FetchRequestOptions): RequestDefinition {
   return {
@@ -346,12 +378,10 @@ export function createFetchRequest(apiVersion: number, options: FetchRequestOpti
     apiVersion,
     apiName: 'Fetch',
     encode: async () => {
-      const topics = options.topics.map(({ topic, topicId, partitions }) => {
-        if (!isUsableTopicId(topicId)) {
-          throw new RangeError(`Fetch v${apiVersion} requires a 16-byte topicId for topic ${topic}`);
-        }
-        return { topicId, partitions: encodeFetchPartitions(partitions) };
-      });
+      const topics = options.topics.map((topic) => ({
+        topicId: requireTopicId('Fetch', apiVersion, topic),
+        partitions: encodeFetchPartitions(topic.partitions),
+      }));
       const forgottenTopics = (options.forgottenTopics ?? []).map(({ topic, topicId, partitions }) => {
         if (!isUsableTopicId(topicId)) {
           throw new RangeError(`Fetch v${apiVersion} requires a 16-byte topicId for forgotten topic ${topic}`);

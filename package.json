@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "author": "Mykhailo Toporkov",
-  "packageManager": "pnpm@12.15.0+sha512.b3951d6d6ff4a9f13dc7cf56cd28d2b8eb37dbcc9c68e52e1e1191873ea9f82a017287ab50baadc5ccc494f036c67c0e47eb13608c2fa36f47711b61ea128e61",
+  "packageManager": "pnpm@12.23.0+sha512.02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975",
   "engines": {
     "node": ">=24.0.0",
     "pnpm": ">=12"
@@ -17,7 +17,7 @@
     "test": "pnpm -r --if-present run test",
     "test:bun": "pnpm -r --if-present run test:bun",
     "typecheck": "pnpm -r --if-present run typecheck",
-    "lint": "eslint .",
+    "lint": "oxlint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "clean": "pnpm -r --if-present run clean && rm -rf node_modules",
@@ -39,24 +39,23 @@
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
-    "@eslint/js": "^10.0.1",
+    "@cookiemonsterdev/kafka-studio": "workspace:*",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/commit-analyzer": "^13.0.1",
     "@semantic-release/exec": "^7.1.0",
     "@semantic-release/git": "^11.0.1",
-    "@semantic-release/github": "^12.0.10",
+    "@semantic-release/github": "^12.0.11",
     "@semantic-release/npm": "^13.2.0",
     "@semantic-release/release-notes-generator": "^14.1.1",
     "@tanstack/intent": "^0.5.6",
-    "@vitest/eslint-plugin": "^1.6.28",
-    "eslint": "^10.14.0",
+    "@types/node": "catalog:",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
-    "prettier": "^3.9.10",
+    "lint-staged": "^17.6.2",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "^7.0.2009",
+    "prettier": "^3.10.1",
     "semantic-release": "^25.0.9",
     "semantic-release-monorepo": "^8.0.2",
-    "semver": "^7.8.6",
-    "typescript-eslint": "^8.72.2",
-    "@cookiemonsterdev/kafka-studio": "workspace:*"
+    "semver": "^7.8.6"
   }
 }

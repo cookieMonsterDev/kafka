@@ -6,19 +6,25 @@ import type { AclOperationType } from '../protocol/enums/acl-operation-types';
 import type { AclPermissionType } from '../protocol/enums/acl-permission-types';
 import type { AclResourceType } from '../protocol/enums/acl-resource-types';
 import type { ConfigResourceType } from '../protocol/enums/config-resource-types';
+import type { OffsetSpec } from '../protocol/enums/offset-specs';
 import type { ResourcePatternType } from '../protocol/enums/resource-pattern-types';
 import type { AlterClientQuotasResponseV1Body } from '../protocol/requests/alter-client-quotas/v1/response';
 import type { AlterConfigsResponseV1Body } from '../protocol/requests/alter-configs/v1/response';
 import type { AlterReplicaLogDirsResponseV2Body } from '../protocol/requests/alter-replica-log-dirs/v2/response';
 import type { DescribeAclsResponseV1Body } from '../protocol/requests/describe-acls/v1/response';
 import type { DescribeClientQuotasResponseV1Body } from '../protocol/requests/describe-client-quotas/v1/response';
-import type { DescribeLogDirsResponseV2Body } from '../protocol/requests/describe-log-dirs/v2/response';
+import type { DescribeLogDirsResult } from '../protocol/requests/describe-log-dirs/v0/response';
 import type { DescribeConfigsResponseV2Body } from '../protocol/requests/describe-configs/v2/response';
 import type { DescribeGroupsResponseV2Body } from '../protocol/requests/describe-groups/v2/response';
 import type {
   ConsumerGroupDescribeGroupV1,
   ConsumerGroupDescribeMemberV1,
 } from '../protocol/requests/consumer-group-describe/v1/response';
+import type {
+  StreamsGroupDescribeGroupV1,
+  StreamsGroupDescribeMemberV1,
+} from '../protocol/requests/streams-group-describe/v1/response';
+import type { StreamsTopologyDescription } from '../protocol/requests/streams-group-describe/v0/response';
 import type {
   DescribeTransactionsState,
   DescribeTransactionsTopic,
@@ -29,7 +35,6 @@ import type { DeleteAclsResponseV1Body } from '../protocol/requests/delete-acls/
 import type { DeleteGroupsResult } from '../protocol/requests/delete-groups/v0/response';
 import type { ElectLeadersResponseV0Body } from '../protocol/requests/elect-leaders/v0/response';
 import type { IncrementalAlterConfigsResponseV1Body } from '../protocol/requests/incremental-alter-configs/v1/response';
-import type { ListGroupsResponseV2Body } from '../protocol/requests/list-groups/v2/response';
 import type { ListPartitionReassignmentsResponseV0Body } from '../protocol/requests/list-partition-reassignments/v0/response';
 import type { OffsetDeleteResponseV0Body } from '../protocol/requests/offset-delete/v0/response';
 import type { AlterUserScramCredentialsResponseV0Body } from '../protocol/requests/alter-user-scram-credentials/v0/response';
@@ -45,6 +50,9 @@ export type TransactionTopic = DescribeTransactionsTopic;
 export type TransactionListing = ListTransactionsState;
 export type ConsumerGroupDescription = ConsumerGroupDescribeGroupV1;
 export type ConsumerGroupMemberDescription = ConsumerGroupDescribeMemberV1;
+export type StreamsGroupDescription = StreamsGroupDescribeGroupV1;
+export type StreamsGroupMemberDescription = StreamsGroupDescribeMemberV1;
+export type { StreamsTopologyDescription };
 export type { ListTransactionsOptions };
 
 export const FEATURE_UPDATE_UPGRADE_TYPES = Object.freeze({
@@ -137,6 +145,10 @@ export interface UnregisterBrokerOptions {
   brokerId: number;
 }
 
+export interface UnregisterControllerOptions {
+  controllerId: number;
+}
+
 export interface AssignReplicasToDirsReplica {
   topic: string;
   partition: number;
@@ -203,6 +215,28 @@ export interface ForceTerminateTransactionResult {
   producerEpoch?: number;
 }
 
+/** One group as `listGroups` reports it. */
+export interface ListedGroup {
+  groupId: string;
+  protocolType: string;
+  /** The group's state, such as `Stable` or `Empty`. Absent when the broker negotiates ListGroups v3 or older. */
+  groupState?: string;
+  /**
+   * The group's type: `classic`, `consumer`, `share` or `streams`. Absent when the broker negotiates
+   * ListGroups v4 or older (before Kafka 3.8).
+   */
+  groupType?: string;
+}
+
+export interface ListGroupsOptions {
+  /**
+   * List only groups of these types (`classic`, `consumer`, `share`, `streams`), matched without
+   * regard to case (KIP-848). Needs ListGroups v5 (Kafka 3.8+); on an older broker a non-empty list
+   * throws instead of being ignored. Omitted or empty lists groups of every type.
+   */
+  types?: string[];
+}
+
 export interface RemoveMembersFromConsumerGroupMember {
   memberId: string;
   groupInstanceId?: string | null;
@@ -222,6 +256,15 @@ export interface RemoveMembersFromConsumerGroupResult {
 
 export type ShareGroupDescription =
   import('../protocol/requests/share-group-describe/v1/response').ShareGroupDescribeGroupV1;
+
+export interface DescribeStreamsGroupsOptions {
+  /**
+   * Ask for each group's topology description (KIP-1331), which the broker returns when a
+   * topology description plugin stored one. Needs StreamsGroupDescribe v1 (Kafka 4.4+); on an
+   * older broker `true` throws instead of being ignored. Defaults to `false`.
+   */
+  includeTopologyDescription?: boolean;
+}
 
 export interface ListShareGroupOffsetsTopicInput {
   topicName: string;
@@ -257,6 +300,56 @@ export interface AlterShareGroupOffsetsOptions {
 export interface DeleteShareGroupOffsetsOptions {
   groupId: string;
   topics: string[];
+}
+
+/** One log dir on a broker, as `describeLogDirs` reports it. */
+export interface LogDirDescription extends DescribeLogDirsResult {
+  /**
+   * Size in bytes of the volume that holds the log dir, excluding remote storage. Absent when the
+   * broker negotiates DescribeLogDirs v3 or older, or cannot read the volume.
+   */
+  totalBytes?: bigint;
+  /** Usable bytes on that volume, excluding remote storage. Absent in the same cases as `totalBytes`. */
+  usableBytes?: bigint;
+  /**
+   * Whether the broker keeps new partition replicas off this log dir. Absent when the broker
+   * negotiates DescribeLogDirs v4 or older.
+   */
+  isCordoned?: boolean;
+}
+
+/** Options for {@link Admin.describeApiVersions}. */
+export interface DescribeApiVersionsOptions {
+  /** The brokers to describe, by node id; every broker in the cluster metadata when omitted or empty. */
+  brokerIds?: number[];
+}
+
+/** One Kafka API as a broker advertises it and this client implements it. */
+export interface ApiVersionDescription {
+  apiKey: number;
+  /** The protocol's name for the API, such as `Produce`; absent for an api key this client cannot name. */
+  apiName?: string;
+  /** The lowest and highest version the broker advertises; absent when the broker does not support the API. */
+  brokerVersions?: { minVersion: number; maxVersion: number };
+  /** Whether this client implements the API. */
+  isImplemented: boolean;
+  /**
+   * The API version this client negotiates with the broker: the highest version both support. Absent
+   * when the broker does not support the API, this client does not implement it, or the two share
+   * no version. A request whose options need an older version, such as Produce without topic ids,
+   * still goes out at that version.
+   */
+  version?: number;
+}
+
+/** One broker's Kafka APIs, as {@link Admin.describeApiVersions} reports them. */
+export interface BrokerApiVersionsDescription {
+  nodeId: number;
+  host: string;
+  port: number;
+  rack: string | null;
+  /** Every API the broker advertises or this client implements, in api key order. */
+  apis: ApiVersionDescription[];
 }
 
 export interface DescribeReplicaLogDirsReplica {
@@ -337,8 +430,8 @@ export interface ResourceConfigEntry {
 
 /**
  * Topic to create via {@link Admin.createTopics}.
- * @see https://kafka.apache.org/43/configuration/topic-configs/
- * @see https://kafka.apache.org/43/operations/basic-kafka-operations/
+ * @see https://kafka.apache.org/44/configuration/topic-configs/
+ * @see https://kafka.apache.org/44/operations/basic-kafka-operations/
  */
 export interface TopicConfig {
   topic: string;
@@ -372,15 +465,44 @@ export interface SeekInput {
 
 export interface TopicOffset {
   partition: number;
+  /** The offset `offsetSpec` selects; `-1n` when the broker has none, such as without tiered storage. */
   offset: bigint;
   high: bigint;
   low: bigint;
+}
+
+export interface FetchTopicOffsetsOptions {
+  /**
+   * Which offset `offset` holds for each partition. One of `OffsetSpecs`; defaults to
+   * `OffsetSpecs.LATEST`, the high watermark.
+   */
+  offsetSpec?: OffsetSpec;
 }
 
 export interface FetchOffsetsPartition {
   partition: number;
   offset: bigint;
   metadata: string | null;
+}
+
+export interface ListConsumerGroupOffsetsGroupInput {
+  groupId: string;
+  /**
+   * The topics to look up, each with every partition. Omitted or empty, the group's committed
+   * offsets for every topic it has any for.
+   */
+  topics?: string[];
+}
+
+export interface ListConsumerGroupOffsetsOptions {
+  /** Distinct consumer groups; a group id may appear once. */
+  groups: ListConsumerGroupOffsetsGroupInput[];
+}
+
+/** One consumer group's committed offsets; `-1n` for a requested partition it has none for. */
+export interface ConsumerGroupOffsets {
+  groupId: string;
+  topics: { topic: string; partitions: FetchOffsetsPartition[] }[];
 }
 
 export interface ResourceConfigQuery {
@@ -409,7 +531,7 @@ export interface IncrementalResourceConfig {
 
 /**
  * ACL identity and permission.
- * @see https://kafka.apache.org/43/security/authorization-and-acls/
+ * @see https://kafka.apache.org/44/security/authorization-and-acls/
  */
 export interface Acl {
   principal: string;
@@ -439,6 +561,17 @@ export interface AclFilter {
 export interface PartitionReassignment {
   topic: string;
   partitionAssignment: ReplicaAssignment[];
+}
+
+export interface AlterPartitionReassignmentsOptions {
+  topics: PartitionReassignment[];
+  timeout?: number;
+  /**
+   * When `false`, the broker rejects every partition whose replica count would change
+   * (KIP-860). Needs AlterPartitionReassignments v1; on an older broker `false` throws instead of
+   * being ignored. Defaults to `true`.
+   */
+  allowReplicationFactorChange?: boolean;
 }
 
 export interface TopicPartitions {
@@ -530,8 +663,8 @@ export interface AdminOptions {
 
 /**
  * Admin client returned by {@link Kafka.admin}.
- * @see https://kafka.apache.org/43/operations/basic-kafka-operations/
- * @see https://kafka.apache.org/43/configuration/admin-configs/
+ * @see https://kafka.apache.org/44/operations/basic-kafka-operations/
+ * @see https://kafka.apache.org/44/configuration/admin-configs/
  */
 export interface Admin {
   connect: (options?: ConnectOptions) => Promise<void>;
@@ -561,7 +694,18 @@ export interface Admin {
     topics?: string[];
     resolveOffsets?: boolean;
   }) => Promise<{ topic: string; partitions: FetchOffsetsPartition[] }[]>;
-  fetchTopicOffsets: (topic: string) => Promise<TopicOffset[]>;
+  /**
+   * The committed offsets of several consumer groups, in `groups` order. A group coordinator on
+   * Kafka 3.0+ answers for all of its groups in one OffsetFetch (KIP-709); an older one gets one
+   * request per group. An error for any group, such as GROUP_AUTHORIZATION_FAILED, rejects the call.
+   */
+  listConsumerGroupOffsets: (options: ListConsumerGroupOffsetsOptions) => Promise<{ groups: ConsumerGroupOffsets[] }>;
+  /**
+   * The high and low watermark of every partition of `topic`, plus the offset `offsetSpec` selects.
+   * A spec the broker is too old for throws `KafkaServerDoesNotSupportApiKey`; `OffsetSpecs` lists
+   * the version each one needs.
+   */
+  fetchTopicOffsets: (topic: string, options?: FetchTopicOffsetsOptions) => Promise<TopicOffset[]>;
   fetchTopicOffsetsByTimestamp: (topic: string, timestamp?: OffsetInput) => Promise<SeekEntry[]>;
   setOffsets: (options: { groupId: string; topic: string; partitions: SeekInput[] }) => Promise<void>;
   resetOffsets: (options: { groupId: string; topic: string; earliest?: boolean }) => Promise<void>;
@@ -578,7 +722,7 @@ export interface Admin {
     resources: IncrementalResourceConfig[];
     validateOnly?: boolean;
   }) => Promise<{ resources: IncrementalAlterConfigsResponseV1Body['resources'] }>;
-  listGroups: () => Promise<{ groups: ListGroupsResponseV2Body['groups'] }>;
+  listGroups: (options?: ListGroupsOptions) => Promise<{ groups: ListedGroup[] }>;
   describeGroups: (groupIds: string[]) => Promise<{ groups: DescribeGroupsResponseV2Body['groups'] }>;
   describeClassicGroups: (groupIds: string[]) => Promise<{ groups: DescribeGroupsResponseV2Body['groups'] }>;
   describeConsumerGroups: (groupIds: string[]) => Promise<{ groups: ConsumerGroupDescription[] }>;
@@ -591,6 +735,10 @@ export interface Admin {
     options: RemoveMembersFromConsumerGroupOptions,
   ) => Promise<{ members: RemoveMembersFromConsumerGroupResult[] }>;
   describeShareGroups: (groupIds: string[]) => Promise<{ groups: ShareGroupDescription[] }>;
+  describeStreamsGroups: (
+    groupIds: string[],
+    options?: DescribeStreamsGroupsOptions,
+  ) => Promise<{ groups: StreamsGroupDescription[] }>;
   listShareGroupOffsets: (options: ListShareGroupOffsetsOptions) => Promise<{
     groups: import('../protocol/requests/describe-share-group-offsets/v1/response').DescribeShareGroupOffsetsGroupV1[];
   }>;
@@ -606,7 +754,7 @@ export interface Admin {
   deleteAcls: (options: {
     filters: AclFilter[];
   }) => Promise<{ filterResponses: DeleteAclsResponseV1Body['filterResponses'] }>;
-  alterPartitionReassignments: (options: { topics: PartitionReassignment[]; timeout?: number }) => Promise<void>;
+  alterPartitionReassignments: (options: AlterPartitionReassignmentsOptions) => Promise<void>;
   listPartitionReassignments: (options?: {
     topics?: TopicPartitions[] | null;
     timeout?: number;
@@ -640,7 +788,13 @@ export interface Admin {
   describeLogDirs: (options?: {
     topics?: { topic: string; partitions: number[] }[] | null;
     brokerIds?: Array<string | number>;
-  }) => Promise<{ brokers: { brokerId: number; logDirs: DescribeLogDirsResponseV2Body['logDirs'] }[] }>;
+  }) => Promise<{ brokers: { brokerId: number; logDirs: LogDirDescription[] }[] }>;
+  /**
+   * The Kafka APIs each broker advertises in a fresh ApiVersions response, with the API version this
+   * client negotiates for each (KIP-1220). Lists every API the broker advertises or this client
+   * implements. One unreachable broker rejects the call.
+   */
+  describeApiVersions: (options?: DescribeApiVersionsOptions) => Promise<{ brokers: BrokerApiVersionsDescription[] }>;
   describeReplicaLogDirs: (replicas: DescribeReplicaLogDirsReplica[]) => Promise<{
     replicas: DescribeReplicaLogDirsResult[];
   }>;
@@ -652,6 +806,7 @@ export interface Admin {
   describeFeatures: () => Promise<DescribeFeaturesResult>;
   describeMetadataQuorum: () => Promise<DescribeMetadataQuorumResult>;
   unregisterBroker: (options: UnregisterBrokerOptions) => Promise<void>;
+  unregisterController: (options: UnregisterControllerOptions) => Promise<void>;
   assignReplicasToDirs: (options: AssignReplicasToDirsOptions) => Promise<void>;
   addRaftVoter: (options: AddRaftVoterOptions) => Promise<void>;
   removeRaftVoter: (options: RemoveRaftVoterOptions) => Promise<void>;

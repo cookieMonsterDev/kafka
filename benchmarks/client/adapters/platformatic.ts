@@ -2,6 +2,7 @@ import { Consumer, MessagesStreamModes, Producer, stringSerializer } from '@plat
 import type {
   ConsumerOptions,
   Message,
+  MessagesBatch,
   MessagesStream,
   MessageToProduce,
   ProducerOptions,
@@ -19,8 +20,8 @@ import type {
 import {
   createOffsetCommitter,
   nextOffsetAfter,
-  perSendBatchingGaps,
   readInstalledVersion,
+  sumValueBytes,
   unverifiedCrcGaps,
 } from './shared.ts';
 
@@ -32,10 +33,17 @@ type HeaderKey = string;
 type BenchProducerOptions = ProducerOptions<Buffer, Buffer, HeaderKey, Buffer>;
 type BenchSendSettings = Pick<SendOptions<Buffer, Buffer, HeaderKey, Buffer>, 'acks' | 'compression'>;
 type BenchMessage = Message<Buffer, Buffer, Buffer, Buffer>;
+type BenchBatch = MessagesBatch<Buffer, Buffer, Buffer, Buffer>;
 
 function producerConfig(wire: WireSettings): Partial<BenchProducerOptions> {
-  // The library forces maxInflights to 1 when idempotent is set; capabilityGaps reports it.
-  return { idempotent: wire.idempotent, maxInflights: wire.maxInFlight };
+  // The library forces maxInflights to 1 when idempotent is set; capabilityGaps reports it. batchMaxBytes only
+  // applies while lingering, and like kafka-core's batchSize it is a total across partitions.
+  return {
+    idempotent: wire.idempotent,
+    maxInflights: wire.maxInFlight,
+    linger: wire.lingerMs,
+    batchMaxBytes: wire.batchBytes,
+  };
 }
 
 // send() reads acks only from its own options (default: leader only), never from the constructor.
@@ -81,15 +89,14 @@ function createProducer(options: AdapterOptions): BenchProducer {
   };
 }
 
-function valueLength(message: BenchMessage): number {
-  return message.value === undefined || message.value === null ? 0 : message.value.length;
-}
-
 /**
  * The stream has no handler to await, so a due commit pauses delivery until the broker answers, which is
  * what an awaited commit inside a kafkajs-style handler does.
  */
-function commitWhilePaused(stream: MessagesStream<Buffer, Buffer, Buffer, Buffer>, commit: Promise<void>): void {
+function commitWhilePaused(
+  stream: MessagesStream<Buffer, Buffer, Buffer, Buffer, unknown>,
+  commit: Promise<void>,
+): void {
   stream.pause();
   commit.then(
     () => stream.resume(),
@@ -118,10 +125,6 @@ function createConsumer(options: AdapterOptions): BenchConsumer {
       });
       consumer = activeConsumer;
 
-      const stream = await activeConsumer.consume({ topics: [consume.topic], mode: MessagesStreamModes.EARLIEST });
-      stream.on('error', (error) => {
-        streamError = error;
-      });
       const committer = hasExplicitCommits
         ? createOffsetCommitter<BenchMessage>(consume.commitEvery, (lastRecords) =>
             activeConsumer.commit({
@@ -134,25 +137,27 @@ function createConsumer(options: AdapterOptions): BenchConsumer {
             }),
           )
         : null;
+      const onStreamError = (error: Error): void => {
+        streamError = error;
+      };
 
       if (consume.mode === 'each-batch') {
-        // No batch API: a "batch" is everything the stream has buffered when it signals 'readable', which is
-        // normally the records of one fetch response.
-        stream.on('readable', () => {
-          let count = 0;
-          let valueBytes = 0;
-          let message = stream.read() as BenchMessage | null;
-          while (message !== null) {
-            count++;
-            valueBytes += valueLength(message);
-            committer?.seen(message.partition, message);
-            message = stream.read() as BenchMessage | null;
-          }
-          if (count === 0) {
+        // `batch: true` keeps the library's default batch size: up to 100 records of one partition per batch.
+        const stream = await activeConsumer.consume({
+          topics: [consume.topic],
+          mode: MessagesStreamModes.EARLIEST,
+          batch: true,
+        });
+        stream.on('error', onStreamError);
+        stream.on('data', (batch: BenchBatch) => {
+          const { messages } = batch;
+          const last = messages.at(-1);
+          if (last === undefined) {
             return;
           }
-          consume.onBatch(count, valueBytes);
-          const commit = committer?.delivered(count) ?? null;
+          consume.onBatch(messages.length, sumValueBytes(messages));
+          committer?.seen(batch.partition, last);
+          const commit = committer?.delivered(messages.length) ?? null;
           if (commit !== null) {
             commitWhilePaused(stream, commit);
           }
@@ -160,6 +165,8 @@ function createConsumer(options: AdapterOptions): BenchConsumer {
         return;
       }
 
+      const stream = await activeConsumer.consume({ topics: [consume.topic], mode: MessagesStreamModes.EARLIEST });
+      stream.on('error', onStreamError);
       stream.on('data', (message: BenchMessage) => {
         consume.onMessage(message.value ?? null);
         committer?.seen(message.partition, message);
@@ -181,16 +188,15 @@ function createConsumer(options: AdapterOptions): BenchConsumer {
 
 function capabilityGaps(options: AdapterOptions, scenario: ScenarioDefinition): string[] {
   const gaps = unverifiedCrcGaps(scenario);
-  // Not tied to a wire setting, so reported under both profiles.
-  if (scenario.kind === 'consume' && scenario.consumeMode === 'each-batch') {
-    gaps.push(
-      "each-batch: no batch API; onBatch receives the records buffered in the consume stream at each 'readable' event",
-    );
+  if (options.profile === 'defaults' && scenario.kind === 'consume' && scenario.commitEvery === 0) {
+    gaps.push('auto-commit: commits when a fetch enters the stream; offsets can advance before application delivery');
   }
   if (options.profile !== 'normalized' || scenario.kind === 'consume') {
     return gaps;
   }
-  gaps.push(...perSendBatchingGaps(options.wire));
+  if (options.wire.lingerMs === 0) {
+    gaps.push('batchBytes: applies only while lingering; with lingerMs 0 each send() call is its own request');
+  }
   if (options.wire.idempotent && options.wire.maxInFlight > 1) {
     gaps.push(
       `maxInFlight: the library forces 1 in-flight request for idempotent producers, not ${options.wire.maxInFlight}`,

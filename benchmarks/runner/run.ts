@@ -110,10 +110,11 @@ async function verifyRun(spec: RunSpec, result: ClientResult, broker: BrokerHand
       break;
     }
     case 'consume': {
-      const expectedBytes = expectedRecords * payloadShapes[spec.payload].valueBytes;
-      check(problems, consumedRecords === expectedRecords, `consumed ${consumedRecords} != seeded ${expectedRecords}`);
+      const expectedReads = expectedRecords * (spec.consumePasses ?? 1);
+      const expectedBytes = expectedReads * payloadShapes[spec.payload].valueBytes;
+      check(problems, consumedRecords === expectedReads, `consumed ${consumedRecords} != expected ${expectedReads}`);
       check(problems, consumedBytes === expectedBytes, `consumed ${consumedBytes} bytes != seeded ${expectedBytes}`);
-      summary = `consumed ${consumedRecords} records, ${consumedBytes} bytes = seeded`;
+      summary = `consumed ${consumedRecords} records, ${consumedBytes} bytes across ${spec.consumePasses ?? 1} pass(es)`;
       break;
     }
     case 'startup': {
@@ -287,17 +288,20 @@ export async function executeSchedule(
   specs: readonly RunSpec[],
   context: RunContext,
   sessionDir: string,
-): Promise<{ failedRuns: number }> {
+): Promise<{ completedRuns: number; failedRuns: number }> {
   const loopStartedAtMs = performance.now();
   const total = specs.length;
   let failedRuns = 0;
+  let completedRuns = 0;
   let consecutiveInfrastructureFailures = 0;
   for (const [index, spec] of specs.entries()) {
     if (context.isStopping()) {
       break;
     }
     const { record, infrastructureError } = await executeRun(spec, context);
+    if (context.isStopping()) break;
     await writeJson(runRecordPath(sessionDir, spec.runId), record);
+    completedRuns++;
     if (!record.verification.passed) {
       failedRuns++;
     }
@@ -315,5 +319,5 @@ export async function executeSchedule(
       );
     }
   }
-  return { failedRuns };
+  return { completedRuns, failedRuns };
 }

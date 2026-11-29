@@ -20,7 +20,7 @@ ARG DEPS_IMAGE=node:24-trixie-slim
 ARG RUNTIME_IMAGE=node:24-trixie-slim
 # Matches packageManager in the repository and in benchmarks/package.json. Node 25+ no longer ships
 # corepack, so pnpm is installed from npm instead.
-ARG PNPM_VERSION=12.15.0
+ARG PNPM_VERSION=12.23.0
 
 # ---------------------------------------------------------------------------------------------------
 FROM ${CORE_BUILDER_IMAGE} AS core-builder

@@ -22,10 +22,10 @@ export function murmur2(key: Buffer | string | number): number {
   for (let i = 0; i < length4; i++) {
     const i4 = i * 4;
     let k =
-      data.readUInt8(i4) +
-      (data.readUInt8(i4 + 1) << 8) +
-      (data.readUInt8(i4 + 2) << 16) +
-      (data.readUInt8(i4 + 3) << 24);
+      (data[i4] as number) |
+      ((data[i4 + 1] as number) << 8) |
+      ((data[i4 + 2] as number) << 16) |
+      ((data[i4 + 3] as number) << 24);
 
     k = Math.imul(k, M);
     k ^= k >>> R;
@@ -37,13 +37,13 @@ export function murmur2(key: Buffer | string | number): number {
   // Remainder bytes: length%4 of 3 runs all three blocks, 2 the last two, 1 only the last.
   const remainder = length % 4;
   if (remainder >= 3) {
-    h ^= data.readUInt8((length & ~3) + 2) << 16;
+    h ^= (data[(length & ~3) + 2] as number) << 16;
   }
   if (remainder >= 2) {
-    h ^= data.readUInt8((length & ~3) + 1) << 8;
+    h ^= (data[(length & ~3) + 1] as number) << 8;
   }
   if (remainder >= 1) {
-    h ^= data.readUInt8(length & ~3);
+    h ^= data[length & ~3] as number;
     h = Math.imul(h, M);
   }
 

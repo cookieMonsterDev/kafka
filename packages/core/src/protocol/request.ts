@@ -8,6 +8,7 @@ export interface CreateRequestOptions {
     apiKey: number;
     apiVersion: number;
     encode(): Encoder | Promise<Encoder>;
+    encodeWithHeader?(header: Encoder): Encoder | Promise<Encoder>;
   };
 }
 
@@ -22,9 +23,25 @@ export interface CreateRequestOptions {
  * Returns a promise only when `encode` does, so a synchronous body (such as an uncompressed
  * Produce) is framed without a promise hop. A synchronous `encode` failure is thrown.
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export function createRequest({ correlationId, clientId, request }: CreateRequestOptions): Encoder | Promise<Encoder> {
+  if (request.encodeWithHeader) {
+    const header = writeHeader(new Encoder(headerSize(clientId)), correlationId, clientId, request);
+    try {
+      const framed = request.encodeWithHeader(header);
+      if (framed instanceof Promise) {
+        return framed.then(finishFrame).catch((error: unknown) => {
+          header.release();
+          throw error;
+        });
+      }
+      return finishFrame(framed);
+    } catch (error) {
+      header.release();
+      throw error;
+    }
+  }
   const payload = request.encode();
   if (payload instanceof Promise) {
     return payload.then((body) => frameRequest(correlationId, clientId, request, body));
@@ -38,9 +55,22 @@ function frameRequest(
   request: CreateRequestOptions['request'],
   payload: Encoder,
 ): Encoder {
-  const estimatedSize = 4 + 2 + 2 + 4 + 2 + Buffer.byteLength(clientId) + 1 + payload.size();
-  const encoder = new Encoder(estimatedSize);
+  const encoder = writeHeader(new Encoder(headerSize(clientId) + payload.size()), correlationId, clientId, request);
+  // `payload` has no further use once its bytes are copied in — pool its buffer.
+  encoder.writeEncoder(payload, { release: true });
+  return finishFrame(encoder);
+}
 
+function headerSize(clientId: string): number {
+  return 4 + 2 + 2 + 4 + 2 + Buffer.byteLength(clientId) + 1;
+}
+
+function writeHeader(
+  encoder: Encoder,
+  correlationId: number,
+  clientId: string,
+  request: CreateRequestOptions['request'],
+): Encoder {
   encoder.writeInt32(0);
   encoder.writeInt16(request.apiKey).writeInt16(request.apiVersion).writeInt32(correlationId).writeString(clientId);
 
@@ -48,8 +78,10 @@ function frameRequest(
     encoder.writeUVarInt(0);
   }
 
-  // `payload` has no further use once its bytes are copied in — pool its buffer.
-  encoder.writeEncoder(payload, { release: true });
+  return encoder;
+}
+
+function finishFrame(encoder: Encoder): Encoder {
   encoder.writeInt32At(0, encoder.size() - 4);
   return encoder;
 }

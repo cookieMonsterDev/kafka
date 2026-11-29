@@ -117,7 +117,7 @@ export const NATIVE_CRC32C_MIN_BYTES = 4 * 1024;
 
 interface DeferredCrc32c {
   checksum: Checksum;
-  resolveImplementation: () => Crc32cImplementation;
+  resolveImplementation: (loadNative?: boolean) => Crc32cImplementation;
 }
 
 /**
@@ -143,7 +143,10 @@ export function createDeferredCrc32c(requireModule: (id: string) => unknown): De
       }
       return select().checksum(buffer);
     },
-    resolveImplementation: () => select().implementation,
+    resolveImplementation: (loadNative = true) => {
+      if (loadNative) return select().implementation;
+      return selected?.implementation ?? 'javascript';
+    },
   };
 }
 
@@ -159,8 +162,9 @@ export function crc32c(buffer: Buffer): number {
  *
  * @returns `'native'` when the optional `@node-rs/crc32` package loaded, or `'javascript'` when
  * it is not installed or has no working binary for this platform. The first call loads the
- * package if no record batch of 4 KiB or more has done so yet; the result doesn't change afterwards.
+ * package if no record batch of 4 KiB or more has done so yet. With `loadNative: false`, it
+ * reports the current provider without loading the binding.
  */
-export function getCrc32cImplementation(): Crc32cImplementation {
-  return processCrc32c.resolveImplementation();
+export function getCrc32cImplementation(options?: { loadNative?: boolean }): Crc32cImplementation {
+  return processCrc32c.resolveImplementation(options?.loadNative);
 }

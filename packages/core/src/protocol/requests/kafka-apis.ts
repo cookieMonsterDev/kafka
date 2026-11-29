@@ -6,7 +6,7 @@ import { API_KEYS } from './api-keys';
  * compact types, tagged fields, request header v2 and response header v1. `null` means the API
  * never becomes flexible.
  *
- * @see https://kafka.apache.org/43/design/protocol/
+ * @see https://kafka.apache.org/44/design/protocol/
  */
 export interface KafkaApi {
   readonly apiKey: number;
@@ -91,9 +91,11 @@ export const KAFKA_APIS = Object.freeze({
   ShareAcknowledge: kafkaApi('ShareAcknowledge', 0),
   AddRaftVoter: kafkaApi('AddRaftVoter', 0),
   RemoveRaftVoter: kafkaApi('RemoveRaftVoter', 0),
+  StreamsGroupDescribe: kafkaApi('StreamsGroupDescribe', 0),
   DescribeShareGroupOffsets: kafkaApi('DescribeShareGroupOffsets', 0),
   AlterShareGroupOffsets: kafkaApi('AlterShareGroupOffsets', 0),
   DeleteShareGroupOffsets: kafkaApi('DeleteShareGroupOffsets', 0),
+  UnregisterController: kafkaApi('UnregisterController', 0),
 });
 
 /** First flexible version by api key; `undefined` for an API this client does not implement. */

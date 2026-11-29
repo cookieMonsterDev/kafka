@@ -162,6 +162,11 @@ export interface DecodedRecord {
   byteSize: number;
 }
 
+export interface RecordTimestampCache {
+  delta: number | bigint;
+  timestamp: bigint;
+}
+
 function throwRecordOverrun(recordStart: number, recordEnd: number): never {
   throw new RangeError(`Record fields overran the record length (${recordEnd - recordStart} bytes)`);
 }
@@ -205,6 +210,7 @@ export function decodeRecord(
   decoder: Decoder,
   batchContext: RecordBatchContext,
   recordEnd: number = decoder.buffer.length,
+  timestamps?: RecordTimestampCache,
 ): DecodedRecord {
   const recordStart = decoder.offset;
   const attributes = decoder.readInt8();
@@ -218,8 +224,18 @@ export function decodeRecord(
   decoder.offset = recordEnd;
 
   const { firstOffset, firstTimestamp, maxTimestamp, timestampType } = batchContext;
-  const timestamp =
-    timestampType === TIMESTAMP_TYPES.LOG_APPEND_TIME ? maxTimestamp : firstTimestamp + BigInt(timestampDelta);
+  let timestamp = maxTimestamp;
+  if (timestampType !== TIMESTAMP_TYPES.LOG_APPEND_TIME) {
+    if (timestamps?.delta === timestampDelta) {
+      timestamp = timestamps.timestamp;
+    } else {
+      timestamp = firstTimestamp + BigInt(timestampDelta);
+      if (timestamps) {
+        timestamps.delta = timestampDelta;
+        timestamps.timestamp = timestamp;
+      }
+    }
+  }
 
   return {
     magicByte: batchContext.magicByte,

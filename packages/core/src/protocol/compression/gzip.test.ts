@@ -24,6 +24,13 @@ describe('protocol/compression/gzip', () => {
     await expect(decompressGzip(compressed, 1)).rejects.toBeInstanceOf(KafkaNonRetriableError);
   });
 
+  it('does not retain a full zlib chunk for a small output', async () => {
+    const encoder = new Encoder().writeBuffer(Buffer.alloc(1024, 'a'));
+    const output = await gzipCodec.decompress(await gzipCodec.compress(encoder));
+    expect(output).toEqual(encoder.buffer);
+    expect(output.buffer.byteLength).toBeLessThanOrEqual(output.length * 2);
+  });
+
   it('propagates zlib errors that are not a size-cap violation', async () => {
     await expect(decompressGzip(Buffer.from('not gzip'))).rejects.toThrow();
     await expect(decompressGzip(Buffer.from('not gzip'))).rejects.not.toBeInstanceOf(KafkaNonRetriableError);

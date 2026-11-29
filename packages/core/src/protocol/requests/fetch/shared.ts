@@ -1,7 +1,9 @@
 import { KafkaOffsetOutOfRange, KafkaPartialMessageError } from '../../../errors';
+import { isBuiltInZlibCodec } from '../../compression/index';
 import { createErrorFromCode, ERROR_CODES, failure } from '../../error-codes';
 import { decodeMessageSet } from '../../message-set/decoder';
 import { decodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES, type DecodedRecordBatch } from '../../records/batch';
+import { recordSetMetrics } from '../../records/record-set-metrics';
 import { Decoder } from '../../decoder';
 import { Encoder } from '../../encoder';
 import { ISOLATION_LEVEL } from '../../enums/isolation-level';
@@ -198,6 +200,25 @@ export async function parseFetchResponse<
  */
 const MAGIC_OFFSET = 16;
 const RECORD_BATCH_MAGIC = 2;
+const BATCH_LENGTH_OFFSET = 8;
+const BATCH_PREFIX_BYTES = BATCH_LENGTH_OFFSET + 4;
+const ATTRIBUTES_OFFSET = 21;
+const FIXED_BATCH_BYTES = RECORD_BATCH_OVERHEAD_BYTES - 4;
+// At most one extra batch per record set and 1 MiB of combined compressed input.
+// Each zlib operation independently enforces MAX_DECOMPRESSED_SIZE.
+const MAX_READ_AHEAD_BYTES = 1024 * 1024;
+
+function completeBatchBytes(decoder: Decoder): number {
+  if (!decoder.canReadBytes(FIXED_BATCH_BYTES)) return 0;
+  const length = decoder.buffer.readInt32BE(decoder.offset + BATCH_LENGTH_OFFSET);
+  const bytes = BATCH_PREFIX_BYTES + length;
+  if (bytes < FIXED_BATCH_BYTES) return -1;
+  return decoder.canReadBytes(bytes) ? bytes : 0;
+}
+
+function canDecompressAhead(decoder: Decoder): boolean {
+  return isBuiltInZlibCodec(decoder.buffer.readInt16BE(decoder.offset + ATTRIBUTES_OFFSET));
+}
 
 /**
  * Decode a Fetch `record_set`: a length-prefixed blob that may hold MessageSet entries
@@ -244,20 +265,42 @@ async function decodeRecordSetBuffer(
   }
 
   const records: DecodedRecordBatch['records'] = [];
-  // The fixed v2 RecordBatch fields, baseOffset through firstSequence: the full header without its
-  // trailing 4-byte records count. Stop once fewer than that remain, rather than attempting one
-  // more decode: reading the header fields themselves would throw a raw out-of-bounds `RangeError`
-  // (from `Buffer#readInt32BE`/`readBigInt64BE`) before `decodeRecordBatch`'s own
-  // `KafkaPartialMessageError` truncation check ever runs.
-  const RECORD_BATCH_FIXED_FIELDS_BYTES = RECORD_BATCH_OVERHEAD_BYTES - Decoder.int32Size();
-  while (messagesDecoder.canReadBytes(RECORD_BATCH_FIXED_FIELDS_BYTES)) {
+  const metrics = { bytes: 0, hasControlRecords: false };
+  let batchBytes = completeBatchBytes(messagesDecoder);
+  const options = { checkCrcs, records, metrics };
+  while (batchBytes !== 0) {
+    if (batchBytes < 0) throw new RangeError('Invalid record batch length');
     try {
-      const batch = await decodeRecordBatch(messagesDecoder, { checkCrcs });
+      const canReadAhead = batchBytes < MAX_READ_AHEAD_BYTES && canDecompressAhead(messagesDecoder);
+      const batch = decodeRecordBatch(messagesDecoder, options);
+      if (!(batch instanceof Promise)) {
+        batchBytes = completeBatchBytes(messagesDecoder);
+        continue;
+      }
+      const nextBytes = completeBatchBytes(messagesDecoder);
+      let next: DecodedRecordBatch | Promise<DecodedRecordBatch> | undefined;
+      if (
+        canReadAhead &&
+        nextBytes >= RECORD_BATCH_OVERHEAD_BYTES &&
+        batchBytes + nextBytes <= MAX_READ_AHEAD_BYTES &&
+        canDecompressAhead(messagesDecoder)
+      ) {
+        try {
+          next = decodeRecordBatch(messagesDecoder, { checkCrcs, metrics });
+        } catch (error) {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- preserve the original decode error
+          next = Promise.reject(error);
+        }
+        // The first batch can fail before we await the second one.
+        if (next instanceof Promise) void next.catch(() => {});
+      }
       // A loop, not `push(...batch.records)`: spreading a large batch overflows the call stack
       // (from about 200,000 records on Node.js 26) and throws a RangeError.
-      for (const record of batch.records) {
-        records.push(record);
+      for (const record of (await batch).records) records.push(record);
+      if (next) {
+        for (const record of (await next).records) records.push(record);
       }
+      batchBytes = next ? completeBatchBytes(messagesDecoder) : nextBytes;
     } catch (e) {
       // The tail of the record batches can have incomplete records due to how max_bytes works.
       // @see https://kafka.apache.org/protocol#The_Messages_Fetch
@@ -266,6 +309,7 @@ async function decodeRecordSetBuffer(
     }
   }
 
+  recordSetMetrics.set(records, metrics);
   return records;
 }
 

@@ -23,6 +23,8 @@ only inside the Docker images; the runner on the host uses nothing but Node.js b
 
 Results are valid as ratios on the machine that produced them, not as absolute numbers for other hardware.
 
+For a three-broker comparison of Kafka 4.4 garbage collectors, heap sizes and the native image, see the [broker JVM experiment](broker-jvm/README.md). It is a separate experiment with its own requirements, including Python on the host.
+
 ## Requirements
 
 - Docker with at least 6 CPUs and 8 GiB for its VM (Docker Desktop: **Settings → Resources**).

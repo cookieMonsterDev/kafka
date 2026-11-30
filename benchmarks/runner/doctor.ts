@@ -38,7 +38,7 @@ async function runPmset(args: readonly string[]): Promise<string | null> {
   }
 }
 
-async function checkLowPowerMode(): Promise<CheckOutcome> {
+export async function checkLowPowerMode(): Promise<CheckOutcome> {
   if (!isMacOs) {
     return notMacOs;
   }
@@ -56,7 +56,7 @@ async function checkLowPowerMode(): Promise<CheckOutcome> {
   return { status: 'pass', details: 'off' };
 }
 
-async function checkAcPower(): Promise<CheckOutcome> {
+export async function checkAcPower(): Promise<CheckOutcome> {
   if (!isMacOs) {
     return notMacOs;
   }

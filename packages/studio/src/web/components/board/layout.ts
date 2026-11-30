@@ -1,9 +1,8 @@
 /**
- * The board's coordinate system is a fixed virtual box, not pixels — both the SVG skeleton and the
- * canvas particle layer position everything in this space, then a single shared transform (pan +
- * zoom + the box's current on-screen size) maps it to real pixels. That is what keeps the two
- * layers aligned after a resize or a zoom: neither one measures the DOM on its own, they both read
- * the same numbers.
+ * The board's coordinate system is a fixed virtual box, not pixels — the SVG nodes, edges, and
+ * particles are all positioned in this space inside one shared pan/zoom transform, and the SVG
+ * `viewBox` maps it to the box's current on-screen size. Nothing measures the DOM, so the layers
+ * stay aligned through any resize, pan, or zoom.
  */
 export const VIEWBOX_WIDTH = 1100;
 export const VIEWBOX_HEIGHT = 640;

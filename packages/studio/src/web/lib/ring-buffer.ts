@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 /**
  * A capped FIFO with a `useSyncExternalStore`-compatible subscribe/snapshot pair. High-frequency
  * data (the board's activity firehose) reads this two ways: React components subscribe through
- * {@link useRingBuffer} for the odd re-render (a counter, a recent-activity list), while the canvas
+ * {@link useRingBuffer} for the odd re-render (a counter, a recent-activity list), while the board's
  * particle layer reads {@link getSnapshot} directly inside its own `requestAnimationFrame` loop —
  * one push must never force a React re-render on every single event, or the loop would fight React
  * for the frame.

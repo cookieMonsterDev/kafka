@@ -87,9 +87,14 @@ export function ProfileSwitcher({ collapsed = false, className }: ProfileSwitche
         Environment
       </p>
       <Select value={selectedValue} disabled={mutation.isPending} onValueChange={selectProfile}>
-        <SelectTrigger aria-label="Active connection profile" className="h-10 w-full gap-2 rounded-lg">
+        {/* Radix's `Select.Value` drops `className`, so the value span is stretched from the trigger;
+            without it the trigger's `justify-between` centres the label between the dot and chevron. */}
+        <SelectTrigger
+          aria-label="Active connection profile"
+          className="h-10 w-full gap-2 rounded-lg *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
+        >
           <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
-          <SelectValue className="min-w-0 flex-1 text-left" />
+          <SelectValue />
         </SelectTrigger>
         <SelectContent>{options}</SelectContent>
       </Select>

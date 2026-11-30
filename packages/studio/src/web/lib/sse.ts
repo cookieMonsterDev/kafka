@@ -130,7 +130,7 @@ export function useMessageTail(url: string | null, options: UseMessageTailOption
 /**
  * Feeds `/api/events` straight into a {@link RingBuffer} — deliberately not `useState`: the board
  * can receive many events per second, and re-rendering every subscriber on every single one is
- * exactly what the ring buffer (read via `useSyncExternalStore`, or directly by the canvas particle
+ * exactly what the ring buffer (read via `useSyncExternalStore`, or directly by the board's particle
  * loop) exists to avoid. Mounted once for the board route; the connection is dropped on unmount.
  * The returned `connected` flag is the one piece of this that's small enough to be `useState` — it
  * only flips on an actual open/close, not per event.

@@ -1,5 +1,7 @@
 import { Server } from 'lucide-react';
+import { Select as SelectPrimitive } from 'radix-ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { apiSend, clusterQueryKey } from '../../lib/api';
@@ -13,7 +15,7 @@ const setActiveProfile = (profile: string | null): Promise<ProfilesResponse> =>
 const DIRECT_CONNECTION = '__direct__';
 
 export interface ProfileSwitcherProps {
-  /** Icon-only sidebar rail: the trigger doesn't fit, so this shows a static hint instead. */
+  /** Icon-only sidebar rail: the trigger shrinks to an icon button that opens the same list beside the rail. */
   readonly collapsed?: boolean;
   readonly className?: string;
 }
@@ -38,24 +40,44 @@ export function ProfileSwitcher({ collapsed = false, className }: ProfileSwitche
   if (names.length === 0) return null;
 
   const activeLabel = data?.active ?? 'Direct connection';
+  const selectedValue = data?.active ?? DIRECT_CONNECTION;
+  const options = (
+    <>
+      <SelectItem value={DIRECT_CONNECTION}>Direct connection</SelectItem>
+      {names.map((name) => (
+        <SelectItem key={name} value={name}>
+          {name}
+        </SelectItem>
+      ))}
+    </>
+  );
+
+  function selectProfile(value: string): void {
+    mutation.mutate(value === DIRECT_CONNECTION ? null : value);
+  }
 
   if (collapsed) {
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            tabIndex={0}
-            className={cn(
-              'flex h-10 items-center justify-center rounded-lg text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
-              className,
-            )}
-          >
-            <Server className="size-[18px]" aria-hidden="true" />
-            <span className="sr-only">Active profile: {activeLabel}. Expand the sidebar to switch.</span>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="right">{activeLabel} — expand to switch</TooltipContent>
-      </Tooltip>
+      <Select value={selectedValue} disabled={mutation.isPending} onValueChange={selectProfile}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <SelectPrimitive.Trigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                aria-label={`Environment: ${activeLabel}`}
+                className={cn('h-10 w-full text-muted-foreground', className)}
+              >
+                <Server className="size-[18px]" aria-hidden="true" />
+              </Button>
+            </SelectPrimitive.Trigger>
+          </TooltipTrigger>
+          <TooltipContent side="right">Environment: {activeLabel}</TooltipContent>
+        </Tooltip>
+        <SelectContent position="popper" side="right" align="start">
+          {options}
+        </SelectContent>
+      </Select>
     );
   }
 
@@ -64,25 +86,17 @@ export function ProfileSwitcher({ collapsed = false, className }: ProfileSwitche
       <p className="px-3 pb-1.5 text-[0.6875rem] font-medium tracking-[0.1em] text-muted-foreground uppercase">
         Environment
       </p>
-      <Select
-        value={data?.active ?? DIRECT_CONNECTION}
-        disabled={mutation.isPending}
-        onValueChange={(value) => {
-          mutation.mutate(value === DIRECT_CONNECTION ? null : value);
-        }}
-      >
-        <SelectTrigger aria-label="Active connection profile" className="h-10 w-full gap-2 rounded-lg">
+      <Select value={selectedValue} disabled={mutation.isPending} onValueChange={selectProfile}>
+        {/* Radix's `Select.Value` drops `className`, so the value span is stretched from the trigger;
+            without it the trigger's `justify-between` centres the label between the dot and chevron. */}
+        <SelectTrigger
+          aria-label="Active connection profile"
+          className="h-10 w-full gap-2 rounded-lg *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
+        >
           <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={DIRECT_CONNECTION}>Direct connection</SelectItem>
-          {names.map((name) => (
-            <SelectItem key={name} value={name}>
-              {name}
-            </SelectItem>
-          ))}
-        </SelectContent>
+        <SelectContent>{options}</SelectContent>
       </Select>
     </div>
   );

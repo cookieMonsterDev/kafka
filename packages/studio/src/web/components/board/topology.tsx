@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import type * as React from 'react';
 import { Database, Hash, Minus, Plus, RotateCcw, Server, Users } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -145,47 +145,36 @@ function NodeCard({ node, active, onSelect }: NodeCardProps) {
 
 export interface TopologyProps {
   readonly layout: BoardLayout;
-  readonly viewportRef: React.RefObject<Viewport>;
+  /** The `<g>` the particle layer (`particles.ts`) draws into — inside the pan/zoom transform, between the edges and the node cards. */
+  readonly particleGroupRef: React.Ref<SVGGElement>;
   readonly activeNodeId: string | null;
   readonly onNodeSelect: (node: BoardNode, rect: DOMRect) => void;
 }
 
 /**
- * The board's static skeleton: an SVG rendered from {@link layoutBoard}'s fixed coordinates, with
- * pan (drag or single-finger touch) and zoom (wheel, pinch, or the on-screen buttons) applied to a
+ * The board's skeleton: an SVG rendered from {@link layoutBoard}'s fixed coordinates, with pan
+ * (drag or single-finger touch) and zoom (wheel, pinch, or the on-screen buttons) applied to a
  * `<g>` element directly — not through React state — so dragging doesn't re-render the whole tree
- * every pointer move. `viewportRef` is the single source of truth the canvas particle layer
- * (`particles.ts`) also reads every animation frame, which is what keeps the two layers aligned.
+ * every pointer move. The particle group lives inside that same `<g>`, so particles move with the
+ * board without reading the viewport themselves.
  */
-export function Topology({ layout, viewportRef, activeNodeId, onNodeSelect }: TopologyProps) {
+export function Topology({ layout, particleGroupRef, activeNodeId, onNodeSelect }: TopologyProps) {
   const groupRef = useRef<SVGGElement>(null);
+  const viewportRef = useRef<Viewport>(DEFAULT_VIEWPORT);
   const containerRef = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchStartDistance = useRef<number | null>(null);
   const pinchStartScale = useRef(1);
 
-  const applyViewport = useCallback(
-    (next: Viewport) => {
-      viewportRef.current = next;
-      groupRef.current?.setAttribute('transform', svgGroupTransform(next));
-    },
-    [viewportRef],
-  );
+  function applyViewport(next: Viewport): void {
+    viewportRef.current = next;
+    groupRef.current?.setAttribute('transform', svgGroupTransform(next));
+  }
 
-  const zoomBy = useCallback(
-    (factor: number) => {
-      const current = viewportRef.current;
-      applyViewport({ ...current, scale: clampScale(current.scale * factor) });
-    },
-    [applyViewport, viewportRef],
-  );
-
-  useEffect(() => {
-    applyViewport(viewportRef.current);
-    // Runs once in practice, not just in intent: `applyViewport` only ever changes identity if
-    // `viewportRef` does, and a ref object's identity is stable for the component's whole lifetime.
-    // The transform is otherwise only ever changed imperatively.
-  }, [applyViewport]);
+  function zoomBy(factor: number): void {
+    const current = viewportRef.current;
+    applyViewport({ ...current, scale: clampScale(current.scale * factor) });
+  }
 
   function handlePointerDown(event: React.PointerEvent<SVGSVGElement>): void {
     if (event.target instanceof Element && event.target.closest('[role="button"]')) return;
@@ -258,6 +247,7 @@ export function Topology({ layout, viewportRef, activeNodeId, onNodeSelect }: To
               <path key={edge.id} d={edgePath(layout.nodes, edge)} />
             ))}
           </g>
+          <g ref={particleGroupRef} aria-hidden="true" className="pointer-events-none fill-primary" />
           {layout.nodes.map((node) => (
             <NodeCard key={node.id} node={node} active={node.id === activeNodeId} onSelect={onNodeSelect} />
           ))}

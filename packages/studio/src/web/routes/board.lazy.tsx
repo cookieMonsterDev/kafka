@@ -9,7 +9,6 @@ import { layoutBoard } from '../components/board/layout';
 import { BoardMetrics } from '../components/board/metrics';
 import { Topology } from '../components/board/topology';
 import { attachParticleLayer, type ParticleLayerHandle } from '../components/board/particles';
-import { DEFAULT_VIEWPORT, type Viewport } from '../components/board/viewport';
 import { PageLayout } from '../components/layout/page';
 import { groupQueryKeys, listGroups } from '../lib/groups-api';
 import { RingBuffer, useRingBuffer } from '../lib/ring-buffer';
@@ -36,8 +35,7 @@ function BoardPage() {
   const events = useRingBuffer(eventsBuffer);
   const { connected } = useActivityFeed(eventsBuffer);
 
-  const viewportRef = useRef<Viewport>(DEFAULT_VIEWPORT);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const particleGroupRef = useRef<SVGGElement>(null);
   const particleLayerRef = useRef<ParticleLayerHandle | null>(null);
 
   const reducedMotion = usePrefersReducedMotion();
@@ -57,9 +55,9 @@ function BoardPage() {
   }
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (canvas === null) return;
-    const handle = attachParticleLayer(canvas, { layout, viewportRef, events: eventsBuffer, reducedMotion });
+    const particleGroup = particleGroupRef.current;
+    if (particleGroup === null) return;
+    const handle = attachParticleLayer(particleGroup, { layout, events: eventsBuffer, reducedMotion });
     // Re-applies the current `paused` state right after attaching, rather than depending on it:
     // `attachParticleLayer` only seeds its *initial* paused flag from `reducedMotion` (see
     // particles.ts), which can be stale by the time a later layout change re-attaches this layer
@@ -114,11 +112,10 @@ function BoardPage() {
       <section aria-label="Flow board" className="relative h-144 max-h-[70vh] w-full min-w-0">
         <Topology
           layout={layout}
-          viewportRef={viewportRef}
+          particleGroupRef={particleGroupRef}
           activeNodeId={selectedNode?.id ?? null}
           onNodeSelect={handleNodeSelect}
         />
-        <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
         <ActionsDock
           node={selectedNode}
           anchorRect={anchorRect}

@@ -114,9 +114,14 @@ describe('studio server against a real broker', () => {
     await expect(res.json()).resolves.toMatchObject({ readOnly: false });
   });
 
+  // CI retries failed tests (TEST_RETRIES). Once an attempt has created the topic, a retry after a
+  // failed list or describe finds it already there.
+  let isTopicCreated = false;
+
   it('creates the topic, then lists and describes it', async () => {
     const created = await api(studio, 'POST', '/api/topics', { topic: TOPIC, numPartitions: 1, replicationFactor: 1 });
-    expect(await statusOf(created)).toEqual({ status: 201, body: expect.any(String) });
+    expect(await statusOf(created)).toEqual({ status: isTopicCreated ? 409 : 201, body: expect.any(String) });
+    isTopicCreated = true;
 
     const listed = await api(studio, 'GET', '/api/topics');
     const { topics } = (await listed.json()) as { topics: { name: string }[] };

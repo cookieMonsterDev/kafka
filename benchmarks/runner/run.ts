@@ -1,16 +1,8 @@
 // Executes scheduled runs: topic, seeding, client container, verification, topic deletion and cool-down.
 
-import { payloadShapes } from '../client/payload.ts';
+import { payloadShape } from '../client/payload.ts';
 import { resultSchemaVersion, scenarios } from '../client/spec.ts';
-import type {
-  ClientResult,
-  PayloadSize,
-  RunRecord,
-  RunSpec,
-  RuntimeId,
-  ScenarioId,
-  Verification,
-} from '../client/spec.ts';
+import type { ClientResult, RunRecord, RunSpec, RuntimeId, ScenarioId, Verification } from '../client/spec.ts';
 import { readEndOffsetTotal, seedTopic, waitForBrokerIdle } from './broker.ts';
 import type { BenchmarkAttempts } from './attempt.ts';
 import { clientContainerOptions } from './container.ts';
@@ -111,7 +103,7 @@ async function verifyRun(spec: RunSpec, result: ClientResult, broker: BrokerHand
     }
     case 'consume': {
       const expectedReads = expectedRecords * (spec.consumePasses ?? 1);
-      const expectedBytes = expectedReads * payloadShapes[spec.payload].valueBytes;
+      const expectedBytes = expectedReads * payloadShape.valueBytes;
       check(problems, consumedRecords === expectedReads, `consumed ${consumedRecords} != expected ${expectedReads}`);
       check(problems, consumedBytes === expectedBytes, `consumed ${consumedBytes} bytes != seeded ${expectedBytes}`);
       summary = `consumed ${consumedRecords} records, ${consumedBytes} bytes across ${spec.consumePasses ?? 1} pass(es)`;
@@ -154,7 +146,6 @@ async function measureRun(
   if (scenario.kind === 'consume') {
     await seedTopic(context.broker, {
       topic: spec.topic,
-      payload: spec.payload,
       seed: spec.seed,
       records: spec.warmupCount + spec.messageCount,
       compression: scenario.seedCompression,
@@ -224,7 +215,6 @@ async function executeRun(spec: RunSpec, context: RunContext): Promise<RunAttemp
 
 export interface WarmUpOptions {
   runtimes: readonly RuntimeId[];
-  payload: PayloadSize;
   runTag: string;
 }
 
@@ -241,7 +231,7 @@ export async function warmUpBroker(context: RunContext, support: SupportMatrix, 
       cell: { scenario, client: cell.client, series: 'warmup', runtime: cell.runtime, profile: 'normalized' },
       repetition: 0,
       runId: `${options.runTag}-warmup-${scenario.toLowerCase()}`,
-      context: { tier: 'smoke', payload: options.payload, countScale: 1, brokers: [context.broker.bootstrap] },
+      context: { tier: 'smoke', countScale: 1, brokers: [context.broker.bootstrap] },
     });
     const { record } = await executeRun(spec, context);
     const outcome = record.verification.passed ? 'ok' : `failed (${record.verification.details})`;

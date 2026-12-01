@@ -43,11 +43,27 @@ kafka-core verifies the CRC32C checksum of every record batch it consumes, using
 Both runs of a pair use the same kafka-core commit, runtime, broker, resource limits, 1 KiB records, normalized consumer settings, warm-up and replay counts, and run back to back in a seeded order. Each run reads a freshly seeded topic with fresh consumer groups and must read the expected record and byte counts. The CRC32C provider is the implementation active at the end of each run with the check on; small batches can use JavaScript until the native package has loaded, and the native package is optional, so a run without it verifies in JavaScript throughout.
 
 ```sh
-pnpm benchmarks:run --tier full --scenarios C1,C2,C3 --clients kafka-core,platformatic --crc-ab
+pnpm benchmarks:run --tier full --scenarios C1,C2,C3 --clients kafka-core,platformatic --crc-ab --seed 2722474178 --core-ref 558782618cd8b0933a740be064909d0812eb6896
 pnpm docs:benchmarks --crc "benchmarks/results/raw/SESSION_ID"
 ```
 
-No CRC32C A/B session has been published on this page yet. Run the command above and regenerate the page with its session to add the results.
+Session `20261201110536-558782618cd8` (2026-12-01), kafka-core `558782618cd8`, full tier, 5 pairs per row, 165 of 165 scheduled runs passed. Values are medians with min–max.
+
+| Scenario                  | Runtime    | CRC32C provider | Check on (records/s)            | Check off (records/s)           | Off/on per pair     | CPU µs/record, on | CPU µs/record, off | CPU µs/record added | Platformatic vs on   | Platformatic vs off  |
+| ------------------------- | ---------- | --------------- | ------------------------------- | ------------------------------- | ------------------- | ----------------- | ------------------ | ------------------- | -------------------- | -------------------- |
+| C1 `consume-each-message` | Bun        | native          | 2,101,970 (1,528,262–2,113,479) | 2,410,011 (2,140,893–2,455,893) | 1.165 (1.144–1.401) | 0.57 (0.57–0.74)  | 0.51 (0.50–0.56)   | 0.07 (0.06–0.18)    | 1.03× (inconclusive) | 0.89× (inconclusive) |
+| C1 `consume-each-message` | Node.js 24 | native          | 1,813,727 (1,676,026–1,995,850) | 1,874,361 (1,273,329–2,318,395) | 1.118 (0.676–1.278) | 0.83 (0.66–0.90)  | 0.82 (0.59–1.06)   | 0.08 (-0.26–0.24)   | 1.26× (inconclusive) | 1.22× (inconclusive) |
+| C1 `consume-each-message` | Node.js 26 | native          | 2,103,349 (1,900,615–2,160,192) | 2,285,659 (1,592,071–2,491,643) | 1.087 (0.838–1.157) | 0.64 (0.62–0.71)  | 0.61 (0.56–0.84)   | 0.02 (-0.13–0.07)   | 0.95× (inconclusive) | 0.87× (inconclusive) |
+| C2 `consume-each-batch`   | Bun        | native          | 2,162,507 (2,040,997–2,256,675) | 2,576,231 (1,003,913–2,634,204) | 1.174 (0.492–1.232) | 0.53 (0.51–0.56)  | 0.46 (0.45–0.92)   | 0.07 (-0.36–0.09)   | 1.05× (inconclusive) | 0.88× (inconclusive) |
+| C2 `consume-each-batch`   | Node.js 24 | native          | 2,054,656 (1,461,860–2,126,338) | 2,678,863 (2,112,360–2,772,351) | 1.304 (1.028–1.833) | 0.76 (0.57–0.98)  | 0.47 (0.45–0.56)   | 0.21 (0.12–0.52)    | 1.15× (inconclusive) | 0.88× (inconclusive) |
+| C2 `consume-each-batch`   | Node.js 26 | native          | 2,007,344 (1,906,646–2,091,766) | 2,423,436 (2,162,859–2,432,357) | 1.183 (1.077–1.271) | 0.62 (0.59–0.66)  | 0.53 (0.52–0.59)   | 0.07 (0.03–0.12)    | 1.11× (better)       | 0.92× (inconclusive) |
+| C3 `consume-gzip`         | Bun        | native          | 563,945 (529,679–590,443)       | 589,670 (562,962–618,339)       | 1.046 (0.984–1.141) | 2.84 (2.73–2.95)  | 2.74 (2.65–2.81)   | 0.10 (-0.01–0.29)   | 0.71× (inconclusive) | 0.67× (inconclusive) |
+| C3 `consume-gzip`         | Node.js 24 | native          | 293,174 (286,754–467,912)       | 306,848 (267,528–467,919)       | 1.017 (0.918–1.632) | 5.44 (2.90–5.57)  | 5.22 (2.90–5.84)   | 0.10 (-0.27–2.63)   | 1.51× (inconclusive) | 1.44× (inconclusive) |
+| C3 `consume-gzip`         | Node.js 26 | native          | 479,832 (458,537–498,063)       | 502,717 (495,438–520,775)       | 1.069 (0.998–1.096) | 3.00 (2.90–3.14)  | 2.81 (2.77–2.89)   | 0.21 (0.09–0.30)    | 0.98× (inconclusive) | 0.94× (worse)        |
+
+Off/on per pair is the throughput with the check off over the throughput with it on, and CPU µs/record added is the process CPU the check adds to each record, both taken within each pair. Platformatic vs on is the cross-client gap as the comparison charts show it; Platformatic vs off is the gap that remains once CRC verification is removed, so the difference between the two is the part the CRC cost explains.
+
+The comparison rule separates the check-off runs from the check-on runs in no row: their ranges overlap or a cell is noisy, so the per-pair values show the likely cost, not a confirmed one.
 
 ## Setup
 

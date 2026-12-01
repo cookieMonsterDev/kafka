@@ -1293,6 +1293,15 @@ function crcResultsText(crcVerification) {
     formatPlatformaticComparison(row.platformaticVersusCrcOff),
   ]);
   const hasMixedProvider = crcVerification.rows.some((row) => Object.keys(row.crc32cImplementations).length > 1);
+  const separatedRows = crcVerification.rows.filter((row) => row.crcOffVersusOn === 'better').length;
+  const unconfirmedText =
+    'their ranges overlap or a cell is noisy, so the per-pair values show the likely cost, not a confirmed one.';
+  let verdictText = `The comparison rule separates the check-off runs from the check-on runs in ${separatedRows} of ${crcVerification.rows.length} rows; in the others ${unconfirmedText}`;
+  if (separatedRows === 0) {
+    verdictText = `The comparison rule separates the check-off runs from the check-on runs in no row: ${unconfirmedText}`;
+  } else if (separatedRows === crcVerification.rows.length) {
+    verdictText = 'The comparison rule separates the check-off runs from the check-on runs in every row.';
+  }
   return [
     `Session \`${session.sessionId}\` (${session.startedAt.slice(0, 10)}), kafka-core \`${session.coreSha.slice(0, 12)}\`, ${session.tier} tier, ${session.repetitions} pairs per row, ${session.passedRuns} of ${session.plannedRuns} scheduled runs passed. Values are medians with min–max.`,
     '',
@@ -1314,6 +1323,8 @@ function crcResultsText(crcVerification) {
     ),
     '',
     'Off/on per pair is the throughput with the check off over the throughput with it on, and CPU µs/record added is the process CPU the check adds to each record, both taken within each pair. Platformatic vs on is the cross-client gap as the comparison charts show it; Platformatic vs off is the gap that remains once CRC verification is removed, so the difference between the two is the part the CRC cost explains.',
+    '',
+    verdictText,
     ...(hasMixedProvider
       ? [
           '',

@@ -3465,5 +3465,545 @@
         }
       ]
     }
+  },
+  "crcVerification": {
+    "session": {
+      "sessionId": "20261201110536-558782618cd8",
+      "tier": "full",
+      "seed": 2722474178,
+      "payload": "medium",
+      "countScale": 1,
+      "repetitions": 5,
+      "plannedRuns": 165,
+      "passedRuns": 165,
+      "failedRuns": 0,
+      "startedAt": "2026-12-01T11:07:18.966Z",
+      "finishedAt": "2026-12-01T12:43:37.562Z",
+      "scenarios": ["C1", "C2", "C3"],
+      "clients": ["kafka-core", "platformatic"],
+      "coreSha": "558782618cd8b0933a740be064909d0812eb6896",
+      "coreRequestedRef": "origin/develop",
+      "coreIsOnOriginDevelop": true,
+      "runtimeVersions": {
+        "node24": "24.23.0",
+        "node26": "26.14.0",
+        "bun": "1.4.5"
+      },
+      "clientVersions": {
+        "kafka-core": "2.10.0",
+        "platformatic": "2.20.0",
+        "kafkajs": "2.2.4",
+        "confluent": "1.11.0"
+      },
+      "brokerImage": "apache/kafka:4.4.0",
+      "brokerDigest": "sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f",
+      "doctorForced": false,
+      "doctorWarnings": []
+    },
+    "workload": [
+      {
+        "scenario": "C1",
+        "messageCount": 1350000,
+        "warmupCount": 50000,
+        "rateMessagesPerSecond": 0,
+        "durationMs": 0,
+        "consumePasses": 9
+      },
+      {
+        "scenario": "C2",
+        "messageCount": 1350000,
+        "warmupCount": 50000,
+        "rateMessagesPerSecond": 0,
+        "durationMs": 0,
+        "consumePasses": 9
+      },
+      {
+        "scenario": "C3",
+        "messageCount": 1350000,
+        "warmupCount": 50000,
+        "rateMessagesPerSecond": 0,
+        "durationMs": 0,
+        "consumePasses": 9
+      }
+    ],
+    "rows": [
+      {
+        "scenario": "C1",
+        "runtime": "bun",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 2101970,
+          "min": 1528262,
+          "max": 2113479,
+          "cv": 0.1279
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 2410011,
+          "min": 2140893,
+          "max": 2455893,
+          "cv": 0.055
+        },
+        "throughputRatio": {
+          "median": 1.1655,
+          "min": 1.1437,
+          "max": 1.4009,
+          "cv": 0.0896
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 0.569,
+          "min": 0.567,
+          "max": 0.741,
+          "cv": 0.1244
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 0.505,
+          "min": 0.497,
+          "max": 0.561,
+          "cv": 0.0512
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.072,
+          "min": 0.064,
+          "max": 0.18,
+          "cv": 0.5409
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 1.0253,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 0.8943,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C1",
+        "runtime": "node24",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 1813727,
+          "min": 1676026,
+          "max": 1995850,
+          "cv": 0.0706
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 1874361,
+          "min": 1273329,
+          "max": 2318395,
+          "cv": 0.2064
+        },
+        "throughputRatio": {
+          "median": 1.1183,
+          "min": 0.6764,
+          "max": 1.2782,
+          "cv": 0.2354
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 0.828,
+          "min": 0.659,
+          "max": 0.895,
+          "cv": 0.1147
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 0.819,
+          "min": 0.588,
+          "max": 1.058,
+          "cv": 0.2066
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.076,
+          "min": -0.255,
+          "max": 0.239,
+          "cv": 28.5149
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 1.2637,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 1.2228,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C1",
+        "runtime": "node26",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 2103349,
+          "min": 1900615,
+          "max": 2160192,
+          "cv": 0.048
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 2285659,
+          "min": 1592071,
+          "max": 2491643,
+          "cv": 0.1608
+        },
+        "throughputRatio": {
+          "median": 1.0867,
+          "min": 0.8377,
+          "max": 1.1571,
+          "cv": 0.1232
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 0.635,
+          "min": 0.62,
+          "max": 0.715,
+          "cv": 0.0576
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 0.612,
+          "min": 0.555,
+          "max": 0.845,
+          "cv": 0.1759
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.023,
+          "min": -0.131,
+          "max": 0.072,
+          "cv": 22.702
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 0.9461,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 0.8707,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C2",
+        "runtime": "bun",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 2162507,
+          "min": 2040997,
+          "max": 2256675,
+          "cv": 0.0398
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 2576231,
+          "min": 1003913,
+          "max": 2634204,
+          "cv": 0.313
+        },
+        "throughputRatio": {
+          "median": 1.1743,
+          "min": 0.4919,
+          "max": 1.2321,
+          "cv": 0.3049
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 0.53,
+          "min": 0.513,
+          "max": 0.555,
+          "cv": 0.0309
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 0.455,
+          "min": 0.445,
+          "max": 0.917,
+          "cv": 0.3662
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.07,
+          "min": -0.363,
+          "max": 0.092,
+          "cv": 8.5976
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 1.0493,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 0.8808,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C2",
+        "runtime": "node24",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 2054656,
+          "min": 1461860,
+          "max": 2126338,
+          "cv": 0.1429
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 2678863,
+          "min": 2112360,
+          "max": 2772351,
+          "cv": 0.1066
+        },
+        "throughputRatio": {
+          "median": 1.3038,
+          "min": 1.0281,
+          "max": 1.8325,
+          "cv": 0.2279
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 0.76,
+          "min": 0.567,
+          "max": 0.98,
+          "cv": 0.2297
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 0.465,
+          "min": 0.445,
+          "max": 0.56,
+          "cv": 0.0947
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.215,
+          "min": 0.122,
+          "max": 0.515,
+          "cv": 0.65
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 1.1484,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 0.8808,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C2",
+        "runtime": "node26",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 2007344,
+          "min": 1906646,
+          "max": 2091766,
+          "cv": 0.0359
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 2423436,
+          "min": 2162859,
+          "max": 2432357,
+          "cv": 0.0501
+        },
+        "throughputRatio": {
+          "median": 1.1827,
+          "min": 1.0775,
+          "max": 1.271,
+          "cv": 0.0596
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 0.617,
+          "min": 0.587,
+          "max": 0.655,
+          "cv": 0.0418
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 0.531,
+          "min": 0.515,
+          "max": 0.587,
+          "cv": 0.0578
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.073,
+          "min": 0.03,
+          "max": 0.124,
+          "cv": 0.4408
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 1.1068,
+          "verdict": "better"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 0.9168,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C3",
+        "runtime": "bun",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 563945,
+          "min": 529679,
+          "max": 590443,
+          "cv": 0.0431
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 589670,
+          "min": 562962,
+          "max": 618339,
+          "cv": 0.0379
+        },
+        "throughputRatio": {
+          "median": 1.0456,
+          "min": 0.984,
+          "max": 1.1409,
+          "cv": 0.0567
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 2.838,
+          "min": 2.729,
+          "max": 2.952,
+          "cv": 0.0327
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 2.742,
+          "min": 2.649,
+          "max": 2.813,
+          "cv": 0.0265
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.096,
+          "min": -0.012,
+          "max": 0.286,
+          "cv": 1.008
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 0.7054,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 0.6746,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C3",
+        "runtime": "node24",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 293174,
+          "min": 286754,
+          "max": 467912,
+          "cv": 0.2405
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 306848,
+          "min": 267528,
+          "max": 467919,
+          "cv": 0.2492
+        },
+        "throughputRatio": {
+          "median": 1.0166,
+          "min": 0.918,
+          "max": 1.6318,
+          "cv": 0.2705
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 5.442,
+          "min": 2.897,
+          "max": 5.571,
+          "cv": 0.2334
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 5.223,
+          "min": 2.901,
+          "max": 5.841,
+          "cv": 0.3175
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.097,
+          "min": -0.271,
+          "max": 2.633,
+          "cv": 2.3052
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 1.5103,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 1.443,
+          "verdict": "inconclusive"
+        }
+      },
+      {
+        "scenario": "C3",
+        "runtime": "node26",
+        "crc32cImplementations": {
+          "native": 5
+        },
+        "pairs": 5,
+        "crcOnRecordsPerSecond": {
+          "median": 479832,
+          "min": 458537,
+          "max": 498063,
+          "cv": 0.0368
+        },
+        "crcOffRecordsPerSecond": {
+          "median": 502717,
+          "min": 495438,
+          "max": 520775,
+          "cv": 0.0208
+        },
+        "throughputRatio": {
+          "median": 1.0688,
+          "min": 0.9983,
+          "max": 1.0963,
+          "cv": 0.0388
+        },
+        "crcOnCpuMicrosecondsPerRecord": {
+          "median": 3.002,
+          "min": 2.901,
+          "max": 3.138,
+          "cv": 0.0366
+        },
+        "crcOffCpuMicrosecondsPerRecord": {
+          "median": 2.81,
+          "min": 2.767,
+          "max": 2.894,
+          "cv": 0.0169
+        },
+        "cpuMicrosecondsPerRecordDelta": {
+          "median": 0.211,
+          "min": 0.091,
+          "max": 0.302,
+          "cv": 0.4736
+        },
+        "crcOffVersusOn": "inconclusive",
+        "platformaticVersusCrcOn": {
+          "ratio": 0.9829,
+          "verdict": "inconclusive"
+        },
+        "platformaticVersusCrcOff": {
+          "ratio": 0.9381,
+          "verdict": "worse"
+        }
+      }
+    ]
   }
 }

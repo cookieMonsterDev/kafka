@@ -41,14 +41,16 @@ From the repository root:
 pnpm benchmarks:doctor                         # host and Docker checks, resource budget
 pnpm benchmarks:run --tier smoke               # harness check in minutes; never publishable
 pnpm benchmarks:run --tier standard            # the headline comparison, 1 KiB values with headers
-pnpm benchmarks:run --tier standard --payload small   # the 100 B per-record overhead stress test
 pnpm benchmarks:run --tier full                # every scenario; expect hours
+pnpm benchmarks:run --tier full --scenarios C1,C2,C3 --clients kafka-core,platformatic --crc-ab   # CRC32C A/B
 pnpm benchmarks:report                         # re-aggregate the latest session
 pnpm benchmarks:publish                        # copy a session to results/published/ if it passes the guards
 ```
 
 Or from `benchmarks/`: `node runner/cli.ts <command>`. `node runner/cli.ts --help` lists every flag, for example
-`--clients`, `--runtimes`, `--scenarios`, `--repetitions`, `--seed`, `--count-scale`, `--aa` and `--core-ref`.
+`--clients`, `--runtimes`, `--scenarios`, `--repetitions`, `--seed`, `--count-scale`, `--aa`, `--crc-ab` and
+`--core-ref`. Every run uses 1 KiB values; `--payload medium` is still accepted so older commands keep working, and
+`--payload small` fails because the 100 B workload was retired.
 
 `--core-ref <ref>` builds kafka-core from another ref, and `--core-ref WORKTREE` from the current checkout,
 including uncommitted changes. Both are useful for before/after checks of performance work; only a SHA on
@@ -56,25 +58,21 @@ including uncommitted changes. Both are useful for before/after checks of perfor
 
 Tiers: `smoke` runs P1, P3 and C1 once with small counts and the `normalized` profile only, to check the
 harness. `standard` and `full` run 5 repetitions under both profiles; which scenarios belong to which tier is set
-in [`client/spec.ts`](client/spec.ts), and the message counts per tier and payload in
-[`runner/schedule.ts`](runner/schedule.ts).
+in [`client/spec.ts`](client/spec.ts), and the message counts per tier in [`runner/schedule.ts`](runner/schedule.ts).
 
 ### Calibrating before the first published run
 
-Each payload has its own `standard` counts. P2 is calibrated for both, from P2-only sessions on 2026-11-16. With
-1,000,000 records of 1 KiB (40,000 warm-up), the slowest series, KafkaJS on Node.js 24, measured 9.3 s, so the
-default is 1,200,000 records with 60,000 warm-up. With 3,000,000 records of 100 B (120,000 warm-up), the slowest,
-Confluent, measured 15.2 s; the default keeps 3,000,000 records with 100,000 warm-up.
+P2 is calibrated from P2-only sessions on 2026-11-16. With 1,000,000 records (40,000 warm-up), the slowest series,
+KafkaJS on Node.js 24, measured 9.3 s, so the default is 1,200,000 records with 60,000 warm-up.
 
-For 1 KiB, session `20261116193938-e9d9dad43d38` put the slowest P1 and P3 medians at 0.80 s for 7,500 records
+Session `20261116193938-e9d9dad43d38` put the slowest P1 and P3 medians at 0.80 s for 7,500 records
 and 12.1 s for 250,000 records. Those rates project to about 13 s and 17 s at the new counts. P4 and P5 use
 initial estimates based on P3. C1–C4 use 1,350,000 measured records and 50,000 warm-up records, near the
 test's storage budget. At the observed C1 and C2 rates, the fastest cells are projected to take about 0.8 s.
 Verify the new counts in Docker before publishing, especially Confluent's consume runs under the 2 GiB client cap.
 
 Full-tier C1–C4 replays each seeded topic with fresh consumer groups to target at least 5 s of measured reads
-without increasing the topic beyond the tmpfs budget. Each run uses nine passes with 1 KiB records or six passes
-with 5 million 100 B records per pass. The metrics sum delivered records, measured time and CPU across the
+without increasing the topic beyond the tmpfs budget. Each run uses nine passes. The metrics sum delivered records, measured time and CPU across the
 passes. Memory and event-loop p99 use the largest value across passes. Each pass excludes its warm-up.
 Raw kafka-core results record the active CRC32C provider at the end of the run. Small batches can use the
 JavaScript path until the native provider loads.
@@ -86,8 +84,8 @@ Before publishing on a machine:
    Update `runner/schedule.ts` with the resulting counts. The runner deletes each topic and waits for its files
    to go before starting the next run. `runner/schedule.test.ts` checks that every default topic fits within
    75% of the broker's 2 GiB tmpfs. This leaves room for internal topics and for error in the size estimate.
-2. Run an A/A session: `pnpm benchmarks:run --tier standard --payload medium --clients kafka-core --aa`.
-   Match the payload and tier of the comparison you plan to publish. This adds a second
+2. Run an A/A session: `pnpm benchmarks:run --tier standard --clients kafka-core --aa`.
+   Match the tier of the comparison you plan to publish. This adds a second
    kafka-core series, `kafka-core#2`; the report lists the largest difference between the two per scenario.
    That is the noise floor of the machine. A/A sessions themselves cannot be published.
 3. Pass the largest A/A floor among the scenarios and metrics you plan to compare to `report` and `publish`:
@@ -132,10 +130,8 @@ read-only root filesystem, all capabilities dropped, `no-new-privileges` and a p
 ## Scenarios and metrics
 
 The scenario catalog, including the wire settings of each scenario, is [`client/spec.ts`](client/spec.ts).
-Payloads come from a fixed seed. `medium`, the default and headline, is a 1 KiB value with a 16 B key and 2
-headers with 16 B values. `small` is a 100 B value with a 16 B key and no headers: a stress test of per-record
-client overhead, where differences between clients come mostly from the work each does per record. Topics have
-3 partitions.
+Payloads come from a fixed seed: every record is a 1 KiB value with a 16 B key and 2 headers with 16 B values.
+Topics have 3 partitions.
 
 | ID  | Name                   | Measures                                                                          |
 | --- | ---------------------- | --------------------------------------------------------------------------------- |
@@ -170,6 +166,32 @@ percentiles from a preallocated sample buffer, process and cgroup CPU seconds, r
 memory, heap, GC count and time, and event-loop delay p99 (the last three are `null` where the runtime lacks the
 API).
 
+### CRC32C verification A/B
+
+kafka-core verifies the CRC32C of every consumed record batch by default (`ConsumerConfig.checkCrcs`); the other
+clients do not. `--crc-ab` measures what that check costs inside kafka-core. It adds the series
+`kafka-core#crc-off`, which consumes with `checkCrcs: false`, to C1, C2 and C3 under the `normalized` profile. The
+`kafka-core` series and every other client keep the check on, so the cross-client comparison does not change.
+
+- Each `kafka-core#crc-off` run is paired with the `kafka-core` run of the same scenario, runtime and round. The
+  pair moves through the round's shuffle as one unit, and a seeded coin decides which of the two runs first.
+- Both runs use the same image, so the same kafka-core commit and runtime, and the same broker, resource limits,
+  1 KiB records, consumer settings, warm-up, record counts and, in the full tier, replay passes. Only the run id,
+  topic and consumer groups differ: each run reads its own freshly seeded topic with fresh groups, and verification
+  checks that both read the expected records and bytes.
+- The report adds a CRC32C table per scenario and runtime: records/s and process CPU microseconds per record of both
+  series, with min–max; the per-pair throughput ratio and CPU added per record; and the comparison-rule verdict.
+  Every other client in the session is compared with both series in a second table: against the CRC-off series is
+  the gap that remains without CRC verification. The docs page shows Platformatic from that table.
+- Each run with the check on records the CRC32C provider that was active at its end (`native` for `@node-rs/crc32`,
+  otherwise `javascript`). The table names it, and a cell whose runs used both says `mixed` with the run counts,
+  because its median then mixes native and JavaScript measurements. The test does not force a provider: kafka-core
+  has no switch for it, so a JavaScript-only measurement needs an image without the optional `@node-rs/crc32`.
+
+C3 runs only in the full tier, so the A/B command above uses it. The docs page shows the results from such a session
+(see [Docs page](#docs-page)). `publish` refuses A/B sessions; publish the cross-client comparison from a session
+without `--crc-ab`.
+
 ### Comparison rule
 
 Repetitions run in fresh containers and are interleaved: each round runs every cell once, in an order shuffled
@@ -200,7 +222,7 @@ puts it ahead of every other client there, and otherwise says there is no clear 
 3. Gaps are declared, not hidden: when a library cannot express a setting, its adapter reports it and the report
    footnotes it. Differences outside the wire settings are declared the same way. For example, only kafka-core
    verifies record-batch CRCs on consume by default, so the other clients' consume and E1 results carry a CRC
-   footnote.
+   footnote, and the [CRC32C A/B test](#crc32c-verification-ab) measures that cost.
 4. Adapters are thin and symmetric: the same payload bytes, `Buffer` keys and values, no serializers, logging off,
    the same call shape, and the same commit policy.
 5. Every run is verified: broker end offsets must equal what was produced; consumed count and bytes must equal
@@ -232,11 +254,6 @@ Recorded from session `20261112113347-fe9c38b14aa8` (tier `standard`, 2026-11-12
   979–2,029 MiB against the 2 GiB client limit, so these are out-of-memory kills inside the library's process, not
   kafka-core failures. The limit stays the same for every client to keep results comparable. `publish` refuses a
   session with these failures.
-- **100 B consume runs finish quickly for faster clients.** With 2,000,000 measured records, the slowest
-  passing series took 11.3 s for C1 `normalized` and 8.2 s for C2 (both Confluent; only 2 of its 5 C2 runs passed).
-  kafka-core's C1 `defaults` took about 50 s on Node because it committed every 500 records; that build predates
-  the once-per-batch default. Every other series finished in 0.9–6.4 s, which makes those cells the noisiest.
-  The 100 B counts stay unchanged because larger topics would push Confluent into more out-of-memory failures.
 
 ## Results
 
@@ -249,8 +266,14 @@ Recorded from session `20261112113347-fe9c38b14aa8` (tier `standard`, 2026-11-12
   Bump `schemaVersion` for incompatible changes.
 
 `publish` refuses a session with doctor warnings (including a forced run), a kafka-core build that is not a SHA
-on `origin/develop`, a `smoke` tier, an A/A series, an unfinished session, any failed or unverified run, or fewer
-repetitions than `--min-repetitions` (default 5). Publishing is always a deliberate command.
+on `origin/develop`, a `smoke` tier, an A/A or CRC32C A/B series, the retired 100 B payload, an unfinished session,
+any failed or unverified run, or fewer repetitions than `--min-repetitions` (default 5). Publishing is always a
+deliberate command.
+
+Sessions recorded before the 100 B workload was retired keep `payload: small` in `session.json`. `report` still
+re-aggregates them; its header names the payload as `100 B values (small, retired workload)`. `publish` and the docs
+generator refuse them. A summary written before `schemaVersion` 4 must be re-aggregated with `report` before the
+docs generator reads it.
 
 ### Docs page
 
@@ -259,12 +282,15 @@ The [Benchmarks page](../packages/docs/src/content/docs/core/reference/benchmark
 
 ```sh
 pnpm docs:benchmarks --competitors benchmarks/results/raw/<session> --core benchmarks/results/raw/<session>
+pnpm docs:benchmarks --crc benchmarks/results/raw/<session>   # a session run with --crc-ab
 pnpm docs:benchmarks           # re-render from the committed packages/docs/src/data/benchmarks/comparison.json
 pnpm docs:benchmarks --check   # fail if the page or the JSON is out of date
 ```
 
 The page shows the payload shape and an example record, planned counts, measured time, wire settings, and the
-broker and client resource limits. The runner also supports 100 B values for investigating per-message overhead.
+broker and client resource limits. Its CRC32C verification section shows the reproduction command and settings
+of the A/B test, and its results once a `--crc` session has been passed; `--crc` can be passed alone or together
+with `--competitors` and `--core`, and the committed results are kept until it is passed again.
 
 ## Development
 

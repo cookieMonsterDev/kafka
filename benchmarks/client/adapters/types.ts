@@ -13,6 +13,8 @@ export interface AdapterOptions {
   profile: Profile;
   /** Ignored by adapters under the `defaults` profile, except where a setting is required to run. */
   wire: WireSettings;
+  /** Verify record-batch CRCs on consume. Only kafka-core can turn it off; it is true for every other client. */
+  checkCrcs: boolean;
 }
 
 export interface BenchProducer {

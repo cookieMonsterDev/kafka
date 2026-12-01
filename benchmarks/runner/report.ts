@@ -1,9 +1,18 @@
 import { writeFile } from 'node:fs/promises';
 
-import { clientIds, scenarioIds } from '../client/spec.ts';
-import type { ScenarioId } from '../client/spec.ts';
-import { aggregateSession, baselineSeries } from './aggregate.ts';
-import type { CellSummary, ComparedMetric, Comparison, SessionSummary, StatSummary } from './aggregate.ts';
+import { clientIds, currentPayload, scenarioIds } from '../client/spec.ts';
+import type { Crc32cImplementation, PayloadSize, ScenarioId } from '../client/spec.ts';
+import { aggregateSession, baselineSeries, crcOffSeries, findCell } from './aggregate.ts';
+import type {
+  CellSummary,
+  ComparedMetric,
+  Comparison,
+  Crc32cImplementationCounts,
+  CrcCost,
+  SessionSummary,
+  StatComparison,
+  StatSummary,
+} from './aggregate.ts';
 import { sessionPaths } from './session.ts';
 import type { Footprint, FootprintPart } from './types.ts';
 
@@ -142,13 +151,18 @@ function formatNoiseFloors(summary: SessionSummary): string {
   return parts.join('; ');
 }
 
+/** The payload as the header names it; a session recorded before 100 B values were retired says so. */
+function formatPayload(payload: PayloadSize): string {
+  return payload === currentPayload ? '1 KiB values (`medium`)' : '100 B values (`small`, retired workload)';
+}
+
 function renderHeader(summary: SessionSummary): string {
   const { manifest, environment } = summary;
   const lines = [
     `# Benchmark session ${summary.sessionId}`,
     '',
     `- Tier: \`${manifest.tier}\`, repetitions: ${manifest.repetitions}, shuffle seed: ${manifest.seed}`,
-    `- Payload: \`${manifest.payload}\`, count scale: ${manifest.countScale}`,
+    `- Payload: ${formatPayload(manifest.payload)}, count scale: ${manifest.countScale}`,
     `- kafka-core: \`${manifest.core.sha}\` (${manifest.core.requestedRef}, committed ${manifest.core.commitDate})`,
     `- Broker: \`${manifest.broker.image}\`${manifest.broker.digest ? ` (\`${manifest.broker.digest}\`)` : ''}`,
     `- Started ${manifest.startedAt}, finished ${manifest.finishedAt ?? 'not finished'}`,
@@ -332,6 +346,104 @@ function renderFootprints(summary: SessionSummary): string {
   ].join('\n');
 }
 
+const crc32cImplementationOrder: readonly Crc32cImplementation[] = ['native', 'javascript'];
+
+/** `native`, or `mixed: 3 native, 2 javascript` when the runs of one cell used both providers. */
+export function formatCrc32cImplementations(counts: Crc32cImplementationCounts): string {
+  const entries = crc32cImplementationOrder.flatMap((implementation) => {
+    const count = counts[implementation];
+    return count === undefined ? [] : [[implementation, count] as const];
+  });
+  if (entries.length === 0) {
+    return 'n/a';
+  }
+  if (entries.length === 1) {
+    return entries[0]![0];
+  }
+  return `mixed: ${entries.map(([implementation, count]) => `${count} ${implementation}`).join(', ')}`;
+}
+
+function formatStatComparison(comparison: StatComparison | null): string {
+  return comparison === null ? 'n/a' : `${formatNumber(comparison.ratio, 2)}× (${comparison.verdict})`;
+}
+
+function crcCostRow(summary: SessionSummary, cost: CrcCost): string[] {
+  const crcOn = findCell(summary.cells, cost, baselineSeries);
+  const crcOff = findCell(summary.cells, cost, crcOffSeries);
+  return [
+    cost.scenario,
+    cost.runtime,
+    crcOn === undefined ? 'n/a' : formatCrc32cImplementations(crcOn.crc32cImplementations),
+    `${cost.pairs}`,
+    formatStat(crcOn?.metrics.recordsPerSecond ?? null),
+    formatStat(crcOff?.metrics.recordsPerSecond ?? null),
+    formatStat(cost.throughputRatio, 3),
+    cost.crcOffVersusOn?.verdict ?? 'n/a',
+    formatStat(crcOn?.metrics.cpuMicrosecondsPerRecord ?? null, 2),
+    formatStat(crcOff?.metrics.cpuMicrosecondsPerRecord ?? null, 2),
+    formatStat(cost.cpuMicrosecondsPerRecordDelta, 2),
+  ];
+}
+
+function crcCompetitorRows(summary: SessionSummary): string[][] {
+  return summary.crcCosts.flatMap((cost) =>
+    cost.competitors.map((competitor) => [
+      cost.scenario,
+      cost.runtime,
+      competitor.series,
+      formatStat(findCell(summary.cells, cost, competitor.series)?.metrics.recordsPerSecond ?? null),
+      formatStatComparison(competitor.versusCrcOn),
+      formatStatComparison(competitor.versusCrcOff),
+    ]),
+  );
+}
+
+function renderCrcCosts(summary: SessionSummary): string {
+  if (summary.crcCosts.length === 0) {
+    return '';
+  }
+  const header = [
+    'Scenario',
+    'Runtime',
+    'CRC32C provider',
+    'Pairs',
+    'Records/s, check on',
+    'Records/s, check off',
+    'Off/on per pair',
+    'Off vs on',
+    'CPU µs/record, on',
+    'CPU µs/record, off',
+    'CPU µs/record per pair',
+  ];
+  const competitorRows = crcCompetitorRows(summary);
+  const competitorSection =
+    competitorRows.length === 0
+      ? []
+      : [
+          '',
+          `Other clients against both series. vs on is the gap the cross-client comparison shows; vs off is the gap`,
+          'that remains without CRC verification.',
+          '',
+          table(['Scenario', 'Runtime', 'Series', 'Records/s', 'vs check on', 'vs check off'], competitorRows),
+        ];
+  return [
+    '## CRC32C verification A/B',
+    '',
+    `kafka-core consuming with \`checkCrcs\` on, its default, and off (\`${crcOffSeries}\`). Each pair runs back to`,
+    'back in the same round, on the same build, runtime, settings and replay counts. Off/on per pair is records/s',
+    'without the check over records/s with it, and CPU µs/record per pair is the process CPU the check adds to',
+    'each record; both are medians with min–max over the pairs. Off vs on applies the comparison rule to the two',
+    'series. The provider is the CRC32C implementation of the runs with the check on; a mixed provider mixes',
+    'native and JavaScript measurements in one cell.',
+    '',
+    table(
+      header,
+      summary.crcCosts.map((cost) => crcCostRow(summary, cost)),
+    ),
+    ...competitorSection,
+  ].join('\n');
+}
+
 function renderFailures(summary: SessionSummary): string {
   if (summary.failures.length === 0) {
     return '';
@@ -364,6 +476,7 @@ export function renderReport(summary: SessionSummary): string {
       '',
       scenarioSections.join('\n\n'),
     ].join('\n'),
+    renderCrcCosts(summary),
     renderFootprints(summary),
     renderFailures(summary),
     footnoteLines.join('\n'),

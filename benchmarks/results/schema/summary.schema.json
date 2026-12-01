@@ -17,11 +17,12 @@
     "aaNoiseFloors",
     "cells",
     "comparisons",
+    "crcCosts",
     "failures"
   ],
   "properties": {
     "schemaVersion": {
-      "const": 3
+      "const": 4
     },
     "sessionId": {
       "type": "string"
@@ -151,6 +152,7 @@
           }
         },
         "payload": {
+          "description": "Always medium (1 KiB values); small (100 B values) only in sessions recorded before that workload was retired.",
           "enum": ["small", "medium"]
         },
         "countScale": {
@@ -250,6 +252,7 @@
           "runs",
           "passedRuns",
           "capabilityGaps",
+          "crc32cImplementations",
           "primaryMetric",
           "metrics",
           "noisy"
@@ -293,6 +296,20 @@
               "type": "string"
             }
           },
+          "crc32cImplementations": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "native": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "javascript": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
           "primaryMetric": {
             "enum": ["recordsPerSecond", "latencyP99Ms", "firstAckedProduceMs"]
           },
@@ -309,6 +326,7 @@
               "latencyP99Ms",
               "cpuSeconds",
               "recordsPerCpuSecond",
+              "cpuMicrosecondsPerRecord",
               "peakMemoryBytes",
               "rssBytes",
               "firstAckedProduceMs",
@@ -331,6 +349,9 @@
                 "$ref": "#/$defs/stat"
               },
               "recordsPerCpuSecond": {
+                "$ref": "#/$defs/stat"
+              },
+              "cpuMicrosecondsPerRecord": {
                 "$ref": "#/$defs/stat"
               },
               "peakMemoryBytes": {
@@ -385,6 +406,66 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "crcCosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario",
+          "runtime",
+          "profile",
+          "pairs",
+          "throughputRatio",
+          "cpuMicrosecondsPerRecordDelta",
+          "crcOffVersusOn",
+          "competitors"
+        ],
+        "properties": {
+          "scenario": {
+            "enum": ["C1", "C2", "C3"]
+          },
+          "runtime": {
+            "enum": ["node24", "node26", "bun"]
+          },
+          "profile": {
+            "enum": ["normalized"]
+          },
+          "pairs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "throughputRatio": {
+            "$ref": "#/$defs/stat"
+          },
+          "cpuMicrosecondsPerRecordDelta": {
+            "$ref": "#/$defs/stat"
+          },
+          "crcOffVersusOn": {
+            "$ref": "#/$defs/statComparison"
+          },
+          "competitors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["series", "versusCrcOn", "versusCrcOff"],
+              "properties": {
+                "series": {
+                  "type": "string"
+                },
+                "versusCrcOn": {
+                  "$ref": "#/$defs/statComparison"
+                },
+                "versusCrcOff": {
+                  "$ref": "#/$defs/statComparison"
+                }
+              }
+            }
           }
         }
       }
@@ -525,6 +606,23 @@
         "firstAckedProduceMs": {
           "type": "number",
           "minimum": 0
+        }
+      }
+    },
+    "statComparison": {
+      "type": ["object", "null"],
+      "required": ["ratio", "verdict", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "ratio": {
+          "type": "number",
+          "minimum": 0
+        },
+        "verdict": {
+          "enum": ["better", "worse", "inconclusive"]
+        },
+        "reason": {
+          "type": "string"
         }
       }
     },

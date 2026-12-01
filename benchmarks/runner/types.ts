@@ -156,6 +156,7 @@ export interface SessionManifest {
   runtimes: RuntimeId[];
   scenarios: ScenarioId[];
   profiles: Profile[];
+  /** Always `medium` now; `small` only in sessions recorded before the 100 B workload was retired. */
   payload: PayloadSize;
   /** `--count-scale` applied to the tier's message counts and E1 duration. */
   countScale: number;

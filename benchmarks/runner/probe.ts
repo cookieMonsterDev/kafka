@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { payloadSeed, scenarios } from '../client/spec.ts';
+import { payloadSeed, currentPayload, scenarios } from '../client/spec.ts';
 import type { ClientId, RunSpec, RuntimeId } from '../client/spec.ts';
 import type { BenchmarkAttempts } from './attempt.ts';
 import { clientContainerOptions } from './container.ts';
@@ -98,7 +98,7 @@ function probeSpec(client: ClientId, runtime: RuntimeId, broker: BrokerHandle, t
     topic,
     partitions: probeTopicPartitions,
     groupId: `${topic}-group`,
-    payload: 'small',
+    payload: currentPayload,
     seed: payloadSeed,
     messageCount: 1,
     warmupCount: 0,
@@ -106,6 +106,7 @@ function probeSpec(client: ClientId, runtime: RuntimeId, broker: BrokerHandle, t
     durationMs: 0,
     wire: scenario.wire,
     timeoutMs: probeClientTimeoutMs,
+    checkCrcs: true,
   };
 }
 

@@ -1,7 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { aaSeries, aggregateSession } from './aggregate.ts';
+import { currentPayload } from '../client/spec.ts';
+import { aaSeries, aggregateSession, crcOffSeries } from './aggregate.ts';
 import type { AggregateOptions, SessionSummary } from './aggregate.ts';
 import { isAncestorOfOriginDevelop } from './core-source.ts';
 import { validateSummary } from './schema.ts';
@@ -35,6 +36,14 @@ export async function findPublishBlockers(summary: SessionSummary, options: Publ
   }
   if (manifest.series.includes(aaSeries)) {
     blockers.push('A/A sessions measure the noise floor; pass the result to report/publish with --noise-floor');
+  }
+  if (manifest.series.includes(crcOffSeries)) {
+    blockers.push(
+      'CRC32C A/B sessions turn CRC checks off in one kafka-core series; publish a session without --crc-ab',
+    );
+  }
+  if (manifest.payload !== currentPayload) {
+    blockers.push('the session used the retired 100 B workload; only 1 KiB sessions can be published');
   }
   if (manifest.finishedAt === null) {
     blockers.push('the session did not finish');

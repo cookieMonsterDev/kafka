@@ -1,4 +1,3 @@
-import type { PayloadSize } from './spec.ts';
 import type { BenchRecord } from './adapters/types.ts';
 
 export interface PayloadShape {
@@ -7,10 +6,8 @@ export interface PayloadShape {
   headerCount: number;
 }
 
-export const payloadShapes: Readonly<Record<PayloadSize, PayloadShape>> = {
-  small: { keyBytes: 16, valueBytes: 100, headerCount: 0 },
-  medium: { keyBytes: 16, valueBytes: 1024, headerCount: 2 },
-};
+/** The shape of every record: the `medium` payload of `spec.ts`. */
+export const payloadShape: Readonly<PayloadShape> = { keyBytes: 16, valueBytes: 1024, headerCount: 2 };
 
 export const headerValueBytes = 16;
 
@@ -42,19 +39,14 @@ function randomText(random: () => number, length: number): Buffer {
  * Builds a fixed pool of `poolSize` records from `seed`. Scenarios cycle through the pool, so
  * payload generation stays out of the measured window and every client sends identical bytes.
  */
-export function createRecordPool(size: PayloadSize, seed: number, poolSize = 1024): BenchRecord[] {
-  const shape = payloadShapes[size];
+export function createRecordPool(seed: number, poolSize = 1024): BenchRecord[] {
   const random = createRandom(seed);
   const records: BenchRecord[] = [];
   for (let index = 0; index < poolSize; index++) {
-    const key = randomText(random, shape.keyBytes);
-    const value = randomText(random, shape.valueBytes);
-    if (shape.headerCount === 0) {
-      records.push({ key, value });
-      continue;
-    }
+    const key = randomText(random, payloadShape.keyBytes);
+    const value = randomText(random, payloadShape.valueBytes);
     const headers: Record<string, Buffer> = {};
-    for (let header = 0; header < shape.headerCount; header++) {
+    for (let header = 0; header < payloadShape.headerCount; header++) {
       headers[`h${header}`] = randomText(random, headerValueBytes);
     }
     records.push({ key, value, headers });
@@ -63,8 +55,8 @@ export function createRecordPool(size: PayloadSize, seed: number, poolSize = 102
 }
 
 /** Newline-separated values for `kafka-producer-perf-test.sh --payload-file`. */
-export function createSeedPayloadFile(size: PayloadSize, seed: number, poolSize = 1024): string {
-  return createRecordPool(size, seed, poolSize)
+export function createSeedPayloadFile(seed: number, poolSize = 1024): string {
+  return createRecordPool(seed, poolSize)
     .map((record) => record.value.toString('latin1'))
     .join('\n');
 }

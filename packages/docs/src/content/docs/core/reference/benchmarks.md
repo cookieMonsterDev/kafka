@@ -11,7 +11,7 @@ How `@cookiemonsterdev/kafka-core` compares with `@platformatic/kafka`, `kafkajs
 
 ## Read this first
 
-- Only kafka-core verifies record-batch CRCs while consuming, so it does extra work in the consume and latency results.
+- Only kafka-core verifies record-batch CRCs while consuming, so it does extra work in the consume and latency results. [CRC32C verification cost](#crc32c-verification-cost) measures that work.
 - Concurrent sends favour clients that merge separate `send()` calls into one batch, as kafka-core does. Batched send is the fairer produce comparison.
 - Confluent's client runs on Node.js 24 only. Its consume runs can run out of memory under the 2 GiB limit: a median covers the runs that finished, and a cell where every run failed has no value.
 - All results come from one machine with a single broker. Workloads on other hardware or multi-broker clusters can behave differently.
@@ -35,6 +35,19 @@ This draft session used run-to-run variability to screen differences. The A/A no
 | Peak memory, consume (batch)       | kafka-core 11.9% lower | Inconclusive           | Inconclusive              |
 
 Kafka-core supports [share groups](../../guides/share-consumers/) and powers two tools in the same project. Use the [Kafka CLI](../../../cli/start/introduction/) for administration from the terminal and [Kafka Studio](../../../studio/start/introduction/) to inspect topics, messages and consumer groups in a local web UI.
+
+## CRC32C verification cost
+
+kafka-core verifies the CRC32C checksum of every record batch it consumes, using `@node-rs/crc32` when that optional package loads and a JavaScript implementation otherwise. The other clients skip this check. An opt-in A/B test measures its cost inside kafka-core: each C1, C2 and C3 run with `checkCrcs` on, the default, is paired with a run with `ConsumerConfig.checkCrcs: false` from the same round. The comparison charts above always keep the check on.
+
+Both runs of a pair use the same kafka-core commit, runtime, broker, resource limits, 1 KiB records, normalized consumer settings, warm-up and replay counts, and run back to back in a seeded order. Each run reads a freshly seeded topic with fresh consumer groups and must read the expected record and byte counts. The CRC32C provider is the implementation active at the end of each run with the check on; small batches can use JavaScript until the native package has loaded, and the native package is optional, so a run without it verifies in JavaScript throughout.
+
+```sh
+pnpm benchmarks:run --tier full --scenarios C1,C2,C3 --clients kafka-core,platformatic --crc-ab
+pnpm docs:benchmarks --crc "benchmarks/results/raw/SESSION_ID"
+```
+
+No CRC32C A/B session has been published on this page yet. Run the command above and regenerate the page with its session to add the results.
 
 ## Setup
 
@@ -1192,7 +1205,7 @@ MB is 1,000,000 bytes.
 Run from the repository root with Docker running. The command pins the measured kafka-core commit, and the seed repeats the run order for the same set of supported clients. Message counts come from the current runner.
 
 ```sh
-pnpm benchmarks:run --tier full --payload medium --seed 1282110356 --core-ref f6ec1264a77927133baa7e537cdeda7ed72554d5
+pnpm benchmarks:run --tier full --seed 1282110356 --core-ref f6ec1264a77927133baa7e537cdeda7ed72554d5
 ```
 
 On macOS, prefix the benchmark command with `caffeinate -is` while connected to AC power to keep the Mac awake.

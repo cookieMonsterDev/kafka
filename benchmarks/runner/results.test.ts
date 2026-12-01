@@ -6,9 +6,9 @@ import { afterEach, describe, it } from 'node:test';
 
 import { resultSchemaVersion, scenarios } from '../client/spec.ts';
 import type { ClientId, RunRecord, RunSpec, ScenarioId } from '../client/spec.ts';
-import { aggregateSession, summarize } from './aggregate.ts';
+import { aggregateSession, crcOffSeries, summarize } from './aggregate.ts';
 import { findPublishBlockers, publishSession } from './publish.ts';
-import { footprintTotal, formatNativeAddon, writeReport } from './report.ts';
+import { footprintTotal, formatCrc32cImplementations, formatNativeAddon, writeReport } from './report.ts';
 import { validateSummary } from './schema.ts';
 import type { EnvironmentReport, Footprint, SessionManifest } from './types.ts';
 
@@ -26,7 +26,7 @@ function createManifest(overrides: Partial<SessionManifest> = {}): SessionManife
     runtimes: ['node24'],
     scenarios: ['P3'],
     profiles: ['normalized'],
-    payload: 'small',
+    payload: 'medium',
     countScale: 1,
     series: ['kafka-core', 'kafkajs'],
     core: {
@@ -85,7 +85,7 @@ function createRun(
     topic: `bench-${runId}`,
     partitions: 3,
     groupId: `bench-${runId}`,
-    payload: 'small',
+    payload: 'medium',
     seed: 42,
     messageCount: 1000,
     warmupCount: 100,
@@ -93,6 +93,7 @@ function createRun(
     durationMs: 0,
     wire: scenarios[scenario].wire,
     timeoutMs: 60_000,
+    checkCrcs: series !== crcOffSeries,
   };
   return {
     spec,
@@ -466,5 +467,107 @@ describe('publishSession', () => {
 
     assert.match(blockers, /smoke sessions only check the harness/);
     assert.match(blockers, /A\/A sessions measure the noise floor/);
+  });
+
+  it('rejects CRC32C A/B sessions and sessions of the retired 100 B workload', async () => {
+    const directory = await createSessionDir();
+    const manifest = createManifest({ payload: 'small', series: ['kafka-core', crcOffSeries] });
+    await writeSession(directory, [createRun('kafka-core', 'P3', 1, 100_000)], [], manifest);
+    const options = { publishedDir: join(directory, 'published'), repoRoot: directory, minRepetitions: 1 };
+
+    const blockers = (await findPublishBlockers(await aggregateSession(directory), options)).join('\n');
+
+    assert.match(blockers, /CRC32C A\/B sessions turn CRC checks off/);
+    assert.match(blockers, /retired 100 B workload/);
+  });
+});
+
+describe('historical 100 B sessions', () => {
+  it('re-aggregates them and labels the retired payload in the report', async () => {
+    const directory = await createSessionDir();
+    const manifest = createManifest({ payload: 'small' });
+    await writeSession(directory, [createRun('kafka-core', 'P3', 1, 100_000)], [], manifest);
+
+    const report = await readFile(await writeReport(directory), 'utf8');
+
+    assert.match(report, /- Payload: 100 B values \(`small`, retired workload\)/);
+  });
+});
+
+describe('CRC32C A/B', () => {
+  /** One round of the A/B pair plus Platformatic; the run with the check on reports the native provider. */
+  function crcRound(repetition: number, rates: { on: number; off: number; platformatic: number }) {
+    const crcOn = createRun('kafka-core', 'C1', repetition, rates.on);
+    crcOn.result.crc32cImplementation = 'native';
+    const crcOff = createRun('kafka-core', 'C1', repetition, rates.off, crcOffSeries);
+    crcOff.result.crc32cImplementation = 'javascript';
+    return [crcOn, crcOff, createRun('platformatic', 'C1', repetition, rates.platformatic)];
+  }
+
+  it('pairs runs of the same round and separates the CRC cost from the Platformatic gap', async () => {
+    const directory = await createSessionDir();
+    const manifest = createManifest({
+      clients: ['kafka-core', 'platformatic'],
+      scenarios: ['C1'],
+      series: ['kafka-core', 'platformatic', crcOffSeries],
+    });
+    const runs = [
+      ...crcRound(1, { on: 100_000, off: 110_000, platformatic: 130_000 }),
+      ...crcRound(2, { on: 102_000, off: 112_200, platformatic: 131_000 }),
+    ];
+    // Fewer records in the window at the same CPU time: more CPU per record with the check on.
+    for (const run of runs.filter((candidate) => candidate.spec.series === 'kafka-core')) {
+      run.result.metrics!.records = 800;
+    }
+    await writeSession(directory, runs, [], manifest);
+
+    const summary = await aggregateSession(directory);
+
+    assert.deepEqual(await validateSummary(summary), []);
+    const [cost] = summary.crcCosts;
+    assert.equal(summary.crcCosts.length, 1);
+    assert.equal(cost?.scenario, 'C1');
+    assert.equal(cost?.pairs, 2);
+    assert.ok(Math.abs((cost?.throughputRatio?.median ?? 0) - 1.1) < 1e-9);
+    assert.ok(Math.abs((cost?.cpuMicrosecondsPerRecordDelta?.median ?? 0) - 150) < 1e-6);
+    const cells = new Map(summary.cells.map((cell) => [cell.series, cell]));
+    assert.deepEqual(cells.get('kafka-core')?.crc32cImplementations, { native: 2 });
+    assert.deepEqual(cells.get(crcOffSeries)?.crc32cImplementations, {});
+    assert.equal(cost?.crcOffVersusOn?.verdict, 'better');
+    assert.equal(cost?.competitors.length, 1);
+    const [platformatic] = cost?.competitors ?? [];
+    assert.equal(platformatic?.series, 'platformatic');
+    assert.ok(Math.abs((platformatic?.versusCrcOn?.ratio ?? 0) - 130_500 / 101_000) < 1e-9);
+    assert.ok(Math.abs((platformatic?.versusCrcOff?.ratio ?? 0) - 130_500 / 111_100) < 1e-9);
+
+    const report = await readFile(await writeReport(directory, summary), 'utf8');
+    assert.match(report, /## CRC32C verification A\/B/);
+    assert.match(
+      report,
+      /\| C1 \| node24 \| native \| 2 \| 101,000 \(100,000–102,000\) \| 111,100 \(110,000–112,200\) \| 1\.100 \(1\.100–1\.100\) \| better \| 750\.00 \(750\.00–750\.00\) \| 600\.00 \(600\.00–600\.00\) \| 150\.00 \(150\.00–150\.00\) \|/,
+    );
+    assert.match(
+      report,
+      /\| C1 \| node24 \| platformatic \| 130,500 \(130,000–131,000\) \| 1\.29× \(better\) \| 1\.17× \(better\) \|/,
+    );
+  });
+
+  it('pairs only runs of the same round that both passed', async () => {
+    const directory = await createSessionDir();
+    const runs = [...crcRound(1, { on: 100_000, off: 110_000, platformatic: 1 })];
+    const failed = createRun('kafka-core', 'C1', 2, 1);
+    failed.verification = { passed: false, details: 'consumed 1 != expected 1100' };
+    runs.push(failed, createRun('kafka-core', 'C1', 2, 120_000, crcOffSeries));
+    await writeSession(directory, runs, []);
+
+    const summary = await aggregateSession(directory);
+
+    assert.equal(summary.crcCosts[0]?.pairs, 1);
+  });
+
+  it('names a mixed CRC32C provider with its run counts', () => {
+    assert.equal(formatCrc32cImplementations({ native: 2 }), 'native');
+    assert.equal(formatCrc32cImplementations({ javascript: 2, native: 3 }), 'mixed: 3 native, 2 javascript');
+    assert.equal(formatCrc32cImplementations({}), 'n/a');
   });
 });

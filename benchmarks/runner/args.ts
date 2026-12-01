@@ -4,16 +4,15 @@
 import { randomInt } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
-import { clientIds, payloadSizes, profiles, runtimeIds, scenarioIds, tiers } from '../client/spec.ts';
-import type { ClientId, PayloadSize, Profile, RuntimeId, ScenarioId, Tier } from '../client/spec.ts';
-import { aaSeries, defaultNoiseThresholdCv } from './aggregate.ts';
+import { clientIds, currentPayload, profiles, runtimeIds, scenarioIds, tiers } from '../client/spec.ts';
+import type { ClientId, Profile, RuntimeId, ScenarioId, Tier } from '../client/spec.ts';
+import { aaSeries, crcOffSeries, defaultNoiseThresholdCv } from './aggregate.ts';
 import { defaultCoreRef, worktreeRef } from './core-source.ts';
-import { defaultProfiles, defaultScenarios } from './schedule.ts';
+import { crcAbProfile, crcAbScenarios, defaultProfiles, defaultScenarios } from './schedule.ts';
 
 const maxSeed = 0xffff_ffff;
 const maxRepetitions = 1000;
 const defaultMinRepetitions = 5;
-const defaultPayload: PayloadSize = 'medium';
 
 export const usage = `Usage: node runner/cli.ts <command> [flags]
 
@@ -34,10 +33,11 @@ Commands:
             --repetitions <n>       measured repetitions per cell (default 5; 1 for smoke)
             --seed <n>              run-order shuffle seed, 0..${maxSeed} (default random, recorded);
                                     record contents always use the fixed payload seed
-            --payload <size>        ${payloadSizes.join(' | ')} (default ${defaultPayload}: 1 KiB values with headers;
-                                    small is the 100 B per-record overhead stress test)
+            --payload ${currentPayload}        accepted for older commands; every run uses 1 KiB values with headers
             --count-scale <factor>  multiply message counts and E1 duration (default 1)
             --aa                    add a second kafka-core series (${aaSeries}) for the A/A noise test
+            --crc-ab                add a kafka-core series (${crcOffSeries}) that consumes with checkCrcs off,
+                                    paired with each kafka-core run of ${crcAbScenarios.join(', ')} (${crcAbProfile})
             --force                 run despite failed doctor checks (the session cannot be published)
             --keep-broker           leave the broker running afterwards
   report    Aggregate a session and write its Markdown report.
@@ -114,6 +114,35 @@ function parseFraction(value: string | undefined, flag: string): number | undefi
   return parsed;
 }
 
+/**
+ * `--payload` once chose between 1 KiB and 100 B values. 100 B values were retired, so the flag only keeps
+ * commands that name the 1 KiB payload working.
+ */
+function checkRetiredPayload(value: string | undefined): void {
+  if (value === undefined || value === currentPayload) {
+    return;
+  }
+  const retiredNote = value === 'small' ? ': the 100 B workload was retired' : '';
+  throw new UsageError(`--payload: every run uses 1 KiB values (${currentPayload}), got "${value}"${retiredNote}`);
+}
+
+/** The A/B test needs a kafka-core run with CRC checks on to pair with, in a scenario and profile it covers. */
+function checkCrcAbSelection(
+  clients: readonly ClientId[],
+  scenarios: readonly ScenarioId[],
+  selectedProfiles: readonly Profile[],
+): void {
+  if (!clients.includes('kafka-core')) {
+    throw new UsageError('--crc-ab: --clients must include kafka-core');
+  }
+  if (!scenarios.some((scenario) => crcAbScenarios.includes(scenario))) {
+    throw new UsageError(`--crc-ab: --scenarios must include one of ${crcAbScenarios.join(', ')}`);
+  }
+  if (!selectedProfiles.includes(crcAbProfile)) {
+    throw new UsageError(`--crc-ab: --profiles must include ${crcAbProfile}`);
+  }
+}
+
 const helpOption = { help: { type: 'boolean', short: 'h' } } as const satisfies ParseArgsOptionsConfig;
 
 /** Parses strict flags plus `--help`/`-h`; returns null when help was requested. */
@@ -162,9 +191,9 @@ export interface RunArgs extends EnvironmentArgs {
   repetitions: number;
   /** Shuffle seed of the schedule. */
   seed: number;
-  payload: PayloadSize;
   countScale: number;
   isAaTest: boolean;
+  isCrcAbTest: boolean;
 }
 
 export interface NoiseOptions {
@@ -237,22 +266,28 @@ export function parseRunArgs(args: string[]): RunArgs | null {
     payload: { type: 'string' },
     'count-scale': { type: 'string' },
     aa: { type: 'boolean' },
+    'crc-ab': { type: 'boolean' },
   });
   if (values === null) {
     return null;
   }
+  checkRetiredPayload(values.payload);
   const tier = parseChoice(values.tier, tiers, 'tier', 'smoke');
-  return {
+  const runArgs: RunArgs = {
     ...readEnvironmentArgs(values),
     tier,
     scenarios: parseList(values.scenarios?.toUpperCase(), scenarioIds, 'scenarios') ?? defaultScenarios(tier),
     profiles: parseList(values.profiles, profiles, 'profiles') ?? defaultProfiles(tier),
     repetitions: parseInteger(values.repetitions, 'repetitions', 1, maxRepetitions) ?? (tier === 'smoke' ? 1 : 5),
     seed: parseInteger(values.seed, 'seed', 0, maxSeed) ?? randomInt(0, maxSeed + 1),
-    payload: parseChoice(values.payload, payloadSizes, 'payload', defaultPayload),
     countScale: parsePositiveNumber(values['count-scale'], 'count-scale') ?? 1,
     isAaTest: values.aa === true,
+    isCrcAbTest: values['crc-ab'] === true,
   };
+  if (runArgs.isCrcAbTest) {
+    checkCrcAbSelection(runArgs.clients, runArgs.scenarios, runArgs.profiles);
+  }
+  return runArgs;
 }
 
 export function parseReportArgs(args: string[]): ReportArgs | null {

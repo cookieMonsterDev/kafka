@@ -1,7 +1,7 @@
 // Host-side entry point: `node runner/cli.ts <doctor|probe|run|report|publish|typecheck> [flags]`.
 
 import { randomBytes } from 'node:crypto';
-import { clientIds } from '../client/spec.ts';
+import { clientIds, currentPayload } from '../client/spec.ts';
 import type { ClientId, RuntimeId } from '../client/spec.ts';
 import { aggregateSession } from './aggregate.ts';
 import {
@@ -241,7 +241,7 @@ async function commandRun(options: RunArgs): Promise<number> {
   await writeJson(paths.footprint, await measureAllFootprints(images));
 
   const runTag = randomBytes(3).toString('hex');
-  await warmUpBroker(context, support, { runtimes: options.runtimes, payload: options.payload, runTag });
+  await warmUpBroker(context, support, { runtimes: options.runtimes, runTag });
 
   const specs = buildSchedule({
     tier: options.tier,
@@ -250,10 +250,10 @@ async function commandRun(options: RunArgs): Promise<number> {
     runtimes: options.runtimes,
     profiles: options.profiles,
     isAaTest: options.isAaTest,
+    isCrcAbTest: options.isCrcAbTest,
     repetitions: options.repetitions,
     seed: options.seed,
     support,
-    payload: options.payload,
     countScale: options.countScale,
     brokers: [broker.bootstrap],
     runTag,
@@ -265,7 +265,7 @@ async function commandRun(options: RunArgs): Promise<number> {
     sessionId: prepared.sessionId,
     tier: options.tier,
     seed: options.seed,
-    payload: options.payload,
+    payload: currentPayload,
     countScale: options.countScale,
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -274,7 +274,7 @@ async function commandRun(options: RunArgs): Promise<number> {
     runtimes: options.runtimes,
     scenarios: options.scenarios,
     profiles: options.profiles,
-    series: seriesFor(options.clients, options.isAaTest).map((series) => series.label),
+    series: seriesFor(options.clients, options).map((series) => series.label),
     core: prepared.core,
     images,
     broker: { image: broker.image, digest: broker.imageDigest },

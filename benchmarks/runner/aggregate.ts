@@ -2,11 +2,19 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { scenarios } from '../client/spec.ts';
-import type { ClientId, Profile, RunRecord, RuntimeId, ScenarioId, ScenarioKind } from '../client/spec.ts';
+import type {
+  ClientId,
+  Crc32cImplementation,
+  Profile,
+  RunRecord,
+  RuntimeId,
+  ScenarioId,
+  ScenarioKind,
+} from '../client/spec.ts';
 import { readJson, sessionPaths, writeJson } from './session.ts';
 import type { EnvironmentReport, Footprint, SessionManifest, SupportMatrix } from './types.ts';
 
-export const summarySchemaVersion = 3;
+export const summarySchemaVersion = 4;
 
 /** Coefficient of variation above which a cell is flagged `noisy`; replace it with the calibrated value. */
 export const defaultNoiseThresholdCv = 0.05;
@@ -16,6 +24,9 @@ export const baselineSeries = 'kafka-core';
 
 /** Series label of the second kafka-core series that the A/A noise test adds. */
 export const aaSeries = 'kafka-core#2';
+
+/** Series label of the kafka-core series that the CRC32C A/B test adds: consume with `checkCrcs: false`. */
+export const crcOffSeries = 'kafka-core#crc-off';
 
 export interface StatSummary {
   samples: number;
@@ -33,6 +44,8 @@ export interface CellMetrics {
   latencyP99Ms: StatSummary | null;
   cpuSeconds: StatSummary | null;
   recordsPerCpuSecond: StatSummary | null;
+  /** Process CPU time per record in the measured window, in microseconds. */
+  cpuMicrosecondsPerRecord: StatSummary | null;
   /** cgroup `memory.peak`; null when the container did not expose it. */
   peakMemoryBytes: StatSummary | null;
   rssBytes: StatSummary | null;
@@ -54,9 +67,45 @@ export interface CellSummary {
   runs: number;
   passedRuns: number;
   capabilityGaps: string[];
+  /**
+   * Passed runs per CRC32C provider that verified record batches: kafka-core series that consume with CRC
+   * checks on. Empty for every other series.
+   */
+  crc32cImplementations: Crc32cImplementationCounts;
   primaryMetric: PrimaryMetric;
   metrics: CellMetrics;
   noisy: boolean;
+}
+
+export type Crc32cImplementationCounts = Partial<Record<Crc32cImplementation, number>>;
+
+/**
+ * The CRC32C A/B result of one scenario, runtime and profile: kafka-core with CRC checks on against the
+ * `kafka-core#crc-off` run of the same round, which the schedule runs right before or after it.
+ */
+export interface CrcCost {
+  scenario: ScenarioId;
+  runtime: RuntimeId;
+  profile: Profile;
+  /** Rounds in which both runs passed. */
+  pairs: number;
+  /** Per pair, records/s without the check over records/s with it; above 1 means the check costs throughput. */
+  throughputRatio: StatSummary | null;
+  /** Per pair, CPU microseconds per record with the check minus without it. */
+  cpuMicrosecondsPerRecordDelta: StatSummary | null;
+  /** The comparison rule on records/s of `kafka-core#crc-off` against kafka-core; null when either is missing. */
+  crcOffVersusOn: StatComparison | null;
+  /** Every other client measured in the same scenario, runtime and profile, against both kafka-core series. */
+  competitors: CrcCompetitorGap[];
+}
+
+/** One client's records/s against kafka-core with the CRC check on and off. */
+export interface CrcCompetitorGap {
+  series: string;
+  /** The gap the cross-client comparison shows. */
+  versusCrcOn: StatComparison | null;
+  /** The gap that remains without CRC verification. */
+  versusCrcOff: StatComparison | null;
 }
 
 export type PrimaryMetric = 'recordsPerSecond' | 'latencyP99Ms' | 'firstAckedProduceMs';
@@ -112,6 +161,8 @@ export interface SessionSummary {
   aaNoiseFloors: AaNoiseFloors;
   cells: CellSummary[];
   comparisons: Comparison[];
+  /** One entry per CRC32C A/B pair of cells; empty without `--crc-ab`. */
+  crcCosts: CrcCost[];
   failures: RunFailure[];
 }
 
@@ -177,6 +228,18 @@ function collect(records: readonly RunRecord[], pick: (record: RunRecord) => num
   return values;
 }
 
+function cpuMicrosecondsPerRecord(record: RunRecord): number | null {
+  const metrics = record.result.metrics;
+  if (!metrics || metrics.records === 0) {
+    return null;
+  }
+  return ((metrics.cpu.userSeconds + metrics.cpu.systemSeconds) * 1e6) / metrics.records;
+}
+
+function isPassed(record: RunRecord): boolean {
+  return record.verification.passed && record.result.status === 'ok';
+}
+
 function summarizeMetrics(passed: readonly RunRecord[]): CellMetrics {
   const metric = (pick: (record: RunRecord) => number | null | undefined) => summarize(collect(passed, pick));
   return {
@@ -189,6 +252,7 @@ function summarizeMetrics(passed: readonly RunRecord[]): CellMetrics {
       return cpu ? cpu.userSeconds + cpu.systemSeconds : null;
     }),
     recordsPerCpuSecond: metric((record) => record.result.metrics?.recordsPerCpuSecond),
+    cpuMicrosecondsPerRecord: metric(cpuMicrosecondsPerRecord),
     peakMemoryBytes: metric((record) => record.result.metrics?.peakMemoryBytes),
     rssBytes: metric((record) => record.result.metrics?.rssBytes),
     firstAckedProduceMs: metric((record) => record.result.metrics?.startup?.firstAckedProduceMs),
@@ -200,11 +264,23 @@ function cellKey(scenario: string, series: string, runtime: string, profile: str
   return `${scenario}|${series}|${runtime}|${profile}`;
 }
 
+/** What the cells of every series in one scenario, runtime and profile share. */
+type CellGroup = Pick<CellSummary, 'scenario' | 'runtime' | 'profile'>;
+
+function groupKey({ scenario, runtime, profile }: CellGroup): string {
+  return `${scenario}|${runtime}|${profile}`;
+}
+
+/** The cell of `series` in the group, if the session measured it. */
+export function findCell(cells: readonly CellSummary[], group: CellGroup, series: string): CellSummary | undefined {
+  return cells.find((cell) => cell.series === series && groupKey(cell) === groupKey(group));
+}
+
 function summarizeCell(records: readonly RunRecord[], noiseThresholdCv: number): CellSummary {
   const first = records[0]!;
   const { spec } = first;
   const definition = scenarios[spec.scenario];
-  const passed = records.filter((record) => record.verification.passed && record.result.status === 'ok');
+  const passed = records.filter(isPassed);
   const metrics = summarizeMetrics(passed);
   const primaryMetric = primaryMetricByKind[definition.kind];
   const gaps = new Set<string>();
@@ -226,10 +302,94 @@ function summarizeCell(records: readonly RunRecord[], noiseThresholdCv: number):
     runs: records.length,
     passedRuns: passed.length,
     capabilityGaps: [...gaps].sort(),
+    crc32cImplementations: countCrc32cImplementations(passed),
     primaryMetric,
     metrics,
     noisy: (metrics[primaryMetric]?.cv ?? 0) > noiseThresholdCv,
   };
+}
+
+function countCrc32cImplementations(passed: readonly RunRecord[]): Crc32cImplementationCounts {
+  const counts: Crc32cImplementationCounts = {};
+  for (const { spec, result } of passed) {
+    const isVerifying =
+      spec.client === 'kafka-core' && spec.checkCrcs !== false && scenarios[spec.scenario].kind === 'consume';
+    if (isVerifying && result.crc32cImplementation !== undefined) {
+      counts[result.crc32cImplementation] = (counts[result.crc32cImplementation] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+/**
+ * Pairs each passed `kafka-core#crc-off` run with the passed kafka-core run of the same round, scenario,
+ * runtime and profile, summarizes the per-pair differences, and compares both series and the other clients
+ * of the group under the comparison rule.
+ */
+function measureCrcCosts(
+  records: readonly RunRecord[],
+  cells: readonly CellSummary[],
+  rule: (scenario: ScenarioId) => ComparisonRule,
+): CrcCost[] {
+  const roundKey = ({ spec }: RunRecord) => `${groupKey(spec)}|${spec.repetition}`;
+  const crcOnRuns = new Map(
+    records
+      .filter((record) => record.spec.series === baselineSeries && isPassed(record))
+      .map((record) => [roundKey(record), record] as const),
+  );
+  const pairsByGroup = new Map<string, [crcOn: RunRecord, crcOff: RunRecord][]>();
+  for (const crcOff of records) {
+    const crcOn = crcOff.spec.series === crcOffSeries && isPassed(crcOff) ? crcOnRuns.get(roundKey(crcOff)) : undefined;
+    if (crcOn === undefined) {
+      continue;
+    }
+    const key = groupKey(crcOff.spec);
+    const pairs = pairsByGroup.get(key) ?? [];
+    pairs.push([crcOn, crcOff]);
+    pairsByGroup.set(key, pairs);
+  }
+
+  const costs: CrcCost[] = [];
+  for (const pairs of pairsByGroup.values()) {
+    const { scenario, runtime, profile } = pairs[0]![1].spec;
+    const group = { scenario, runtime, profile };
+    const compareThroughput = (candidate: CellSummary | undefined, reference: CellSummary | undefined) => {
+      const candidateStat = candidate?.metrics.recordsPerSecond;
+      const referenceStat = reference?.metrics.recordsPerSecond;
+      return candidateStat && referenceStat ? compareStats(candidateStat, referenceStat, rule(scenario)) : null;
+    };
+    const ratios: number[] = [];
+    const cpuDeltas: number[] = [];
+    for (const [crcOn, crcOff] of pairs) {
+      const crcOnRate = crcOn.result.metrics?.recordsPerSecond ?? 0;
+      if (crcOnRate > 0) {
+        ratios.push((crcOff.result.metrics?.recordsPerSecond ?? 0) / crcOnRate);
+      }
+      const crcOnCpu = cpuMicrosecondsPerRecord(crcOn);
+      const crcOffCpu = cpuMicrosecondsPerRecord(crcOff);
+      if (crcOnCpu !== null && crcOffCpu !== null) {
+        cpuDeltas.push(crcOnCpu - crcOffCpu);
+      }
+    }
+    const crcOnCell = findCell(cells, group, baselineSeries);
+    const crcOffCell = findCell(cells, group, crcOffSeries);
+    const kafkaCoreSeries = new Set([baselineSeries, aaSeries, crcOffSeries]);
+    costs.push({
+      ...group,
+      pairs: pairs.length,
+      throughputRatio: summarize(ratios),
+      cpuMicrosecondsPerRecordDelta: summarize(cpuDeltas),
+      crcOffVersusOn: compareThroughput(crcOffCell, crcOnCell),
+      competitors: cells
+        .filter((cell) => groupKey(cell) === groupKey(group) && !kafkaCoreSeries.has(cell.series))
+        .map((cell) => ({
+          series: cell.series,
+          versusCrcOn: compareThroughput(cell, crcOnCell),
+          versusCrcOff: compareThroughput(cell, crcOffCell),
+        })),
+    });
+  }
+  return costs.sort((left, right) => groupKey(left).localeCompare(groupKey(right)));
 }
 
 /** The statistics the comparison rule reads from one cell's metric. */
@@ -447,7 +607,7 @@ export async function aggregateSession(sessionDir: string, options: AggregateOpt
   }
 
   const failures: RunFailure[] = records
-    .filter((record) => !record.verification.passed || record.result.status !== 'ok')
+    .filter((record) => !isPassed(record))
     .map((record) => ({
       runId: record.spec.runId,
       scenario: record.spec.scenario,
@@ -477,6 +637,11 @@ export async function aggregateSession(sessionDir: string, options: AggregateOpt
     aaNoiseFloors,
     cells,
     comparisons,
+    crcCosts: measureCrcCosts(records, cells, (scenario) => ({
+      noiseThresholdCv,
+      noiseFloor: effectiveNoiseFloor({ noiseFloor, aaNoiseFloors }, scenario, 'recordsPerSecond'),
+      isLowerBetter: false,
+    })),
     failures,
   };
   await writeJson(paths.summary, summary);

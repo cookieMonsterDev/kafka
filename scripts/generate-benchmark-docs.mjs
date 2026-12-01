@@ -14,14 +14,16 @@
 //
 // Usage:
 //   node scripts/generate-benchmark-docs.mjs --competitors <session dir> --core <session dir>
-//        [--core-fallback <session dir>]
+//        [--core-fallback <session dir>] [--crc <session dir>]
+//   node scripts/generate-benchmark-docs.mjs --crc <session dir>   # replace only the CRC32C A/B results
 //   node scripts/generate-benchmark-docs.mjs            # re-render from the committed JSON
 //   node scripts/generate-benchmark-docs.mjs --check    # fail if any output is out of date
 //
 // Competitor cells come from `--competitors`. kafka-core cells come from `--core`, and cells that session
 // did not measure come from `--core-fallback` (default: the `--competitors` session, which also measures
 // kafka-core). Pass the same directory to both for a same-session run. All sessions of one dataset must
-// use the same payload and record counts. Output is deterministic: no timestamps beyond the sessions'
+// use the same payload and record counts. `--crc` takes a session run with `--crc-ab`; its paired kafka-core
+// results fill the CRC32C verification section and are stored next to the dataset. Output is deterministic: no timestamps beyond the sessions'
 // own, fixed ordering and fixed decimals.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -29,10 +31,24 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 // The benchmark suite's own definitions, so the page describes exactly the bytes and scenarios it runs.
-import { createRecordPool, headerValueBytes, payloadShapes } from '../benchmarks/client/payload.ts';
+import { createRecordPool, headerValueBytes, payloadShape } from '../benchmarks/client/payload.ts';
 import { payloadSeed, scenarioIds, scenarios as scenarioDefinitions } from '../benchmarks/client/spec.ts';
-import { effectiveNoiseFloor, findClearBest, summarize, summarySchemaVersion } from '../benchmarks/runner/aggregate.ts';
-import { footprintTotal, formatNativeAddon, hasUnsplitFootprint } from '../benchmarks/runner/report.ts';
+import {
+  baselineSeries,
+  crcOffSeries,
+  effectiveNoiseFloor,
+  findCell as findSummaryCell,
+  findClearBest,
+  summarize,
+  summarySchemaVersion,
+} from '../benchmarks/runner/aggregate.ts';
+import {
+  footprintTotal,
+  formatCrc32cImplementations,
+  formatNativeAddon,
+  hasUnsplitFootprint,
+} from '../benchmarks/runner/report.ts';
+import { crcAbScenarios } from '../benchmarks/runner/schedule.ts';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DATA_PATH = join(ROOT, 'packages/docs/src/data/benchmarks/comparison.json');
@@ -603,6 +619,65 @@ function buildDataset(sources) {
   };
 }
 
+/** A statistic rounded for the page, or null. */
+function roundStat(stat, decimals) {
+  if (stat === null || stat === undefined) return null;
+  return {
+    median: round(stat.median, decimals),
+    min: round(stat.min, decimals),
+    max: round(stat.max, decimals),
+    cv: round(stat.cv, 4),
+  };
+}
+
+function roundComparison(comparison) {
+  return comparison === null || comparison === undefined
+    ? null
+    : { ratio: round(comparison.ratio, 4), verdict: comparison.verdict };
+}
+
+/**
+ * The CRC32C A/B results of a session run with `--crc-ab`: per scenario and runtime, kafka-core with the
+ * check on and off, the per-pair differences, and Platformatic from the same session when it ran.
+ */
+function buildCrcVerification(session) {
+  const { summary } = session;
+  if (summary.crcCosts.length === 0) {
+    throw new Error(`The --crc session ${summary.sessionId} has no CRC32C A/B pairs; run it with --crc-ab.`);
+  }
+  if (summary.manifest.payload !== DOCS_PAYLOAD.id) {
+    throw new Error(`The --crc session must use ${DOCS_PAYLOAD.label} values (payload ${DOCS_PAYLOAD.id}).`);
+  }
+  const rows = summary.crcCosts.map((cost) => {
+    const crcOn = findSummaryCell(summary.cells, cost, baselineSeries);
+    const crcOff = findSummaryCell(summary.cells, cost, crcOffSeries);
+    const platformatic = cost.competitors.find((competitor) => competitor.series === 'platformatic');
+    return {
+      scenario: cost.scenario,
+      runtime: cost.runtime,
+      crc32cImplementations: crcOn?.crc32cImplementations ?? {},
+      pairs: cost.pairs,
+      crcOnRecordsPerSecond: roundStat(crcOn?.metrics.recordsPerSecond, 0),
+      crcOffRecordsPerSecond: roundStat(crcOff?.metrics.recordsPerSecond, 0),
+      throughputRatio: roundStat(cost.throughputRatio, 4),
+      crcOnCpuMicrosecondsPerRecord: roundStat(crcOn?.metrics.cpuMicrosecondsPerRecord, 3),
+      crcOffCpuMicrosecondsPerRecord: roundStat(crcOff?.metrics.cpuMicrosecondsPerRecord, 3),
+      cpuMicrosecondsPerRecordDelta: roundStat(cost.cpuMicrosecondsPerRecordDelta, 3),
+      crcOffVersusOn: cost.crcOffVersusOn?.verdict ?? null,
+      platformaticVersusCrcOn: roundComparison(platformatic?.versusCrcOn),
+      platformaticVersusCrcOff: roundComparison(platformatic?.versusCrcOff),
+    };
+  });
+  return {
+    session: describeSession(session),
+    workload: crcAbScenarios
+      .map((scenario) => session.runs.find((run) => run.spec.scenario === scenario)?.spec)
+      .filter((spec) => spec !== undefined)
+      .map((spec) => ({ scenario: spec.scenario, ...countsOf(spec) })),
+    rows,
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Formatting
 
@@ -952,7 +1027,7 @@ function platformaticComparisonText(dataset) {
 }
 
 const CAVEATS = [
-  'Only kafka-core verifies record-batch CRCs while consuming, so it does extra work in the consume and latency results.',
+  'Only kafka-core verifies record-batch CRCs while consuming, so it does extra work in the consume and latency results. [CRC32C verification cost](#crc32c-verification-cost) measures that work.',
   'Concurrent sends favour clients that merge separate `send()` calls into one batch, as kafka-core does. Batched send is the fairer produce comparison.',
   "Confluent's client runs on Node.js 24 only. Its consume runs can run out of memory under the 2 GiB limit: a median covers the runs that finished, and a cell where every run failed has no value.",
   'All results come from one machine with a single broker. Workloads on other hardware or multi-broker clusters can behave differently.',
@@ -965,8 +1040,8 @@ function payloadColumns(datasets) {
 }
 
 function payloadText() {
-  const { keyBytes, valueBytes, headerCount } = payloadShapes[DOCS_PAYLOAD.id];
-  const [record] = createRecordPool(DOCS_PAYLOAD.id, payloadSeed, 1);
+  const { keyBytes, valueBytes, headerCount } = payloadShape;
+  const [record] = createRecordPool(payloadSeed, 1);
   const value = record.value.toString('latin1');
   const headers = Object.entries(record.headers)
     .map(([name, headerValue]) => `${name}=${headerValue.toString('latin1')}`)
@@ -1181,6 +1256,104 @@ function environmentText(datasets) {
   ];
 }
 
+const CRC_AB_SCENARIOS_TEXT = listText(crcAbScenarios);
+
+function formatStatRange(stat, format) {
+  if (stat === null) return '—';
+  return `${format(stat.median)} (${format(stat.min)}–${format(stat.max)})`;
+}
+
+function formatRecordsPerSecond(value) {
+  return groupThousands(value.toFixed(0));
+}
+
+function formatPlatformaticComparison(comparison) {
+  if (comparison === null) return '—';
+  return `${comparison.ratio.toFixed(2)}× (${comparison.verdict})`;
+}
+
+function crcResultsText(crcVerification) {
+  if (crcVerification === undefined) {
+    return [
+      'No CRC32C A/B session has been published on this page yet. Run the command above and regenerate the page with its session to add the results.',
+    ];
+  }
+  const { session } = crcVerification;
+  const rows = crcVerification.rows.map((row) => [
+    scenarioLabel(row.scenario),
+    runtimeLabel(row.runtime),
+    formatCrc32cImplementations(row.crc32cImplementations),
+    formatStatRange(row.crcOnRecordsPerSecond, formatRecordsPerSecond),
+    formatStatRange(row.crcOffRecordsPerSecond, formatRecordsPerSecond),
+    formatStatRange(row.throughputRatio, (value) => value.toFixed(3)),
+    formatStatRange(row.crcOnCpuMicrosecondsPerRecord, (value) => value.toFixed(2)),
+    formatStatRange(row.crcOffCpuMicrosecondsPerRecord, (value) => value.toFixed(2)),
+    formatStatRange(row.cpuMicrosecondsPerRecordDelta, (value) => value.toFixed(2)),
+    formatPlatformaticComparison(row.platformaticVersusCrcOn),
+    formatPlatformaticComparison(row.platformaticVersusCrcOff),
+  ]);
+  const hasMixedProvider = crcVerification.rows.some((row) => Object.keys(row.crc32cImplementations).length > 1);
+  return [
+    `Session \`${session.sessionId}\` (${session.startedAt.slice(0, 10)}), kafka-core \`${session.coreSha.slice(0, 12)}\`, ${session.tier} tier, ${session.repetitions} pairs per row, ${session.passedRuns} of ${session.plannedRuns} scheduled runs passed. Values are medians with min–max.`,
+    '',
+    markdownTable(
+      [
+        'Scenario',
+        'Runtime',
+        'CRC32C provider',
+        'Check on (records/s)',
+        'Check off (records/s)',
+        'Off/on per pair',
+        'CPU µs/record, on',
+        'CPU µs/record, off',
+        'CPU µs/record added',
+        'Platformatic vs on',
+        'Platformatic vs off',
+      ],
+      rows,
+    ),
+    '',
+    'Off/on per pair is the throughput with the check off over the throughput with it on, and CPU µs/record added is the process CPU the check adds to each record, both taken within each pair. Platformatic vs on is the cross-client gap as the comparison charts show it; Platformatic vs off is the gap that remains once CRC verification is removed, so the difference between the two is the part the CRC cost explains.',
+    ...(hasMixedProvider
+      ? [
+          '',
+          'A mixed provider means some runs with the check on used the native and others the JavaScript implementation, so that row mixes both measurements.',
+        ]
+      : []),
+  ];
+}
+
+/** The A/B command; pinned to the measured session's seed and kafka-core commit once results exist. */
+function crcCommand(crcVerification) {
+  const parts = [
+    'pnpm benchmarks:run --tier full',
+    `--scenarios ${crcAbScenarios.join(',')}`,
+    '--clients kafka-core,platformatic --crc-ab',
+  ];
+  if (crcVerification !== undefined) {
+    const { seed, coreSha } = crcVerification.session;
+    parts.push(`--seed ${seed} --core-ref ${coreSha}`);
+  }
+  return parts.join(' ');
+}
+
+function crcVerificationText(crcVerification) {
+  return [
+    '## CRC32C verification cost',
+    '',
+    `kafka-core verifies the CRC32C checksum of every record batch it consumes, using \`@node-rs/crc32\` when that optional package loads and a JavaScript implementation otherwise. The other clients skip this check. An opt-in A/B test measures its cost inside kafka-core: each ${CRC_AB_SCENARIOS_TEXT} run with \`checkCrcs\` on, the default, is paired with a run with \`ConsumerConfig.checkCrcs: false\` from the same round. The comparison charts above always keep the check on.`,
+    '',
+    'Both runs of a pair use the same kafka-core commit, runtime, broker, resource limits, 1 KiB records, normalized consumer settings, warm-up and replay counts, and run back to back in a seeded order. Each run reads a freshly seeded topic with fresh consumer groups and must read the expected record and byte counts. The CRC32C provider is the implementation active at the end of each run with the check on; small batches can use JavaScript until the native package has loaded, and the native package is optional, so a run without it verifies in JavaScript throughout.',
+    '',
+    '```sh',
+    crcCommand(crcVerification),
+    'pnpm docs:benchmarks --crc "benchmarks/results/raw/SESSION_ID"',
+    '```',
+    '',
+    ...crcResultsText(crcVerification),
+  ];
+}
+
 function reproduceText(dataset) {
   const { seed, tier } = dataset.sessions.competitors;
   return [
@@ -1189,7 +1362,7 @@ function reproduceText(dataset) {
     'Run from the repository root with Docker running. The command pins the measured kafka-core commit, and the seed repeats the run order for the same set of supported clients. Message counts come from the current runner.',
     '',
     '\`\`\`sh',
-    `pnpm benchmarks:run --tier ${tier} --payload ${DOCS_PAYLOAD.id} --seed ${seed} --core-ref ${dataset.sessions.core.coreSha}`,
+    `pnpm benchmarks:run --tier ${tier} --seed ${seed} --core-ref ${dataset.sessions.core.coreSha}`,
     '\`\`\`',
     '',
     'On macOS, prefix the benchmark command with \`caffeinate -is\` while connected to AC power to keep the Mac awake.',
@@ -1227,6 +1400,8 @@ function renderPage(comparison) {
     ...CAVEATS.map((caveat) => `- ${caveat}`),
     '',
     ...platformaticComparisonText(datasets[0]),
+    '',
+    ...crcVerificationText(comparison.crcVerification),
     '',
     '## Setup',
     '',
@@ -1291,6 +1466,7 @@ function parseOptions() {
       competitors: { type: 'string' },
       core: { type: 'string' },
       'core-fallback': { type: 'string' },
+      crc: { type: 'string' },
       check: { type: 'boolean', default: false },
     },
   });
@@ -1301,27 +1477,30 @@ function parseOptions() {
   return values;
 }
 
-/** The committed datasets, or none when the JSON does not exist yet. */
-function readCommittedDatasets() {
-  if (!existsSync(DATA_PATH)) return {};
+/** The committed comparison, or an empty one when the JSON does not exist yet. */
+function readCommittedComparison() {
+  if (!existsSync(DATA_PATH)) return { datasets: {} };
   const committed = readJson(DATA_PATH);
   if (committed.schemaVersion !== SCHEMA_VERSION) {
     throw new Error(`${DATA_PATH} has schemaVersion ${committed.schemaVersion}; this script reads ${SCHEMA_VERSION}.`);
   }
-  return committed.datasets;
+  return committed;
 }
 
 /** Every output file and its expected content. */
 function expectedOutputs(options) {
-  const datasets = readCommittedDatasets();
+  const committed = readCommittedComparison();
+  const { datasets } = committed;
+  // The same directory is often passed twice; each session reads hundreds of run files.
+  const sessionsByPath = new Map();
+  const load = (directory) => {
+    const path = resolve(directory);
+    if (!sessionsByPath.has(path)) sessionsByPath.set(path, loadSession(path));
+    return sessionsByPath.get(path);
+  };
+  const crcVerification =
+    options.crc === undefined ? committed.crcVerification : buildCrcVerification(load(options.crc));
   if (options.competitors !== undefined) {
-    // The same directory is often passed twice; each session reads hundreds of run files.
-    const sessionsByPath = new Map();
-    const load = (directory) => {
-      const path = resolve(directory);
-      if (!sessionsByPath.has(path)) sessionsByPath.set(path, loadSession(path));
-      return sessionsByPath.get(path);
-    };
     const dataset = buildDataset({
       competitors: load(options.competitors),
       core: load(options.core),
@@ -1340,6 +1519,7 @@ function expectedOutputs(options) {
     status: 'draft',
     generator: 'scripts/generate-benchmark-docs.mjs',
     datasets: { [DOCS_PAYLOAD.id]: datasets[DOCS_PAYLOAD.id] },
+    ...(crcVerification === undefined ? {} : { crcVerification }),
   };
   return new Map([
     [DATA_PATH, `${formatJson(comparison)}\n`],

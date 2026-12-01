@@ -4,7 +4,6 @@
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createSeedPayloadFile } from '../client/payload.ts';
-import type { PayloadSize } from '../client/spec.ts';
 import { parseRepoDigest, repoDigestsInspectArgs } from './images.ts';
 import { runCommand, tailLines } from './process.ts';
 import type { CommandResult } from './process.ts';
@@ -223,7 +222,6 @@ export async function readEndOffsetTotal(broker: BrokerHandle, topic: string): P
 
 export interface SeedTopicOptions {
   topic: string;
-  payload: PayloadSize;
   seed: number;
   records: number;
   compression: 'none' | 'gzip';
@@ -235,9 +233,9 @@ export interface SeedTopicOptions {
  * have no keys or headers. Verifies the end offsets afterwards.
  */
 export async function seedTopic(broker: BrokerHandle, options: SeedTopicOptions): Promise<void> {
-  const payloadPath = `/tmp/kafka-bench-payload-${options.payload}-${options.seed}.txt`;
+  const payloadPath = `/tmp/kafka-bench-payload-${options.seed}.txt`;
   await execInBroker(broker, ['sh', '-c', 'cat > "$1"', 'write-payload', payloadPath], {
-    input: createSeedPayloadFile(options.payload, options.seed),
+    input: createSeedPayloadFile(options.seed),
     timeoutMs: 30_000,
   });
   const timeoutMs = Math.max(toolTimeoutMs, Math.ceil((options.records / minimumSeedRecordsPerSecond) * 1000));

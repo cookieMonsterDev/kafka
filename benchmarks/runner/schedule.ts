@@ -2,9 +2,9 @@
 // from the session seed, so thermal and background drift spreads across clients instead of biasing one.
 
 import { createRandom } from '../client/payload.ts';
-import { payloadSeed, scenarioIds, scenarios } from '../client/spec.ts';
-import type { ClientId, PayloadSize, Profile, RunSpec, RuntimeId, ScenarioId, Tier } from '../client/spec.ts';
-import { aaSeries } from './aggregate.ts';
+import { payloadSeed, currentPayload, scenarioIds, scenarios } from '../client/spec.ts';
+import type { ClientId, Profile, RunSpec, RuntimeId, ScenarioId, Tier } from '../client/spec.ts';
+import { aaSeries, baselineSeries, crcOffSeries } from './aggregate.ts';
 import type { SupportMatrix } from './types.ts';
 
 export const topicPartitions = 3;
@@ -32,7 +32,7 @@ function rated(rateMessagesPerSecond: number, durationMs: number, warmupCount: n
 
 type CountTable = Readonly<Record<ScenarioId, RunCounts>>;
 
-// Smoke checks the harness in minutes, with the same counts for every payload.
+// Smoke checks the harness in minutes.
 const smokeCounts: CountTable = {
   P1: sized(2_000, 200, 120_000),
   P2: sized(20_000, 2_000, 120_000),
@@ -48,24 +48,9 @@ const smokeCounts: CountTable = {
 };
 
 // Standard counts aim at a 10 to 20 s measured window for the slowest client, and each run's topic must fit
-// the broker's tmpfs (README, "Calibrating"). For 100 B, only P2 has been calibrated.
-const smallStandardCounts: CountTable = {
-  P1: sized(30_000, 2_000, 300_000),
-  P2: sized(3_000_000, 100_000, 300_000),
-  P3: sized(1_000_000, 50_000, 300_000),
-  P4: sized(500_000, 25_000, 300_000),
-  P5: sized(1_000_000, 50_000, 300_000),
-  C1: sized(2_000_000, 50_000, 300_000),
-  C2: sized(2_000_000, 50_000, 300_000),
-  C3: sized(1_000_000, 50_000, 300_000),
-  C4: sized(1_000_000, 50_000, 300_000),
-  E1: rated(5_000, 15_000, 5_000, 120_000),
-  L1: sized(1, 0, 60_000),
-};
-
-// For 1 KiB, storage caps consume counts before every client can reach the target window.
-// 1.4M records including warm-up fit within the schedule test's 75% tmpfs budget.
-const mediumStandardCounts: CountTable = {
+// the broker's tmpfs (README, "Calibrating"). Storage caps consume counts before every client can reach the
+// target window: 1.4M records including warm-up fit within the schedule test's 75% tmpfs budget.
+const standardCounts: CountTable = {
   P1: sized(120_000, 5_000, 300_000),
   P2: sized(1_200_000, 60_000, 300_000),
   P3: sized(350_000, 17_500, 300_000),
@@ -79,18 +64,10 @@ const mediumStandardCounts: CountTable = {
   L1: sized(1, 0, 60_000),
 };
 
-const standardCounts: Readonly<Record<PayloadSize, CountTable>> = {
-  small: smallStandardCounts,
-  medium: mediumStandardCounts,
-};
-
-/** Counts for one scenario and payload after `countScale`; L1 is never scaled. */
-export function runCounts(tier: Tier, scenario: ScenarioId, countScale: number, payload: PayloadSize): RunCounts {
+/** Counts for one scenario after `countScale`; L1 is never scaled. The full tier uses the standard counts. */
+export function runCounts(tier: Tier, scenario: ScenarioId, countScale: number): RunCounts {
   const kind = scenarios[scenario].kind;
-  const base =
-    tier === 'full' && payload === 'small' && kind === 'consume'
-      ? sized(5_000_000, 50_000, 300_000)
-      : (tier === 'smoke' ? smokeCounts : standardCounts[payload])[scenario];
+  const base = (tier === 'smoke' ? smokeCounts : standardCounts)[scenario];
   if (kind === 'startup') {
     return base;
   }
@@ -106,7 +83,14 @@ export function runCounts(tier: Tier, scenario: ScenarioId, countScale: number, 
   );
 }
 
-const fullConsumePasses: Record<PayloadSize, number> = { medium: 9, small: 6 };
+/** Full-tier consume runs replay their seeded topic this many times (README, "Calibrating"). */
+const fullConsumePasses = 9;
+
+/** Consume scenarios the CRC32C A/B test (`--crc-ab`) covers: per message, batch and gzip. */
+export const crcAbScenarios: readonly ScenarioId[] = ['C1', 'C2', 'C3'];
+
+/** The A/B test holds the consumer settings fixed, so it runs only under the normalized profile. */
+export const crcAbProfile: Profile = 'normalized';
 
 export function defaultScenarios(tier: Tier): ScenarioId[] {
   return scenarioIds.filter((id) => scenarios[id].tiers.includes(tier));
@@ -122,12 +106,30 @@ export interface Series {
   label: string;
 }
 
-export function seriesFor(clients: readonly ClientId[], isAaTest: boolean): Series[] {
+export interface SeriesOptions {
+  /** Adds the A/A series `kafka-core#2`. */
+  isAaTest: boolean;
+  /** Adds the CRC32C A/B series `kafka-core#crc-off`, which consumes with `checkCrcs: false`. */
+  isCrcAbTest: boolean;
+}
+
+export function seriesFor(clients: readonly ClientId[], options: SeriesOptions): Series[] {
   const series: Series[] = clients.map((client) => ({ client, label: client }));
-  if (isAaTest && clients.includes('kafka-core')) {
+  if (!clients.includes('kafka-core')) {
+    return series;
+  }
+  if (options.isAaTest) {
     series.push({ client: 'kafka-core', label: aaSeries });
   }
+  if (options.isCrcAbTest) {
+    series.push({ client: 'kafka-core', label: crcOffSeries });
+  }
   return series;
+}
+
+/** Whether a series runs in a scenario and profile: the A/B series only where the A/B test applies. */
+function seriesRunsIn(series: Series, scenario: ScenarioId, profile: Profile): boolean {
+  return series.label !== crcOffSeries || (crcAbScenarios.includes(scenario) && profile === crcAbProfile);
 }
 
 export interface ScheduleCell {
@@ -138,7 +140,7 @@ export interface ScheduleCell {
   profile: Profile;
 }
 
-export interface ScheduleOptions {
+export interface ScheduleOptions extends SeriesOptions {
   tier: Tier;
   /** Defaults to the scenarios whose `tiers` include `tier`. */
   scenarios?: readonly ScenarioId[];
@@ -146,13 +148,11 @@ export interface ScheduleOptions {
   runtimes: readonly RuntimeId[];
   /** Defaults to `defaultProfiles(tier)`; each scenario still runs only under its own `profiles`. */
   profiles?: readonly Profile[];
-  isAaTest: boolean;
   repetitions: number;
   /** Seed of the per-round shuffle only; record contents always come from `payloadSeed`. */
   seed: number;
   /** Cells marked unsupported here are dropped; null keeps every cell. */
   support: SupportMatrix | null;
-  payload: PayloadSize;
   countScale: number;
   brokers: readonly string[];
   /** Short filesystem-safe tag that makes run ids (and so topics) unique across sessions. */
@@ -173,12 +173,12 @@ export function expandCells(options: ScheduleOptions): ScheduleCell[] {
   const cells: ScheduleCell[] = [];
   for (const scenario of scenarioList) {
     const profiles = profileList.filter((profile) => scenarios[scenario].profiles.includes(profile));
-    for (const series of seriesFor(options.clients, options.isAaTest)) {
+    for (const series of seriesFor(options.clients, options)) {
       for (const runtime of options.runtimes) {
         if (!isSupported(options.support, series.client, runtime)) {
           continue;
         }
-        for (const profile of profiles) {
+        for (const profile of profiles.filter((candidate) => seriesRunsIn(series, scenario, candidate))) {
           cells.push({ scenario, client: series.client, series: series.label, runtime, profile });
         }
       }
@@ -193,7 +193,6 @@ function toIdPart(text: string): string {
 
 export interface RunSpecContext {
   tier: Tier;
-  payload: PayloadSize;
   countScale: number;
   brokers: readonly string[];
 }
@@ -209,11 +208,9 @@ export interface RunSpecOptions {
 
 export function createRunSpec(options: RunSpecOptions): RunSpec {
   const { cell, repetition, runId, context } = options;
-  const counts = runCounts(context.tier, cell.scenario, context.countScale, context.payload);
+  const counts = runCounts(context.tier, cell.scenario, context.countScale);
   const consumePasses =
-    context.tier === 'full' && scenarios[cell.scenario].kind === 'consume'
-      ? fullConsumePasses[context.payload]
-      : undefined;
+    context.tier === 'full' && scenarios[cell.scenario].kind === 'consume' ? fullConsumePasses : undefined;
   return {
     runId,
     scenario: cell.scenario,
@@ -226,7 +223,7 @@ export function createRunSpec(options: RunSpecOptions): RunSpec {
     topic: `bench-${runId}`,
     partitions: topicPartitions,
     groupId: `bench-${runId}`,
-    payload: context.payload,
+    payload: currentPayload,
     seed: payloadSeed,
     messageCount: counts.messageCount,
     warmupCount: counts.warmupCount,
@@ -235,6 +232,7 @@ export function createRunSpec(options: RunSpecOptions): RunSpec {
     durationMs: counts.durationMs,
     wire: scenarios[cell.scenario].wire,
     timeoutMs: counts.timeoutMs * (consumePasses ?? 1),
+    checkCrcs: cell.series !== crcOffSeries,
   };
 }
 
@@ -247,15 +245,43 @@ function shuffleInPlace<T>(items: T[], random: () => number): void {
   }
 }
 
-/** All runs of a session in execution order: `repetitions` rounds, each a seeded shuffle of every cell. */
+/** What the two cells of a CRC32C A/B pair share. */
+function pairKey(cell: ScheduleCell): string {
+  return `${cell.scenario}|${cell.runtime}|${cell.profile}`;
+}
+
+/**
+ * Groups the cells into the units a round shuffles: one cell each, except that a CRC32C A/B cell joins its
+ * kafka-core cell with CRC checks on, so the two variants of a pair always run back to back.
+ */
+function shuffleUnits(cells: readonly ScheduleCell[]): ScheduleCell[][] {
+  const crcOffCells = new Map(
+    cells.filter((cell) => cell.series === crcOffSeries).map((cell) => [pairKey(cell), cell] as const),
+  );
+  const units: ScheduleCell[][] = [];
+  for (const cell of cells) {
+    if (cell.series === crcOffSeries) {
+      continue;
+    }
+    const partner = cell.series === baselineSeries ? crcOffCells.get(pairKey(cell)) : undefined;
+    units.push(partner === undefined ? [cell] : [cell, partner]);
+  }
+  return units;
+}
+
+/**
+ * All runs of a session in execution order: `repetitions` rounds, each a seeded shuffle of every cell. A
+ * CRC32C A/B pair moves through the shuffle as one unit, its two runs in a seeded order of their own.
+ */
 export function buildSchedule(options: ScheduleOptions): RunSpec[] {
-  const cells = expandCells(options);
+  const units = shuffleUnits(expandCells(options));
   const random = createRandom(options.seed);
   const specs: RunSpec[] = [];
   for (let repetition = 1; repetition <= options.repetitions; repetition++) {
-    const round = [...cells];
+    const round = [...units];
     shuffleInPlace(round, random);
-    for (const cell of round) {
+    const orderedCells = round.flatMap((unit) => (unit.length > 1 && random() < 0.5 ? [...unit].reverse() : unit));
+    for (const cell of orderedCells) {
       const sequence = String(specs.length + 1).padStart(4, '0');
       const runId = [options.runTag, sequence, cell.scenario, cell.series, cell.runtime, cell.profile, `r${repetition}`]
         .map(toIdPart)

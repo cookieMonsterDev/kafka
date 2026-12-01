@@ -29,8 +29,12 @@ export type Profile = (typeof profiles)[number];
 export const tiers = ['smoke', 'standard', 'full'] as const;
 export type Tier = (typeof tiers)[number];
 
-export const payloadSizes = ['small', 'medium'] as const;
-export type PayloadSize = (typeof payloadSizes)[number];
+/**
+ * Payload of every run: a 1 KiB value with a 16 B key and 2 headers. `small`, 100 B values without headers,
+ * was retired; it appears only in sessions recorded before that.
+ */
+export const currentPayload = 'medium';
+export type PayloadSize = 'small' | typeof currentPayload;
 
 /**
  * Seed of the record pool. Fixed, unlike the per-session shuffle seed, so every session sends the
@@ -193,7 +197,7 @@ export interface RunSpec {
   topic: string;
   partitions: number;
   groupId: string;
-  payload: PayloadSize;
+  payload: typeof currentPayload;
   /** Record pool seed; the runner passes `payloadSeed`. */
   seed: number;
   /** Records in the measured window (produce and consume). */
@@ -208,6 +212,11 @@ export interface RunSpec {
   wire: WireSettings;
   /** Hard deadline for the whole run inside the client; the runner kills the container later. */
   timeoutMs: number;
+  /**
+   * kafka-core consume only: `ConsumerConfig.checkCrcs`. False only for the CRC32C A/B series; the client
+   * treats a missing value, as in sessions recorded before the A/B test, as true.
+   */
+  checkCrcs: boolean;
 }
 
 export interface LatencySummary {
@@ -241,6 +250,9 @@ export interface RunMetrics {
 
 export type RunStatus = 'ok' | 'failed' | 'unsupported';
 
+/** kafka-core's CRC32C provider: `@node-rs/crc32` (`native`) or its built-in table (`javascript`). */
+export type Crc32cImplementation = 'native' | 'javascript';
+
 /** What the client prints after `resultLineMarker`. The runner adds verification afterwards. */
 export interface ClientResult {
   schemaVersion: typeof resultSchemaVersion;
@@ -250,7 +262,7 @@ export interface ClientResult {
   runtime: { id: RuntimeId; name: 'node' | 'bun'; version: string };
   clientVersion: string | null;
   /** kafka-core's active CRC32C provider at the end of the run. */
-  crc32cImplementation?: 'native' | 'javascript';
+  crc32cImplementation?: Crc32cImplementation;
   capabilityGaps: string[];
   /** Records and bytes the client itself counted; the runner compares them with the broker. */
   observed: { producedRecords: number; consumedRecords: number; consumedBytes: number };

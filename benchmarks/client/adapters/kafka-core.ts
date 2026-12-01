@@ -61,9 +61,8 @@ function createConsumer(options: AdapterOptions): BenchConsumer {
     },
     async start(consume: ConsumeOptions) {
       const isNormalized = options.profile === 'normalized';
-      consumer = kafka.consumer(
-        isNormalized ? consumerConfig(consume.groupId, options.wire) : { groupId: consume.groupId },
-      );
+      const config = isNormalized ? consumerConfig(consume.groupId, options.wire) : { groupId: consume.groupId };
+      consumer = kafka.consumer(options.checkCrcs ? config : { ...config, checkCrcs: false });
       await consumer.connect();
       await consumer.subscribe({ topics: [consume.topic], fromBeginning: true });
 
@@ -133,7 +132,8 @@ export const adapter: ClientAdapter = {
       ? kafkaCore.getCrc32cImplementation({ loadNative: false })
       : undefined,
   // Every WireSettings field maps to a kafka-core option, so nothing is missing under either profile.
-  // `checkCrcs` stays at its default (true); the other adapters declare that they skip the check.
+  // `checkCrcs` stays at its default (true) except in the CRC32C A/B series; the other adapters declare that
+  // they skip the check.
   capabilityGaps: () => [],
   createProducer,
   createConsumer,

@@ -38,7 +38,9 @@ Platformatic section was re-read for 2.20.0 on 2026-11-29.
 - **CRC checks.** kafka-core verifies the CRC32C of every consumed record batch by default (`checkCrcs: true`).
   kafkajs and Platformatic read the CRC field without checking it, and librdkafka's `check.crcs` defaults to false.
   Every adapter keeps its library default under both profiles. The kafkajs, Platformatic and Confluent adapters
-  declare this as a gap on consume and E1 results, so the report footnotes it.
+  declare this as a gap on consume and E1 results, so the report footnotes it. The opt-in CRC32C A/B test adds a
+  kafka-core series with `checkCrcs: false` to measure what the check costs
+  ([README](../../README.md#crc32c-verification-ab)).
 
 ## kafka-core
 

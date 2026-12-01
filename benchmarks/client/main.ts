@@ -13,7 +13,7 @@ import {
   type ClientResult,
   clientIds,
   compressions,
-  payloadSizes,
+  currentPayload,
   profiles,
   type RunMetrics,
   type RunSpec,
@@ -163,7 +163,7 @@ function parseRunSpec(raw: string | undefined): RunSpec {
     topic: requireString(parsed, 'topic'),
     partitions: requireNumber(parsed, 'partitions', 1),
     groupId: requireString(parsed, 'groupId'),
-    payload: requireOneOf(parsed, 'payload', payloadSizes),
+    payload: requireOneOf(parsed, 'payload', [currentPayload]),
     seed: requireNumber(parsed, 'seed', 0),
     messageCount: requireNumber(parsed, 'messageCount', 0),
     warmupCount: requireNumber(parsed, 'warmupCount', 0),
@@ -172,6 +172,7 @@ function parseRunSpec(raw: string | undefined): RunSpec {
     durationMs: requireNumber(parsed, 'durationMs', 0),
     wire: parseWire(parsed.wire),
     timeoutMs: requireNumber(parsed, 'timeoutMs', 1),
+    checkCrcs: parsed.checkCrcs === undefined ? true : requireOneOf(parsed, 'checkCrcs', [true, false] as const),
   };
 
   const definition = scenarios[spec.scenario];
@@ -181,6 +182,9 @@ function parseRunSpec(raw: string | undefined): RunSpec {
   }
   if (!definition.profiles.includes(spec.profile)) {
     throw new Error(`${spec.scenario} does not run under the ${spec.profile} profile`);
+  }
+  if (!spec.checkCrcs && (spec.client !== 'kafka-core' || definition.kind !== 'consume')) {
+    throw new Error('checkCrcs can be turned off only for kafka-core consume scenarios');
   }
   if (definition.kind === 'e2e' && (spec.rateMessagesPerSecond <= 0 || spec.durationMs <= 0)) {
     throw new Error('E1 needs rateMessagesPerSecond > 0 and durationMs > 0');
@@ -271,7 +275,7 @@ async function execute(state: RunState, mode: Mode, spec: RunSpec): Promise<RunM
     throw new Error(`spec.runtime is ${spec.runtime} but this is ${state.runtime.name} ${state.runtime.version}`);
   }
   const definition = scenarios[spec.scenario];
-  const records = createRecordPool(spec.payload, spec.seed);
+  const records = createRecordPool(spec.seed);
   const adapter = await loadAdapter(spec.client);
   state.crc32cImplementation = adapter.crc32cImplementation;
   try {
@@ -285,6 +289,7 @@ async function execute(state: RunState, mode: Mode, spec: RunSpec): Promise<RunM
     clientId: benchClientId,
     profile: spec.profile,
     wire: definition.wire,
+    checkCrcs: spec.checkCrcs,
   };
   state.capabilityGaps = adapter.capabilityGaps(adapterOptions, definition);
 

@@ -71,6 +71,14 @@ function parsedBy(body: unknown): (options: SentRequest) => Promise<unknown> {
   return ({ response }) => Promise.resolve(response.parse(body));
 }
 
+/** A broker that negotiated ApiVersions (from cached versions) on a pool that now reports `connected`. */
+async function negotiatedBroker(pool: FakeConnectionPool): Promise<Broker> {
+  const broker = new Broker({ connectionPool: asConnectionPool(pool), logger: silentLogger, versions: {} });
+  await broker.connect();
+  pool.isConnected.mockReturnValue(true);
+  return broker;
+}
+
 describe('broker/Broker', () => {
   describe('constructor', () => {
     it('derives the broker address from the connection pool', () => {
@@ -87,20 +95,43 @@ describe('broker/Broker', () => {
   });
 
   describe('isConnected', () => {
-    it('only requires isConnected() when SASL is not configured', () => {
-      const pool = createFakeConnectionPool({ sasl: null, isConnected: vi.fn().mockReturnValue(true) });
-      const broker = new Broker({ connectionPool: asConnectionPool(pool), logger: silentLogger });
+    it('only requires isConnected() when SASL is not configured', async () => {
+      const broker = await negotiatedBroker(createFakeConnectionPool({ sasl: null }));
       expect(broker.isConnected()).toBe(true);
     });
 
-    it('requires both isConnected() and isAuthenticated() when SASL is configured', () => {
-      const pool = createFakeConnectionPool({
-        sasl: { mechanism: 'plain' },
-        isConnected: vi.fn().mockReturnValue(true),
-        isAuthenticated: vi.fn().mockReturnValue(false),
-      });
-      const broker = new Broker({ connectionPool: asConnectionPool(pool), logger: silentLogger });
+    it('requires both isConnected() and isAuthenticated() when SASL is configured', async () => {
+      const pool = createFakeConnectionPool({ sasl: { mechanism: 'plain' } });
+      const broker = await negotiatedBroker(pool);
       expect(broker.isConnected()).toBe(false);
+      pool.isAuthenticated.mockReturnValue(true);
+      expect(broker.isConnected()).toBe(true);
+    });
+
+    it('is false on an open socket until connect() has negotiated ApiVersions', async () => {
+      const pool = createFakeConnectionPool();
+      let answerApiVersions: (body: unknown) => void = () => undefined;
+      // The socket is open once getConnection() ran, before ApiVersions has been negotiated.
+      pool.isConnected.mockImplementation(() => pool.getConnection.mock.calls.length > 0);
+      pool.send.mockImplementationOnce(
+        ({ response }) =>
+          new Promise((resolve) => {
+            answerApiVersions = (body) => resolve(response.parse(body));
+          }),
+      );
+      const broker = new Broker({ connectionPool: asConnectionPool(pool), logger: silentLogger });
+
+      const first = broker.connect();
+      await vi.waitFor(() => expect(pool.send).toHaveBeenCalledOnce());
+      expect(broker.isConnected()).toBe(false);
+
+      // A second caller waits for the first connect() instead of sending on the bare socket.
+      const second = broker.connect();
+      answerApiVersions({ errorCode: 0, throttleTime: 0, apiVersions: [] });
+      await Promise.all([first, second]);
+
+      expect(broker.isConnected()).toBe(true);
+      expect(pool.getConnection).toHaveBeenCalledOnce();
     });
   });
 
@@ -289,12 +320,12 @@ describe('broker/Broker', () => {
     });
 
     it('is a no-op if already connected', async () => {
-      const pool = createFakeConnectionPool({ isConnected: vi.fn().mockReturnValue(true) });
-      const broker = new Broker({ connectionPool: asConnectionPool(pool), logger: silentLogger });
+      const pool = createFakeConnectionPool();
+      const broker = await negotiatedBroker(pool);
 
       await broker.connect();
 
-      expect(pool.getConnection).not.toHaveBeenCalled();
+      expect(pool.getConnection).toHaveBeenCalledOnce();
     });
   });
 

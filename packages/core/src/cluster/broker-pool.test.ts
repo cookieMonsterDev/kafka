@@ -47,6 +47,8 @@ describe('cluster/BrokerPool', () => {
 
     expect(brokerPool.hasConnectedBrokers()).toBe(false);
     await brokerPool.createSeedBroker();
+    expect(brokerPool.hasConnectedBrokers()).toBe(false);
+    await brokerPool.seedBroker?.connect();
     expect(brokerPool.hasConnectedBrokers()).toBe(true);
   });
 
@@ -275,7 +277,7 @@ describe('cluster/BrokerPool', () => {
   });
 
   describe('connectedBroker', () => {
-    it('returns the broker only while it is connected', () => {
+    it('returns the broker only while it is connected', async () => {
       const isConnected = vi.fn().mockReturnValue(true);
       const brokerPool = new BrokerPool({
         connectionPoolBuilder: fakeBuilder(async () => fakeConnectionPool()),
@@ -288,10 +290,53 @@ describe('cluster/BrokerPool', () => {
       });
       brokerPool.brokers = { '1': broker };
 
+      expect(brokerPool.connectedBroker('1')).toBeUndefined();
+      await broker.connect();
       expect(brokerPool.connectedBroker('1')).toBe(broker);
       isConnected.mockReturnValue(false);
       expect(brokerPool.connectedBroker('1')).toBeUndefined();
       expect(brokerPool.connectedBroker('2')).toBeUndefined();
+    });
+  });
+
+  describe('findBroker', () => {
+    it('waits for a broker that another caller is still connecting', async () => {
+      let answerApiVersions: () => void = () => undefined;
+      const send = vi.fn().mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answerApiVersions = () => resolve({ errorCode: 0, throttleTime: 0, apiVersions: [] });
+          }),
+      );
+      const getConnection = vi.fn().mockResolvedValue({
+        getSupportAuthenticationProtocol: vi.fn().mockReturnValue(true),
+        authenticate: vi.fn().mockResolvedValue(undefined),
+      });
+      // The socket is open once getConnection() ran, before ApiVersions has been negotiated.
+      const isConnected = vi.fn(() => getConnection.mock.calls.length > 0);
+      const connectionPool = fakeConnectionPool({ send, getConnection, isConnected });
+      const brokerPool = new BrokerPool({
+        connectionPoolBuilder: fakeBuilder(async () => fakeConnectionPool()),
+        logger: silentLogger,
+      });
+      const broker = new Broker({ connectionPool, logger: silentLogger, nodeId: 1 });
+      brokerPool.brokers = { '1': broker };
+
+      const first = brokerPool.findBroker({ nodeId: '1' });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      let isSecondFound = false;
+      const second = brokerPool.findBroker({ nodeId: '1' }).then((found) => {
+        isSecondFound = true;
+        return found;
+      });
+      // Let every pending callback run: the second caller must still be waiting for ApiVersions.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(isSecondFound).toBe(false);
+
+      answerApiVersions();
+      await expect(Promise.all([first, second])).resolves.toEqual([broker, broker]);
+      expect(broker.isConnected()).toBe(true);
+      expect(getConnection).toHaveBeenCalledOnce();
     });
   });
 

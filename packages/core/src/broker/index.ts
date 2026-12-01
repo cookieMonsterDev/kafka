@@ -107,7 +107,14 @@ export class Broker {
     this.lookupRequest = notInitializedLookup;
   }
 
+  /**
+   * Whether requests can be sent now: ApiVersions has been negotiated at least once, the socket is
+   * open and, with SASL, authenticated. The first `connect()` opens the socket before it negotiates,
+   * so an open socket alone would let a concurrent caller skip `connect()` and send before any
+   * version is known.
+   */
   isConnected(): boolean {
+    if (this.lookupRequest === notInitializedLookup) return false;
     return this.connectionPool.sasl
       ? this.connectionPool.isConnected() && this.connectionPool.isAuthenticated()
       : this.connectionPool.isConnected();

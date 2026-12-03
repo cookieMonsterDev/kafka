@@ -6,6 +6,12 @@ import { Deadline } from '../utils/deadline';
 export class DeliveryDeadline extends Deadline {
   /** `performance.now()` ms at which the deadline expires. */
   readonly at: number;
+  /**
+   * Neighbors in the list of {@link DeliveryDeadlines} that tracks this deadline, which alone sets
+   * them. Both are cleared on removal, so a settled or expired deadline keeps no other alive.
+   */
+  previous: DeliveryDeadline | undefined;
+  next: DeliveryDeadline | undefined;
   readonly #onExpire: ((error: Error) => void) | undefined;
 
   constructor(at: number, onExpire: ((error: Error) => void) | undefined) {
@@ -31,17 +37,21 @@ export class DeliveryDeadline extends Deadline {
  * doesn't keep the process alive. It still stays armed for up to `deliveryTimeoutMs` after the last
  * send, holding only this object, so it takes no callback that could keep the producer reachable.
  *
- * Deadlines are `performance.now()` ms, so a wall-clock jump moves none of them.
+ * Deadlines are `performance.now()` ms, so a wall-clock jump moves none of them. They are kept in
+ * a linked list through their own links rather than a `Set`: with many concurrent sends, a `Set`
+ * that grows and shrinks with every request keeps rebuilding its hash table, and the replaced
+ * tables survive minor GCs.
  */
 export class DeliveryDeadlines {
   readonly #deliveryTimeoutMs: number;
-  readonly #tracked = new Set<DeliveryDeadline>();
+  /** The first deadline still tracked; tracking appends at `#tail`. */
+  #head: DeliveryDeadline | undefined;
+  #tail: DeliveryDeadline | undefined;
   /**
-   * Whether `#tracked` iterates in deadline order, so a sweep can stop at the first deadline not
-   * yet due instead of scanning every pending send each time the timer fires.
+   * Whether the list from `#head` is in deadline order, so a sweep can stop at the first deadline
+   * not yet due instead of scanning every pending send each time the timer fires.
    */
   #isInDeadlineOrder = true;
-  #lastTrackedAt = Number.NEGATIVE_INFINITY;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** When `#timer` fires; `Infinity` while it is not armed. */
   #timerAt = Number.POSITIVE_INFINITY;
@@ -57,21 +67,40 @@ export class DeliveryDeadlines {
    */
   track(at: number, onExpire?: (error: Error) => void): DeliveryDeadline {
     const deadline = new DeliveryDeadline(at, onExpire);
-    this.#isInDeadlineOrder = this.#tracked.size === 0 || (this.#isInDeadlineOrder && at >= this.#lastTrackedAt);
-    this.#lastTrackedAt = at;
-    this.#tracked.add(deadline);
+    // An ordered list ends with its latest deadline.
+    this.#isInDeadlineOrder = this.#tail === undefined || (this.#isInDeadlineOrder && at >= this.#tail.at);
+    if (this.#tail) {
+      this.#tail.next = deadline;
+      deadline.previous = this.#tail;
+    } else {
+      this.#head = deadline;
+    }
+    this.#tail = deadline;
 
     if (at < this.#timerAt) {
       this.#arm(at);
-    } else if (this.#tracked.size === 1) {
+    } else if (this.#head === deadline) {
       this.#timer?.ref();
     }
     return deadline;
   }
 
-  /** Stops tracking the deadline of a settled send. Does nothing once it expired. */
+  /** Stops tracking the deadline of a settled send. Does nothing once it expired or was untracked. */
   untrack(deadline: DeliveryDeadline): void {
-    if (this.#tracked.delete(deadline) && this.#tracked.size === 0) this.#timer?.unref();
+    const isTracked = deadline.previous !== undefined || deadline === this.#head;
+    if (!isTracked) return;
+    this.#remove(deadline);
+    if (this.#head === undefined) this.#timer?.unref();
+  }
+
+  #remove(deadline: DeliveryDeadline): void {
+    const { previous, next } = deadline;
+    if (previous) previous.next = next;
+    else this.#head = next;
+    if (next) next.previous = previous;
+    else this.#tail = previous;
+    deadline.previous = undefined;
+    deadline.next = undefined;
   }
 
   #arm(at: number): void {
@@ -87,25 +116,31 @@ export class DeliveryDeadlines {
     this.#timerAt = Number.POSITIVE_INFINITY;
 
     const now = performance.now();
+    const due: DeliveryDeadline[] = [];
     let nextAt = Number.POSITIVE_INFINITY;
     let previousAt = Number.NEGATIVE_INFINITY;
     let isRestInDeadlineOrder = true;
-    for (const deadline of this.#tracked) {
+    let deadline = this.#head;
+    while (deadline) {
+      const { next } = deadline;
       if (deadline.at <= now) {
-        this.#tracked.delete(deadline);
-        deadline.expire(new KafkaDeliveryTimeoutError(this.#deliveryTimeoutMs));
-        continue;
-      }
-      if (this.#isInDeadlineOrder) {
+        this.#remove(deadline);
+        due.push(deadline);
+      } else if (this.#isInDeadlineOrder) {
         nextAt = deadline.at;
         break;
+      } else {
+        if (deadline.at < previousAt) isRestInDeadlineOrder = false;
+        previousAt = deadline.at;
+        nextAt = Math.min(nextAt, deadline.at);
       }
-      if (deadline.at < previousAt) isRestInDeadlineOrder = false;
-      previousAt = deadline.at;
-      nextAt = Math.min(nextAt, deadline.at);
+      deadline = next;
     }
     if (isRestInDeadlineOrder) this.#isInDeadlineOrder = true;
-
     if (nextAt !== Number.POSITIVE_INFINITY) this.#arm(nextAt);
+
+    // Expired only after the walk and re-arm: an `onExpire` that tracks or untracks a deadline can't
+    // cut the walk short, and a deadline it tracks is not re-armed over.
+    for (const expired of due) expired.expire(new KafkaDeliveryTimeoutError(this.#deliveryTimeoutMs));
   };
 }

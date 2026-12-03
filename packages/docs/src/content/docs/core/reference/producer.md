@@ -48,6 +48,17 @@ exceed `maxRequestSize`. A call with a different `acks`, `timeout`,
 request. Every request of the turn starts at once, in call order. An awaited
 `send()` on its own, as in a sequential loop, is sent alone.
 
+While an earlier Produce request is still waiting for its response, the next
+request waits one step longer: until the I/O callbacks of the current
+event-loop iteration have run (`setImmediate`). Calls from separate callbacks,
+such as one `send()` per incoming HTTP request, then share it too. Every later
+call joins the request that is still open, so none is sent ahead of an earlier
+one, and the same `acks`, `timeout`, compression, and `maxRequestSize` splits
+apply. A producer with no request in flight, and callers that resume together
+on one response, send on the same turn as before. Sends inside a
+[transaction](#transaction) never wait this way. Pass
+`mergeWhileInFlight: false` to merge only the calls made in one turn.
+
 Calls that share a request share its outcome, as calls batched by a positive
 `lingerMs` do:
 
@@ -106,7 +117,9 @@ On Kafka 4.4+, `sendOffsets` there also loads the metadata of the offsets' topic
 first time it sees them, so the broker can take them by topic id.
 See [Compatibility](../compatibility/#implemented-surface).
 
-`flush()` sends linger-buffered records. No-op when `lingerMs` is 0.
+`flush()` sends linger-buffered records, and with `lingerMs: 0` any calls not
+yet sent, at once, and settles once their requests have. `disconnect()` calls
+it first.
 
 ## `listTopics` / `partitionsFor`
 

@@ -59,6 +59,7 @@ function createAccumulator(dispatch: RecordAccumulatorOptions['dispatch'], optio
     bufferMemory: undefined,
     deliveryTimeoutMs: 0,
     maxRequestSize: 1_048_576,
+    mergeWhileInFlight: true,
     ...options,
   });
 }
@@ -401,9 +402,9 @@ describe('producer/RecordAccumulator', () => {
       expect([0, 1].map(values)).toEqual([['abcde', 'fghij'], ['klmno']]);
     });
 
-    it('dispatches calls from later turns while earlier requests are in flight', async () => {
+    it('without mergeWhileInFlight, dispatches calls from later turns while earlier requests are in flight', async () => {
       const { dispatch } = recordingDispatch({ hold: true });
-      const accumulator = createAccumulator(dispatch, { lingerMs: 0 });
+      const accumulator = createAccumulator(dispatch, { lingerMs: 0, mergeWhileInFlight: false });
 
       void accumulator.append(call('a'));
       await Promise.resolve();
@@ -411,6 +412,7 @@ describe('producer/RecordAccumulator', () => {
       await Promise.resolve();
 
       expect(dispatch).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it('ignores bufferMemory', async () => {
@@ -434,6 +436,177 @@ describe('producer/RecordAccumulator', () => {
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]?.request.deadline?.reason).toBeInstanceOf(KafkaDeliveryTimeoutError);
       expect(setTimeoutSpy).toHaveBeenCalledOnce();
+    });
+
+    describe('while a request is in flight', () => {
+      // These depend on event-loop phases, which fake timers don't model.
+      beforeEach(() => {
+        vi.useRealTimers();
+      });
+
+      /** Settles in the check phase, after the I/O and timer callbacks of this loop iteration. */
+      const nextCheckPhase = () => new Promise<void>((resolve) => setImmediate(resolve));
+      /** Runs each callback as its own macrotask, as separate I/O callbacks would, and waits for them. */
+      const runAsSeparateCallbacks = async (callbacks: (() => void)[]) => {
+        for (const callback of callbacks) setTimeout(callback, 0);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+
+      it('sends sequential calls on a microtask when no request is in flight', async () => {
+        const setImmediateSpy = vi.spyOn(globalThis, 'setImmediate');
+        const { dispatch } = recordingDispatch();
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0 });
+
+        for (const value of ['a', 'b', 'c']) await accumulator.append(call(value));
+
+        expect(dispatch).toHaveBeenCalledTimes(3);
+        expect(setImmediateSpy).not.toHaveBeenCalled();
+      });
+
+      it('merges calls from separate callbacks into one request, in call order', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0 });
+
+        void accumulator.append(call('a'));
+        await Promise.resolve();
+        expect(dispatched).toHaveLength(1);
+
+        await runAsSeparateCallbacks(['b', 'c', 'd'].map((value) => () => void accumulator.append(call(value))));
+        expect(dispatched).toHaveLength(1);
+
+        await nextCheckPhase();
+        expect(dispatched).toHaveLength(2);
+        expect(values(1)).toEqual(['b', 'c', 'd']);
+      });
+
+      it('lets a call made after the response, before the deferred send, join the deferred batch', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0 });
+
+        const first = accumulator.append(call('a'));
+        await Promise.resolve();
+        void accumulator.append(call('b'));
+        dispatched[0]?.resolve();
+        await first;
+        void accumulator.append(call('c'));
+        expect(dispatched).toHaveLength(1);
+
+        await nextCheckPhase();
+        expect(dispatched).toHaveLength(2);
+        expect(values(1)).toEqual(['b', 'c']);
+      });
+
+      it('keeps senders that resume on one response on the microtask path', async () => {
+        const setImmediateSpy = vi.spyOn(globalThis, 'setImmediate');
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0 });
+
+        const resumed = ['a', 'b'].map((value) =>
+          accumulator.append(call(value)).then(() => accumulator.append(call(`next-${value}`))),
+        );
+        await Promise.resolve();
+        dispatched[0]?.resolve();
+        await vi.waitFor(() => expect(dispatched).toHaveLength(2));
+
+        expect(values(1)).toEqual(['next-a', 'next-b']);
+        expect(setImmediateSpy).not.toHaveBeenCalled();
+        dispatched[1]?.resolve();
+        await Promise.all(resumed);
+      });
+
+      it('splits a deferred batch on request settings and maxRequestSize', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0, maxRequestSize: 10 });
+
+        void accumulator.append(call('x'));
+        await Promise.resolve();
+        for (const value of ['abcde', 'fghij', 'klmno']) void accumulator.append(call(value, { acks: 1 }));
+        void accumulator.append(call('p'));
+        await nextCheckPhase();
+
+        expect(dispatched.slice(1).map(({ request }) => request.acks)).toEqual([1, 1, -1]);
+        expect([1, 2, 3].map(values)).toEqual([['abcde', 'fghij'], ['klmno'], ['p']]);
+      });
+
+      it('flush() sends a deferred batch at once and settles with its request', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0 });
+
+        void accumulator.append(call('a'));
+        await Promise.resolve();
+        const deferred = accumulator.append(call('b'));
+
+        let isFlushed = false;
+        const flushing = accumulator.flush().then(() => {
+          isFlushed = true;
+        });
+        expect(values(1)).toEqual(['b']);
+
+        await nextCheckPhase();
+        expect(dispatched).toHaveLength(2);
+        expect(isFlushed).toBe(false);
+        dispatched[1]?.resolve();
+        await flushing;
+        await expect(deferred).resolves.toHaveLength(1);
+      });
+
+      it('rejects a deferred call whose deadline passes before it is sent, without sending it', async () => {
+        const { dispatch, dispatched } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0, deliveryTimeoutMs: 500 });
+
+        void accumulator.append(call('a')).catch(() => {});
+        await Promise.resolve();
+        const deferred = accumulator.append(call('b'));
+        const now = performance.now();
+        vi.spyOn(performance, 'now').mockReturnValue(now + 500);
+
+        await expect(deferred).rejects.toBeInstanceOf(KafkaDeliveryTimeoutError);
+        expect(dispatched).toHaveLength(1);
+        dispatched[0]?.resolve();
+      });
+
+      it('rejects only the expired calls of a deferred batch and sends the rest', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0, deliveryTimeoutMs: 500 });
+        const start = performance.now();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(start);
+
+        void accumulator.append(call('a')).catch(() => {});
+        await Promise.resolve();
+        const expired = accumulator.append(call('b'));
+        clock.mockReturnValue(start + 300);
+        const live = accumulator.append(call('c'));
+        clock.mockReturnValue(start + 500);
+
+        await expect(expired).rejects.toBeInstanceOf(KafkaDeliveryTimeoutError);
+        expect(values(1)).toEqual(['c']);
+        dispatched[1]?.resolve();
+        await expect(live).resolves.toHaveLength(1);
+        dispatched[0]?.resolve();
+      });
+
+      it('flush() also sends a batch opened while it waits', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0 });
+
+        void accumulator.append(call('a'));
+        await Promise.resolve();
+        void accumulator.append(call('b'));
+        let isFlushed = false;
+        const flushing = accumulator.flush().then(() => {
+          isFlushed = true;
+        });
+        // Opened while flush() waits for 'b', with 'a' still in flight, so it is deferred.
+        void accumulator.append(call('c'));
+        dispatched[1]?.resolve();
+        await vi.waitFor(() => expect(dispatched).toHaveLength(3));
+
+        expect(values(2)).toEqual(['c']);
+        expect(isFlushed).toBe(false);
+        dispatched[2]?.resolve();
+        await flushing;
+        dispatched[0]?.resolve();
+      });
     });
   });
 });

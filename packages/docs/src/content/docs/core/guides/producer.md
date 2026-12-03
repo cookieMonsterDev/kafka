@@ -42,7 +42,8 @@ Each `Message` can set `key`, `value`, `headers`, `partition`, and `timestamp`.
 Producer-level `acks` (default `-1`, all ISR) and `compression` apply when a
 call omits them. `lingerMs` defaults to `5`, so consecutive `send()` calls can
 share a Produce request. Pass `lingerMs: 0` to send without added delay
-(calls made in the same event-loop turn still share a request; see
+(calls made in the same event-loop turn, and calls from separate callbacks
+while a request is in flight, still share a request; see
 [Producer API](../../reference/producer/#linger-0-and-same-turn-sends)), or
 spread [`throughputPreset()`](../throughput/) for sticky partitioning and a
 32 MiB send buffer. See
@@ -107,7 +108,7 @@ Two checks apply:
   the cap even though none alone does — this client doesn't split one call's
   records across multiple requests.
 - With `lingerMs` and `batchSize` batching multiple calls together (or calls
-  made in the same event-loop turn with `lingerMs: 0`), a
+  that share a request with `lingerMs: 0`), a
   combined batch that would otherwise exceed `maxRequestSize` is sent as
   multiple Produce requests instead of one oversized one — each call's own
   records land in one request, in order, none over the cap.

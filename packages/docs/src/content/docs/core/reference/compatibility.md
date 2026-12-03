@@ -46,16 +46,16 @@ versions still use topic names. `admin.describeTopicPartitions`
 
 These defaults are product choices.
 
-| Setting               | This client                                                                                                                                                                   |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `idempotent`          | `false` — explicit opt-in for idempotent producing                                                                                                                            |
-| `readUncommitted`     | `false` (isolation defaults to `read_committed`)                                                                                                                              |
-| `lingerMs`            | `5`; `0` adds no delay, but calls made in the same event-loop turn still share a Produce request ([details](../producer/#linger-0-and-same-turn-sends))                       |
-| `batchSize`           | `16384`; pass `0` to not batch by size                                                                                                                                        |
-| `maxInFlightRequests` | `5` on the producer; pass `null` to uncap. Consumer/admin connections stay uncapped unless set                                                                                |
-| Partitioner           | murmur2 by default; KIP-794 `Partitioners.StickyPartitioner` is opt-in (the preset enables it). Once enabled, its latency-adaptive rotation defaults to on (`adaptive: true`) |
-| Partition assigner    | round-robin (`PartitionAssigners.roundRobin`); range, sticky, and cooperative-sticky are opt-in                                                                               |
-| Compression           | GZIP, Snappy, LZ4, and ZSTD are built in (overridable via `CompressionCodecs`). GZIP/ZSTD use the zlib threadpool; Snappy/LZ4 run off-thread                                  |
+| Setting               | This client                                                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idempotent`          | `false` — explicit opt-in for idempotent producing                                                                                                                                        |
+| `readUncommitted`     | `false` (isolation defaults to `read_committed`)                                                                                                                                          |
+| `lingerMs`            | `5`; `0` adds no delay, but calls made in the same event-loop turn, or while a request is in flight, still share a Produce request ([details](../producer/#linger-0-and-same-turn-sends)) |
+| `batchSize`           | `16384`; pass `0` to not batch by size                                                                                                                                                    |
+| `maxInFlightRequests` | `5` on the producer; pass `null` to uncap. Consumer/admin connections stay uncapped unless set                                                                                            |
+| Partitioner           | murmur2 by default; KIP-794 `Partitioners.StickyPartitioner` is opt-in (the preset enables it). Once enabled, its latency-adaptive rotation defaults to on (`adaptive: true`)             |
+| Partition assigner    | round-robin (`PartitionAssigners.roundRobin`); range, sticky, and cooperative-sticky are opt-in                                                                                           |
+| Compression           | GZIP, Snappy, LZ4, and ZSTD are built in (overridable via `CompressionCodecs`). GZIP/ZSTD use the zlib threadpool; Snappy/LZ4 run off-thread                                              |
 
 See [producer configs](https://kafka.apache.org/44/configuration/producer-configs/)
 and [consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/) for

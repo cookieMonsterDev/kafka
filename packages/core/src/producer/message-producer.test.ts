@@ -331,6 +331,46 @@ describe('producer/messageProducer', () => {
       expect(broker.produce).toHaveBeenCalledWith(expect.objectContaining({ transactionalId: 'transactional-id' }));
       expect(transaction.enrollPartitions).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      {
+        name: 'merges a later call into the next request while one is in flight',
+        isTransactional: false,
+        defers: true,
+      },
+      {
+        name: 'sends a later call in a transaction at once while one is in flight',
+        isTransactional: true,
+        defers: false,
+      },
+    ])('$name', async ({ isTransactional, defers }) => {
+      const setImmediateSpy = vi.spyOn(globalThis, 'setImmediate');
+      const broker = fakeBroker(1);
+      let answerFirst: () => void = () => {};
+      broker.produce.mockReturnValueOnce(
+        new Promise((resolve) => (answerFirst = () => resolve(fakeProduceResponse(topic, 0)))),
+      );
+      const transaction = {
+        transactionalId: 'transactional-id',
+        isTransactionV2Enabled: () => true,
+        enrollPartitions: vi.fn((): Promise<void> | undefined => undefined),
+        sendFailed: vi.fn(),
+      };
+      const producer = createTestProducer(broker, {
+        lingerMs: 0,
+        ...(isTransactional && { ledger: await idempotentLedger(), transaction, idempotent: true }),
+      });
+
+      const first = producer.send({ topic, messages: [{ value: 'a' }] });
+      await vi.waitFor(() => expect(broker.produce).toHaveBeenCalledOnce());
+      const later = producer.send({ topic, messages: [{ value: 'b' }] });
+      await Promise.resolve();
+
+      expect(setImmediateSpy).toHaveBeenCalledTimes(defers ? 1 : 0);
+      answerFirst();
+      await Promise.all([first, later]);
+      expect(broker.produce).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('deliveryTimeoutMs', () => {

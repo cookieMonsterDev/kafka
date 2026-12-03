@@ -43,7 +43,8 @@ export interface MessageProducerOptions {
   defaultCompressionLevel?: number;
   /**
    * Delay in ms to wait for more records before sending a Produce request. Default 5. `0` adds no
-   * delay: calls made in the same event-loop turn still leave together, as one Produce per broker.
+   * delay: calls made in the same event-loop turn still leave together, as one Produce per broker,
+   * and so do calls from separate I/O callbacks while a request is in flight (`mergeWhileInFlight`).
    * @see https://kafka.apache.org/44/configuration/producer-configs/#linger.ms
    */
   lingerMs?: number;
@@ -79,6 +80,13 @@ export interface MessageProducerOptions {
    * @see https://kafka.apache.org/44/configuration/producer-configs/#max.request.size
    */
   maxRequestSize?: number;
+  /**
+   * With lingerMs 0, also merge calls from separate I/O callbacks, such as one send per HTTP request,
+   * while an earlier Produce request is in flight: the next request then leaves on `setImmediate`
+   * instead of a microtask. Calls in a transaction never wait this way. Ignored when lingerMs is
+   * above 0. Default true; pass `false` to merge only the calls made in one event-loop turn.
+   */
+  mergeWhileInFlight?: boolean;
   /** Ordered async `onSend`/`onAck` hooks. See {@link ProducerHooks}. */
   hooks?: ProducerHooks;
   metrics?: MetricsRecorder | null;
@@ -126,6 +134,7 @@ export function createMessageProducer({
   bufferMemory,
   deliveryTimeoutMs = DEFAULT_DELIVERY_TIMEOUT_MS,
   maxRequestSize = DEFAULT_MAX_REQUEST_SIZE,
+  mergeWhileInFlight = true,
   hooks,
   metrics,
 }: MessageProducerOptions): MessageProducer {
@@ -146,6 +155,8 @@ export function createMessageProducer({
     bufferMemory,
     deliveryTimeoutMs,
     maxRequestSize,
+    // Transactions keep the microtask path until merging while in flight is proven with them.
+    mergeWhileInFlight: mergeWhileInFlight && transaction == null,
   });
 
   function validateConnectionStatus(): void {

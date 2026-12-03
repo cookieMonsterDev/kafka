@@ -19,7 +19,9 @@ cell has the same glibc and allocator.
 
 This is a standalone project, not a member of the repository's pnpm workspace. Its dependencies are installed
 only inside the Docker images; the runner on the host uses nothing but Node.js built-ins. It does not replace
-`packages/core/bench/`, which measures kafka-core internals without a broker.
+`packages/core/bench/`, which measures kafka-core internals without a real broker. Its `produce-fake-broker` bench
+runs the produce scenarios' call shapes against a fake broker in seconds, a quick check of a producer change before a
+session ([how to run it](../packages/core/README.md#tests)).
 
 Results are valid as ratios on the machine that produced them, not as absolute numbers for other hardware.
 

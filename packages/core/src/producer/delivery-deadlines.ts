@@ -52,7 +52,6 @@ export class DeliveryDeadlines {
    * not yet due instead of scanning every pending send each time the timer fires.
    */
   #isInDeadlineOrder = true;
-  #lastTrackedAt = Number.NEGATIVE_INFINITY;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** When `#timer` fires; `Infinity` while it is not armed. */
   #timerAt = Number.POSITIVE_INFINITY;
@@ -68,8 +67,8 @@ export class DeliveryDeadlines {
    */
   track(at: number, onExpire?: (error: Error) => void): DeliveryDeadline {
     const deadline = new DeliveryDeadline(at, onExpire);
-    this.#isInDeadlineOrder = this.#head === undefined || (this.#isInDeadlineOrder && at >= this.#lastTrackedAt);
-    this.#lastTrackedAt = at;
+    // An ordered list ends with its latest deadline.
+    this.#isInDeadlineOrder = this.#tail === undefined || (this.#isInDeadlineOrder && at >= this.#tail.at);
     if (this.#tail) {
       this.#tail.next = deadline;
       deadline.previous = this.#tail;

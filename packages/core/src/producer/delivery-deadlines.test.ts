@@ -212,6 +212,20 @@ describe('producer/DeliveryDeadlines', () => {
     expect(first.reason).toBeInstanceOf(Error);
   });
 
+  it('expires on time a deadline earlier than one left from an out-of-order sweep', async () => {
+    const deadlines = createDeadlines();
+    const [later] = trackAll(deadlines, [1000, 300]);
+    await vi.advanceTimersByTimeAsync(300);
+    // Tracked after `later` but due before it, so the list is out of order again.
+    const earlier = deadlines.track(performance.now() + 200);
+
+    await vi.advanceTimersByTimeAsync(199);
+    expect(earlier.reason).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(earlier.reason).toBeInstanceOf(Error);
+    expect(later.reason).toBeUndefined();
+  });
+
   it('clears the links of an untracked or expired deadline', async () => {
     const deadlines = createDeadlines();
     const [first, second, third] = trackAll(deadlines, [500, 500, 1000]);

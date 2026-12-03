@@ -9,6 +9,7 @@ import { benchCrc32c } from './crc32c';
 import { benchCompressionZlib } from './compression-zlib';
 import { benchShareAcknowledgements } from './share-acknowledgements';
 import { benchRunnerEachMessage } from './runner-each-message';
+import { benchProduceFakeBroker } from './produce-fake-broker';
 
 export async function main(): Promise<void> {
   console.log('kafka-core microbenches (local, not CI-gated)');
@@ -35,6 +36,8 @@ export async function main(): Promise<void> {
   await benchCompressionZlib();
   console.log('');
   await benchShareAcknowledgements();
+  console.log('');
+  await benchProduceFakeBroker();
 }
 
 const isDirect = process.argv[1] !== undefined && process.argv[1].includes('bench/run');

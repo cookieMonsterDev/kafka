@@ -186,6 +186,13 @@ Run on Bun, `compression-zlib` and `transport-bun-connect` also measure Bun's ow
 
 Live produce/consume comparisons (`send()` linger 0 vs 5, `eachMessage` vs `eachBatch`) run only when `KAFKA_EXTERNAL=1` or `KAFKA_BROKERS=host:port` is set. Optional: `BENCH_FRAMING_1_BYTE=1` for a 4 MiB response in 1-byte TCP chunks.
 
+`produce-fake-broker` runs `producer.send()` with the call shapes of the comparative benchmark's P1, P2, P3, P5 and E1 scenarios against a fake broker on localhost, and reports records/s, CPU µs per record, records per Produce request, `send()` latency and GC counts. It takes seconds, so use it to check a producer change before a full [`benchmarks/`](../../benchmarks/README.md) session; it does not replace that session's numbers. To run it alone (its file header lists the options):
+
+```sh
+pnpm --filter @cookiemonsterdev/kafka-core bench bench/produce-fake-broker.ts       # Node.js
+pnpm --filter @cookiemonsterdev/kafka-core exec bun bench/produce-fake-broker.ts    # Bun
+```
+
 ## Contributing
 
 [CONTRIBUTING.md](../../CONTRIBUTING.md) — branch names, Conventional Commits, PR flow, and code style.

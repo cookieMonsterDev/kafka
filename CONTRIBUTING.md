@@ -264,7 +264,7 @@ Node.js and Bun, each run in its own Docker container against a single-node brok
 standalone project, not a workspace member, and never runs in `pnpm test` or CI. Run it with
 `pnpm benchmarks:run` (see its README for tiers, the CRC32C A/B test and the publishing rules), and regenerate the docs
 page from its sessions with `pnpm docs:benchmarks`. The microbenches in
-`packages/core/bench/` are separate and measure kafka-core internals without a broker.
+`packages/core/bench/` are separate and measure kafka-core internals without a real broker.
 
 ### Bun
 

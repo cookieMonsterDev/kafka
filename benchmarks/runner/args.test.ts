@@ -30,6 +30,18 @@ describe('parseRunArgs', () => {
     assert.equal(parse(['--tier', 'full', '--crc-ab']).isCrcAbTest, true);
   });
 
+  it('turns on the async handler control only when asked', () => {
+    assert.equal(parse(['--tier', 'full']).isAsyncHandlerTest, false);
+    assert.equal(parse(['--tier', 'full', '--async-handler']).isAsyncHandlerTest, true);
+  });
+
+  it('rejects an async handler selection without a kafka-core eachMessage consume run', () => {
+    const fails = (args: string[], message: RegExp) =>
+      assert.throws(() => parseRunArgs(['--async-handler', ...args]), { name: UsageError.name, message });
+    fails(['--clients', 'platformatic'], /--clients must include kafka-core/);
+    fails(['--scenarios', 'P2,C2'], /--scenarios must include one of C1, C3, C4/);
+  });
+
   it('rejects an A/B selection without a kafka-core run with CRC checks on to pair with', () => {
     const fails = (args: string[], message: RegExp) =>
       assert.throws(() => parseRunArgs(['--crc-ab', ...args]), { name: UsageError.name, message });

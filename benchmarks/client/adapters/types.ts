@@ -15,6 +15,8 @@ export interface AdapterOptions {
   wire: WireSettings;
   /** Verify record-batch CRCs on consume. Only kafka-core can turn it off; it is true for every other client. */
   checkCrcs: boolean;
+  /** kafka-core only: consume through an `async` `eachMessage` handler, as the control series does. */
+  usesAsyncHandler: boolean;
 }
 
 export interface BenchProducer {

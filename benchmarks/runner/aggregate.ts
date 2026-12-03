@@ -28,6 +28,9 @@ export const aaSeries = 'kafka-core#2';
 /** Series label of the kafka-core series that the CRC32C A/B test adds: consume with `checkCrcs: false`. */
 export const crcOffSeries = 'kafka-core#crc-off';
 
+/** Series label of the kafka-core control series that `--async-handler` adds: consume with an `async` handler. */
+export const asyncHandlerSeries = 'kafka-core#async-handler';
+
 export interface StatSummary {
   samples: number;
   median: number;
@@ -373,7 +376,6 @@ function measureCrcCosts(
     }
     const crcOnCell = findCell(cells, group, baselineSeries);
     const crcOffCell = findCell(cells, group, crcOffSeries);
-    const kafkaCoreSeries = new Set([baselineSeries, aaSeries, crcOffSeries]);
     costs.push({
       ...group,
       pairs: pairs.length,
@@ -381,7 +383,7 @@ function measureCrcCosts(
       cpuMicrosecondsPerRecordDelta: summarize(cpuDeltas),
       crcOffVersusOn: compareThroughput(crcOffCell, crcOnCell),
       competitors: cells
-        .filter((cell) => groupKey(cell) === groupKey(group) && !kafkaCoreSeries.has(cell.series))
+        .filter((cell) => groupKey(cell) === groupKey(group) && cell.client !== 'kafka-core')
         .map((cell) => ({
           series: cell.series,
           versusCrcOn: compareThroughput(cell, crcOnCell),

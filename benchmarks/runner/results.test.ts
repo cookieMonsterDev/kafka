@@ -94,6 +94,7 @@ function createRun(
     wire: scenarios[scenario].wire,
     timeoutMs: 60_000,
     checkCrcs: series !== crcOffSeries,
+    usesAsyncHandler: false,
   };
   return {
     spec,

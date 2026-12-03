@@ -69,7 +69,7 @@ consumer - calling one after the other throws, and so does `run`/`stream` if nei
 
 | Option                           | Default | Notes                                                                                |
 | -------------------------------- | ------- | ------------------------------------------------------------------------------------ |
-| `eachMessage`                    |         | Per-record handler                                                                   |
+| `eachMessage`                    |         | Per-record handler. Returns `void` or `Promise<void>`; a promise is awaited          |
 | `eachBatch`                      |         | Per-batch handler                                                                    |
 | `autoCommit`                     | `true`  | Commit after processing                                                              |
 | `autoCommitInterval`             |         | ms. When both interval and threshold are unset, commit once after each fetched batch |

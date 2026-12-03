@@ -107,6 +107,7 @@ function probeSpec(client: ClientId, runtime: RuntimeId, broker: BrokerHandle, t
     wire: scenario.wire,
     timeoutMs: probeClientTimeoutMs,
     checkCrcs: true,
+    usesAsyncHandler: false,
   };
 }
 

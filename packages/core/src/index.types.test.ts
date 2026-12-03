@@ -10,6 +10,8 @@ import {
   type AdminConfig,
   type Batch,
   type Consumer,
+  type EachMessageHandler,
+  type EachMessagePayload,
   type KafkaConfig,
   type KafkaMessage,
   type LogLevel,
@@ -80,6 +82,17 @@ describe('public types', () => {
     expectTypeOf(consumer.stream).returns.toEqualTypeOf<AsyncIterableIterator<Batch>>();
     expectTypeOf(producer[Symbol.asyncDispose]).returns.toEqualTypeOf<Promise<void>>();
     expectTypeOf(consumer[Symbol.asyncDispose]).returns.toEqualTypeOf<Promise<void>>();
+  });
+
+  it('accepts synchronous and asynchronous eachMessage handlers on consumer.run', () => {
+    const consumer = new Kafka({ brokers: ['localhost:9092'] }).consumer({ groupId: 'g' });
+    const syncHandler = (_payload: EachMessagePayload): void => undefined;
+    const asyncHandler: EachMessageHandler = async () => undefined;
+
+    expectTypeOf(consumer.run).toBeCallableWith({ eachMessage: syncHandler });
+    expectTypeOf(consumer.run).toBeCallableWith({ eachMessage: asyncHandler });
+    // The exported handler type still returns a promise, for callers that chain on it.
+    expectTypeOf<EachMessageHandler>().returns.toEqualTypeOf<Promise<void>>();
   });
 
   it('types CompressionTypes as the frozen literal map', () => {

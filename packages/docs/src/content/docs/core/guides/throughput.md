@@ -108,7 +108,8 @@ better fit than a high default when only some traffic is worth the extra CPU.
 
 `eachBatch` plus `partitionsConsumedConcurrently` is the heavy-load consume API.
 `eachMessage` is the usual per-record path; under load it pays more per-record
-await cost. The run default for `partitionsConsumedConcurrently` remains `1`
+await cost. A synchronous `eachMessage` handler avoids that cost for messages it
+does not need to wait on. The run default for `partitionsConsumedConcurrently` remains `1`
 (ordering). The preset raises it to `4`.
 
 ### Fetch sessions

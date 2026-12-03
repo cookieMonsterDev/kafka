@@ -6,9 +6,9 @@ import { parseArgs } from 'node:util';
 import type { ParseArgsOptionsConfig } from 'node:util';
 import { clientIds, currentPayload, profiles, runtimeIds, scenarioIds, tiers } from '../client/spec.ts';
 import type { ClientId, Profile, RuntimeId, ScenarioId, Tier } from '../client/spec.ts';
-import { aaSeries, crcOffSeries, defaultNoiseThresholdCv } from './aggregate.ts';
+import { aaSeries, asyncHandlerSeries, crcOffSeries, defaultNoiseThresholdCv } from './aggregate.ts';
 import { defaultCoreRef, worktreeRef } from './core-source.ts';
-import { crcAbProfile, crcAbScenarios, defaultProfiles, defaultScenarios } from './schedule.ts';
+import { asyncHandlerScenarios, crcAbProfile, crcAbScenarios, defaultProfiles, defaultScenarios } from './schedule.ts';
 
 const maxSeed = 0xffff_ffff;
 const maxRepetitions = 1000;
@@ -38,6 +38,8 @@ Commands:
             --aa                    add a second kafka-core series (${aaSeries}) for the A/A noise test
             --crc-ab                add a kafka-core series (${crcOffSeries}) that consumes with checkCrcs off,
                                     paired with each kafka-core run of ${crcAbScenarios.join(', ')} (${crcAbProfile})
+            --async-handler         add a kafka-core control series (${asyncHandlerSeries}) that consumes with an
+                                    async eachMessage handler, as earlier sessions did (${asyncHandlerScenarios.join(', ')})
             --force                 run despite failed doctor checks (the session cannot be published)
             --keep-broker           leave the broker running afterwards
   report    Aggregate a session and write its Markdown report.
@@ -143,6 +145,16 @@ function checkCrcAbSelection(
   }
 }
 
+/** The async handler control replaces the kafka-core handler, so it needs a kafka-core consume run to compare with. */
+function checkAsyncHandlerSelection(clients: readonly ClientId[], scenarios: readonly ScenarioId[]): void {
+  if (!clients.includes('kafka-core')) {
+    throw new UsageError('--async-handler: --clients must include kafka-core');
+  }
+  if (!scenarios.some((scenario) => asyncHandlerScenarios.includes(scenario))) {
+    throw new UsageError(`--async-handler: --scenarios must include one of ${asyncHandlerScenarios.join(', ')}`);
+  }
+}
+
 const helpOption = { help: { type: 'boolean', short: 'h' } } as const satisfies ParseArgsOptionsConfig;
 
 /** Parses strict flags plus `--help`/`-h`; returns null when help was requested. */
@@ -194,6 +206,7 @@ export interface RunArgs extends EnvironmentArgs {
   countScale: number;
   isAaTest: boolean;
   isCrcAbTest: boolean;
+  isAsyncHandlerTest: boolean;
 }
 
 export interface NoiseOptions {
@@ -267,6 +280,7 @@ export function parseRunArgs(args: string[]): RunArgs | null {
     'count-scale': { type: 'string' },
     aa: { type: 'boolean' },
     'crc-ab': { type: 'boolean' },
+    'async-handler': { type: 'boolean' },
   });
   if (values === null) {
     return null;
@@ -283,9 +297,13 @@ export function parseRunArgs(args: string[]): RunArgs | null {
     countScale: parsePositiveNumber(values['count-scale'], 'count-scale') ?? 1,
     isAaTest: values.aa === true,
     isCrcAbTest: values['crc-ab'] === true,
+    isAsyncHandlerTest: values['async-handler'] === true,
   };
   if (runArgs.isCrcAbTest) {
     checkCrcAbSelection(runArgs.clients, runArgs.scenarios, runArgs.profiles);
+  }
+  if (runArgs.isAsyncHandlerTest) {
+    checkAsyncHandlerSelection(runArgs.clients, runArgs.scenarios);
   }
   return runArgs;
 }

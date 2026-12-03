@@ -14,6 +14,7 @@ import {
   clientIds,
   compressions,
   currentPayload,
+  isEachMessageConsume,
   profiles,
   type RunMetrics,
   type RunSpec,
@@ -173,6 +174,8 @@ function parseRunSpec(raw: string | undefined): RunSpec {
     wire: parseWire(parsed.wire),
     timeoutMs: requireNumber(parsed, 'timeoutMs', 1),
     checkCrcs: parsed.checkCrcs === undefined ? true : requireOneOf(parsed, 'checkCrcs', [true, false] as const),
+    usesAsyncHandler:
+      parsed.usesAsyncHandler === undefined ? false : requireOneOf(parsed, 'usesAsyncHandler', [true, false] as const),
   };
 
   const definition = scenarios[spec.scenario];
@@ -185,6 +188,9 @@ function parseRunSpec(raw: string | undefined): RunSpec {
   }
   if (!spec.checkCrcs && (spec.client !== 'kafka-core' || definition.kind !== 'consume')) {
     throw new Error('checkCrcs can be turned off only for kafka-core consume scenarios');
+  }
+  if (spec.usesAsyncHandler && (spec.client !== 'kafka-core' || !isEachMessageConsume(definition))) {
+    throw new Error('usesAsyncHandler applies only to kafka-core eachMessage consume scenarios');
   }
   if (definition.kind === 'e2e' && (spec.rateMessagesPerSecond <= 0 || spec.durationMs <= 0)) {
     throw new Error('E1 needs rateMessagesPerSecond > 0 and durationMs > 0');
@@ -290,6 +296,7 @@ async function execute(state: RunState, mode: Mode, spec: RunSpec): Promise<RunM
     profile: spec.profile,
     wire: definition.wire,
     checkCrcs: spec.checkCrcs,
+    usesAsyncHandler: spec.usesAsyncHandler,
   };
   state.capabilityGaps = adapter.capabilityGaps(adapterOptions, definition);
 

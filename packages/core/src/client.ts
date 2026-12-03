@@ -181,6 +181,7 @@ export class Kafka {
       bufferMemory,
       deliveryTimeoutMs,
       maxRequestSize,
+      mergeWhileInFlight,
       hooks,
     } = mergeFileSection(explicit, this.#fileConfig?.producer);
     const instrumentationEmitter = new InstrumentationEventEmitter();
@@ -213,6 +214,7 @@ export class Kafka {
       bufferMemory,
       deliveryTimeoutMs,
       maxRequestSize,
+      mergeWhileInFlight,
       hooks,
       metrics: this.#metrics,
     });

@@ -61,6 +61,43 @@ function fakeCluster(overrides: Partial<Record<string, unknown>> = {}) {
   return Object.assign(cluster, { run: runCluster.run, recover: runCluster.recover });
 }
 
+function produceResponse() {
+  return {
+    throttleTime: 0,
+    clientSideThrottleTime: 0,
+    topics: [
+      {
+        topicName: 'topic',
+        partitions: [{ partition: 0, errorCode: 0, baseOffset: 0n, logAppendTime: -1n, logStartOffset: 0n }],
+      },
+    ],
+  };
+}
+
+/** A cluster whose one broker answers Produce for partition 0 of `topic` through `produce`. */
+function produceCluster(produce: ReturnType<typeof vi.fn>) {
+  const broker = withSend({ nodeId: 1, produce });
+  return fakeCluster({
+    addMultipleTargetTopics: vi.fn().mockResolvedValue(undefined),
+    hasLoadedTargetTopics: vi.fn().mockReturnValue(false),
+    needsMetadataRefresh: vi.fn().mockReturnValue(true),
+    connectedBroker: vi.fn().mockReturnValue(undefined),
+    refreshMetadata: vi.fn().mockResolvedValue(undefined),
+    refreshMetadataIfNecessary: vi.fn().mockResolvedValue(undefined),
+    findTopicPartitionMetadata: vi
+      .fn()
+      .mockReturnValue([
+        { partitionErrorCode: 0, partitionId: 0, leader: 1, replicas: [1], isr: [1], offlineReplicas: [] },
+      ]),
+    findTopicId: vi.fn().mockReturnValue(undefined),
+    findLeaderForPartitions: vi.fn().mockReturnValue({ 1: [0] }),
+    findBroker: vi.fn().mockResolvedValue(broker),
+    onConnectionClosed: vi.fn(() => false),
+    targetTopics: new Set<string>(),
+    isConnected: vi.fn().mockReturnValue(true),
+  });
+}
+
 describe('producer', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -281,38 +318,9 @@ describe('producer', () => {
 
   it('flushes linger-buffered records before disconnect', async () => {
     vi.useFakeTimers();
-    const produce = vi.fn().mockResolvedValue({
-      throttleTime: 0,
-      clientSideThrottleTime: 0,
-      topics: [
-        {
-          topicName: 'topic',
-          partitions: [{ partition: 0, errorCode: 0, baseOffset: 0n, logAppendTime: -1n, logStartOffset: 0n }],
-        },
-      ],
-    });
-    const broker = withSend({ nodeId: 1, produce });
-    const cluster = fakeCluster({
-      addMultipleTargetTopics: vi.fn().mockResolvedValue(undefined),
-      hasLoadedTargetTopics: vi.fn().mockReturnValue(false),
-      needsMetadataRefresh: vi.fn().mockReturnValue(true),
-      connectedBroker: vi.fn().mockReturnValue(undefined),
-      refreshMetadata: vi.fn().mockResolvedValue(undefined),
-      refreshMetadataIfNecessary: vi.fn().mockResolvedValue(undefined),
-      findTopicPartitionMetadata: vi
-        .fn()
-        .mockReturnValue([
-          { partitionErrorCode: 0, partitionId: 0, leader: 1, replicas: [1], isr: [1], offlineReplicas: [] },
-        ]),
-      findTopicId: vi.fn().mockReturnValue(undefined),
-      findLeaderForPartitions: vi.fn().mockReturnValue({ 1: [0] }),
-      findBroker: vi.fn().mockResolvedValue(broker),
-      onConnectionClosed: vi.fn(() => false),
-      targetTopics: new Set<string>(),
-      isConnected: vi.fn().mockReturnValue(true),
-    });
+    const produce = vi.fn().mockResolvedValue(produceResponse());
     const producer = createProducer({
-      cluster: cluster as unknown as Cluster,
+      cluster: produceCluster(produce) as unknown as Cluster,
       logger: silentLogger,
       lingerMs: 10_000,
       createPartitioner: () => () => 0,
@@ -326,6 +334,33 @@ describe('producer', () => {
     await producer.disconnect();
     await sendPromise;
     expect(produce).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a lingerMs 0 batch deferred behind an in-flight request before disconnect', async () => {
+    let answerFirst: () => void = () => {};
+    const produce = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = () => resolve(produceResponse()))))
+      .mockResolvedValue(produceResponse());
+    const cluster = produceCluster(produce);
+    const producer = createProducer({
+      cluster: cluster as unknown as Cluster,
+      logger: silentLogger,
+      lingerMs: 0,
+      createPartitioner: () => () => 0,
+    });
+
+    await producer.connect();
+    const first = producer.send({ topic: 'topic', messages: [{ value: 'a' }] });
+    await vi.waitFor(() => expect(produce).toHaveBeenCalledOnce());
+    const deferred = producer.send({ topic: 'topic', messages: [{ value: 'b' }] });
+
+    await producer.disconnect();
+    await expect(deferred).resolves.toHaveLength(1);
+    expect(produce).toHaveBeenCalledTimes(2);
+    expect(produce.mock.invocationCallOrder[1]!).toBeLessThan(cluster.disconnect.mock.invocationCallOrder[0]!);
+    answerFirst();
+    await first;
   });
 
   describe('transaction', () => {

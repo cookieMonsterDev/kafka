@@ -19,6 +19,13 @@ checked before the record is buffered. A single record, or one call's records co
 cap reject with `KafkaMessageTooLargeError` (`error.size`, `error.maxRequestSize`). The client
 does not split one call across requests. Keep `maxRequestSize >= batchSize`.
 
+## mergeWhileInFlight
+
+`mergeWhileInFlight` (default `true`) applies only with `lingerMs: 0`. While a Produce request is in
+flight, the next request waits for `setImmediate`, so `send()` calls from separate callbacks (one
+per HTTP request, say) share it, in call order, and share its outcome. Sends inside a transaction
+never wait. Pass `false` to merge only calls made in one event-loop turn.
+
 ## Hooks
 
 `hooks` are ordered async callbacks, not an interceptor class. `onSend` fires once per

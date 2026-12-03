@@ -51,6 +51,7 @@ it('replays one seeded topic with independent groups and excludes every pass war
       profile: spec.profile,
       wire: spec.wire,
       checkCrcs: spec.checkCrcs,
+      usesAsyncHandler: spec.usesAsyncHandler,
     },
     records: [],
     clients: new ClientTracker(),

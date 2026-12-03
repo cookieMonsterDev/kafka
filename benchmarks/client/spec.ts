@@ -183,6 +183,11 @@ export const scenarios: Readonly<Record<ScenarioId, ScenarioDefinition>> = {
   L1: { ...scenarioBase, id: 'L1', name: 'startup', kind: 'startup', tiers: ['standard', 'full'] },
 };
 
+/** Whether a scenario consumes through the per-message handler. */
+export function isEachMessageConsume(definition: ScenarioDefinition): boolean {
+  return definition.kind === 'consume' && definition.consumeMode === 'each-message';
+}
+
 /** Everything the client process needs for one run. Serialized as JSON into `BENCH_SPEC`. */
 export interface RunSpec {
   runId: string;
@@ -217,6 +222,11 @@ export interface RunSpec {
    * treats a missing value, as in sessions recorded before the A/B test, as true.
    */
   checkCrcs: boolean;
+  /**
+   * kafka-core `eachMessage` consume only: wrap the handler in `async`. True only for the async handler control
+   * series (README, "Async handler control"); missing means false.
+   */
+  usesAsyncHandler: boolean;
 }
 
 export interface LatencySummary {

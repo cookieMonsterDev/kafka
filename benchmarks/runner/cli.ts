@@ -251,6 +251,7 @@ async function commandRun(options: RunArgs): Promise<number> {
     profiles: options.profiles,
     isAaTest: options.isAaTest,
     isCrcAbTest: options.isCrcAbTest,
+    isAsyncHandlerTest: options.isAsyncHandlerTest,
     repetitions: options.repetitions,
     seed: options.seed,
     support,

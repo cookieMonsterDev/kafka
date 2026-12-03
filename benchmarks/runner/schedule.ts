@@ -2,9 +2,9 @@
 // from the session seed, so thermal and background drift spreads across clients instead of biasing one.
 
 import { createRandom } from '../client/payload.ts';
-import { payloadSeed, currentPayload, scenarioIds, scenarios } from '../client/spec.ts';
+import { isEachMessageConsume, payloadSeed, currentPayload, scenarioIds, scenarios } from '../client/spec.ts';
 import type { ClientId, Profile, RunSpec, RuntimeId, ScenarioId, Tier } from '../client/spec.ts';
-import { aaSeries, baselineSeries, crcOffSeries } from './aggregate.ts';
+import { aaSeries, asyncHandlerSeries, baselineSeries, crcOffSeries } from './aggregate.ts';
 import type { SupportMatrix } from './types.ts';
 
 export const topicPartitions = 3;
@@ -92,6 +92,11 @@ export const crcAbScenarios: readonly ScenarioId[] = ['C1', 'C2', 'C3'];
 /** The A/B test holds the consumer settings fixed, so it runs only under the normalized profile. */
 export const crcAbProfile: Profile = 'normalized';
 
+/** Consume scenarios that use `eachMessage`, where the async handler control (`--async-handler`) runs. */
+export const asyncHandlerScenarios: readonly ScenarioId[] = scenarioIds.filter((id) =>
+  isEachMessageConsume(scenarios[id]),
+);
+
 export function defaultScenarios(tier: Tier): ScenarioId[] {
   return scenarioIds.filter((id) => scenarios[id].tiers.includes(tier));
 }
@@ -111,6 +116,8 @@ export interface SeriesOptions {
   isAaTest: boolean;
   /** Adds the CRC32C A/B series `kafka-core#crc-off`, which consumes with `checkCrcs: false`. */
   isCrcAbTest: boolean;
+  /** Adds the control series `kafka-core#async-handler`, which consumes with an `async` handler. */
+  isAsyncHandlerTest: boolean;
 }
 
 export function seriesFor(clients: readonly ClientId[], options: SeriesOptions): Series[] {
@@ -124,12 +131,21 @@ export function seriesFor(clients: readonly ClientId[], options: SeriesOptions):
   if (options.isCrcAbTest) {
     series.push({ client: 'kafka-core', label: crcOffSeries });
   }
+  if (options.isAsyncHandlerTest) {
+    series.push({ client: 'kafka-core', label: asyncHandlerSeries });
+  }
   return series;
 }
 
-/** Whether a series runs in a scenario and profile: the A/B series only where the A/B test applies. */
+/** Whether a series runs in a scenario and profile: the A/B and control series only where they apply. */
 function seriesRunsIn(series: Series, scenario: ScenarioId, profile: Profile): boolean {
-  return series.label !== crcOffSeries || (crcAbScenarios.includes(scenario) && profile === crcAbProfile);
+  if (series.label === crcOffSeries) {
+    return crcAbScenarios.includes(scenario) && profile === crcAbProfile;
+  }
+  if (series.label === asyncHandlerSeries) {
+    return asyncHandlerScenarios.includes(scenario);
+  }
+  return true;
 }
 
 export interface ScheduleCell {
@@ -233,6 +249,7 @@ export function createRunSpec(options: RunSpecOptions): RunSpec {
     wire: scenarios[cell.scenario].wire,
     timeoutMs: counts.timeoutMs * (consumePasses ?? 1),
     checkCrcs: cell.series !== crcOffSeries,
+    usesAsyncHandler: cell.series === asyncHandlerSeries,
   };
 }
 

@@ -76,7 +76,11 @@ export interface ConsumerRunConfig {
    */
   maxRecords?: number;
   eachBatch?: EachBatchHandler | null;
-  eachMessage?: EachMessageHandler | null;
+  /**
+   * Called once per message, in offset order within a partition. May return a promise, which is
+   * awaited before the next message, or nothing, which skips the per-message promise.
+   */
+  eachMessage?: ((payload: EachMessagePayload) => void | Promise<void>) | null;
   signal?: AbortSignal;
   /**
    * Called with the partitions this member is giving up, before the consumer fetches from its

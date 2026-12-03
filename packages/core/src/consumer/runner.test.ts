@@ -12,7 +12,7 @@ import { ConsumerGroup, type ConsumerGroupHandle } from './consumer-group';
 import { REBALANCING } from './instrumentation-events';
 import { PartitionPipeline, type PartitionState } from './partition-pipeline';
 import { Runner } from './runner';
-import type { EachBatchHandler, EachMessageHandler, EachMessagePayload, KafkaMessage, OnConsumeEvent } from './types';
+import type { ConsumerRunConfig, EachBatchHandler, EachMessagePayload, KafkaMessage, OnConsumeEvent } from './types';
 import { withSend } from '../broker/test-send';
 
 const silentLogger = createLogger({ level: LOG_LEVELS.NOTHING, logCreator: () => () => {} });
@@ -900,7 +900,10 @@ describe('consumer/runner', () => {
         state,
       );
 
-    async function startRunner(consumerGroup: ConsumerGroupHandle, eachMessage: EachMessageHandler): Promise<Runner> {
+    async function startRunner(
+      consumerGroup: ConsumerGroupHandle,
+      eachMessage: NonNullable<ConsumerRunConfig['eachMessage']>,
+    ): Promise<Runner> {
       const started = new Runner({
         consumerGroup,
         onCrash: vi.fn(),
@@ -1001,13 +1004,98 @@ describe('consumer/runner', () => {
         seen.push(message.offset);
         if (message.offset === 2n) throw failure;
       };
-      runner = await startRunner(consumerGroup, syncHandler as unknown as EachMessageHandler);
+      runner = await startRunner(consumerGroup, syncHandler);
 
       await expect(runner.handleBatch(threeMessages())).rejects.toBe(failure);
 
       expect(seen).toEqual([1n, 2n]);
       expect(resolvedOffsets(consumerGroup)).toEqual([1n]);
       // The error path commits what was processed before rethrowing.
+      expect(consumerGroup.commitOffsets).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops after the message whose synchronous handler pauses the partition', async () => {
+      const pipeline = assignedPipeline();
+      const consumerGroup = fakeConsumerGroup({
+        partitionPipeline: pipeline,
+        pause: vi.fn((topicPartitions: { topic: string; partitions?: number[] }[]) => pipeline.pause(topicPartitions)),
+      });
+      const seen: bigint[] = [];
+      runner = await startRunner(consumerGroup, ({ message, pause }) => {
+        seen.push(message.offset);
+        if (message.offset === 2n) pause();
+      });
+
+      await runner.handleBatch(threeMessages(partitionState(pipeline)));
+
+      expect(seen).toEqual([1n, 2n]);
+      expect(resolvedOffsets(consumerGroup)).toEqual([1n, 2n]);
+      expect(consumerGroup.pause).toHaveBeenCalledWith([{ topic: topicName, partitions: [partition] }]);
+    });
+
+    it('stops before the next message once a synchronous handler seeks the partition', async () => {
+      const pipeline = assignedPipeline();
+      const consumerGroup = fakeConsumerGroup({ partitionPipeline: pipeline });
+      const seen: bigint[] = [];
+      runner = await startRunner(consumerGroup, ({ message }) => {
+        seen.push(message.offset);
+        pipeline.seek({ topic: topicName, partition, offset: 0n });
+      });
+
+      await runner.handleBatch(threeMessages(partitionState(pipeline)));
+
+      expect(seen).toEqual([1n]);
+      expect(resolvedOffsets(consumerGroup)).toEqual([1n]);
+    });
+
+    it('hands a synchronous handler a payload it can keep after returning', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const retained: EachMessagePayload[] = [];
+      runner = await startRunner(consumerGroup, (payload) => {
+        retained.push(payload);
+      });
+
+      await runner.handleBatch(threeMessages());
+
+      expect(retained.map(({ topic, partition, message }) => [topic, partition, message.offset])).toEqual([
+        [topicName, partition, 1n],
+        [topicName, partition, 2n],
+        [topicName, partition, 3n],
+      ]);
+      expect(new Set(retained).size).toBe(3);
+    });
+
+    it('waits only for the messages whose handler returns a promise', async () => {
+      const order: string[] = [];
+      const consumerGroup = fakeConsumerGroup({
+        resolveOffset: vi.fn(({ offset }: { offset: bigint }) => order.push(`resolve ${offset}`)),
+      });
+      runner = await startRunner(consumerGroup, ({ message }) => {
+        order.push(`handle ${message.offset}`);
+        if (message.offset !== 2n) return;
+        return new Promise<void>((resolve) =>
+          setTimeout(() => {
+            order.push('commit');
+            resolve();
+          }, 1),
+        );
+      });
+
+      await runner.handleBatch(threeMessages());
+
+      expect(order).toEqual(['handle 1', 'resolve 1', 'handle 2', 'commit', 'resolve 2', 'handle 3', 'resolve 3']);
+    });
+
+    it('rejects with the error of a promise that a plain function handler returns', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const failure = new Error('returned promise failure');
+      runner = await startRunner(consumerGroup, ({ message }) =>
+        message.offset === 2n ? Promise.reject(failure) : undefined,
+      );
+
+      await expect(runner.handleBatch(threeMessages())).rejects.toBe(failure);
+
+      expect(resolvedOffsets(consumerGroup)).toEqual([1n]);
       expect(consumerGroup.commitOffsets).toHaveBeenCalledTimes(1);
     });
 

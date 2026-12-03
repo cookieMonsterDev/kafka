@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { currentPayload } from '../client/spec.ts';
-import { aaSeries, aggregateSession, crcOffSeries } from './aggregate.ts';
+import { aaSeries, aggregateSession, asyncHandlerSeries, crcOffSeries } from './aggregate.ts';
 import type { AggregateOptions, SessionSummary } from './aggregate.ts';
 import { isAncestorOfOriginDevelop } from './core-source.ts';
 import { validateSummary } from './schema.ts';
@@ -41,6 +41,9 @@ export async function findPublishBlockers(summary: SessionSummary, options: Publ
     blockers.push(
       'CRC32C A/B sessions turn CRC checks off in one kafka-core series; publish a session without --crc-ab',
     );
+  }
+  if (manifest.series.includes(asyncHandlerSeries)) {
+    blockers.push('async handler sessions add a kafka-core control series; publish a session without --async-handler');
   }
   if (manifest.payload !== currentPayload) {
     blockers.push('the session used the retired 100 B workload; only 1 KiB sessions can be published');

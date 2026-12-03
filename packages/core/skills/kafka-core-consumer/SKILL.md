@@ -91,7 +91,9 @@ async function handle(value: Buffer | null): Promise<void> {
 auto-commit sends one OffsetCommit after each fetched batch; set `autoCommitThreshold` or
 `autoCommitInterval` to also commit between `maxRecords` slices. `eachMessage` delivers at most
 500 records per slice (`maxRecords`); `eachBatch` is unlimited unless `maxRecords` is set.
-`...throughputPreset().consumer` sets concurrency to 4.
+`...throughputPreset().consumer` sets concurrency to 4. `eachMessage` may also be synchronous:
+a returned promise is awaited before the next message, and returning nothing skips that
+per-message promise.
 
 ### Iterate with `for await`
 

@@ -4,11 +4,15 @@
  * with no rounding of their own.
  *
  * Buffers above `MAX_POOLED_SIZE` are one-off (a single huge record batch, say) and not worth
- * retaining; each bucket is capped so a burst of unusually large requests can't pin memory
- * forever once traffic drops back down.
+ * retaining. The cap covers the 512 KiB frame of a full Produce request, which is encoded on
+ * every send under load. Each bucket is capped so a burst of unusually large requests can't pin
+ * memory forever once traffic drops back down; buckets above `LARGE_BUCKET_THRESHOLD` keep fewer
+ * buffers to bound what an idle client holds.
  */
-const MAX_POOLED_SIZE = 1 << 18; // 256 KiB
+const MAX_POOLED_SIZE = 1 << 20; // 1 MiB
+const LARGE_BUCKET_THRESHOLD = 1 << 18; // 256 KiB
 const MAX_FREE_PER_BUCKET = 16;
+const MAX_FREE_PER_LARGE_BUCKET = 4;
 
 const freeLists = new Map<number, Buffer[]>();
 
@@ -43,7 +47,8 @@ export function releaseBuffer(buffer: Buffer): void {
     freeLists.set(size, bucket);
   }
 
-  if (bucket.length < MAX_FREE_PER_BUCKET) {
+  const maxFree = size > LARGE_BUCKET_THRESHOLD ? MAX_FREE_PER_LARGE_BUCKET : MAX_FREE_PER_BUCKET;
+  if (bucket.length < maxFree) {
     bucket.push(buffer);
   }
 }

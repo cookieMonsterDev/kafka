@@ -91,6 +91,28 @@ describe('protocol/Encoder', () => {
     });
   });
 
+  describe('writeBuffer', () => {
+    const bytesOfLength = (length: number) => Buffer.from(Array.from({ length }, (_, index) => (index * 7 + 1) % 256));
+
+    it.each([0, 1, 31, 32, 33, 1024])('copies %i bytes after existing content', (length) => {
+      const value = bytesOfLength(length);
+      const encoder = new Encoder().writeInt8(9).writeBuffer(value);
+      expect(encoder.buffer).toEqual(Buffer.concat([B(9), value]));
+    });
+
+    it.each([4, 64])('copies a %i-byte view with a non-zero byteOffset', (length) => {
+      const source = bytesOfLength(length + 10);
+      const view = source.subarray(5, 5 + length);
+      expect(new Encoder().writeInt8(9).writeBuffer(view).buffer).toEqual(Buffer.concat([B(9), view]));
+    });
+
+    it.each([16, 1024])('copies %i bytes across a buffer resize', (length) => {
+      const value = bytesOfLength(length);
+      const encoder = new Encoder(1).writeInt8(9).writeBuffer(value);
+      expect(encoder.buffer).toEqual(Buffer.concat([B(9), value]));
+    });
+  });
+
   describe('double', () => {
     it('encodes', () => {
       expect(encodeDouble(-3.141592653589793)).toEqual(B(0xc0, 0x09, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x18));

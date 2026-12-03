@@ -1,7 +1,14 @@
+import { randomBytes } from 'node:crypto';
+import { deflateSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { KafkaNonRetriableError } from '../../errors';
 import { Encoder } from '../encoder';
-import { gzipCodec, decompressGzip } from './gzip';
+import { gzipCodec, decompressGzip, gzipUncompressedSizeHint } from './gzip';
+
+/** Half random, half repeated: compresses about 2:1, so ISIZE is under the 4x compressed-length chunk. */
+function batchLikeBytes(length: number): Buffer {
+  return Buffer.concat([randomBytes(length / 2), Buffer.alloc(length / 2, 'k')]);
+}
 
 describe('protocol/compression/gzip', () => {
   it('round-trips arbitrary bytes', async () => {
@@ -51,5 +58,59 @@ describe('protocol/compression/gzip', () => {
     // No level passed - falls back to zlib's own default, still round-trips correctly.
     const compressed = await gzipCodec.compress(encoder, undefined);
     expect(await gzipCodec.decompress(compressed)).toEqual(encoder.buffer);
+  });
+
+  describe('output sizing', () => {
+    it('reads ISIZE from the gzip trailer', () => {
+      expect(gzipUncompressedSizeHint(gzipSync(Buffer.alloc(260_504)))).toBe(260_504);
+    });
+
+    it('returns no hint for zlib-wrapped, short or non-gzip input', () => {
+      expect(gzipUncompressedSizeHint(deflateSync(Buffer.alloc(1024)))).toBeUndefined();
+      expect(gzipUncompressedSizeHint(Buffer.from([0x1f, 0x8b, 0x08]))).toBeUndefined();
+      expect(gzipUncompressedSizeHint(Buffer.alloc(32))).toBeUndefined();
+    });
+
+    it('decompresses into one chunk sized from ISIZE, with no compaction copy', async () => {
+      const raw = batchLikeBytes(260_504);
+      const output = await decompressGzip(gzipSync(raw));
+      expect(output).toEqual(raw);
+      // The compressed-length estimate alone allocates about 520 KB and then copies.
+      expect(output.buffer.byteLength).toBe(raw.length + 1);
+    });
+
+    it('decompresses concatenated members whose last member is small', async () => {
+      const head = batchLikeBytes(300_000);
+      const tail = Buffer.from('tail');
+      const compressed = Buffer.concat([gzipSync(head), gzipSync(tail)]);
+      expect(gzipUncompressedSizeHint(compressed)).toBe(tail.length);
+      expect(await decompressGzip(compressed)).toEqual(Buffer.concat([head, tail]));
+    });
+
+    it('decompresses zlib-wrapped input', async () => {
+      const raw = batchLikeBytes(100_000);
+      expect(await decompressGzip(deflateSync(raw))).toEqual(raw);
+    });
+
+    it('rejects a stream whose ISIZE does not match its content', async () => {
+      const compressed = gzipSync(batchLikeBytes(100_000));
+      compressed.writeUInt32LE(0xffff_ffff, compressed.length - 4);
+      await expect(decompressGzip(compressed)).rejects.toThrow();
+      await expect(decompressGzip(compressed)).rejects.not.toBeInstanceOf(KafkaNonRetriableError);
+    });
+
+    it('rejects a truncated stream', async () => {
+      const compressed = gzipSync(batchLikeBytes(100_000));
+      const truncated = compressed.subarray(0, compressed.length - 1000);
+      await expect(decompressGzip(truncated)).rejects.toThrow();
+      await expect(decompressGzip(truncated)).rejects.not.toBeInstanceOf(KafkaNonRetriableError);
+    });
+
+    it('accepts output exactly at the size cap and rejects it one byte under', async () => {
+      const raw = batchLikeBytes(200_000);
+      const compressed = gzipSync(raw);
+      expect(await decompressGzip(compressed, raw.length)).toEqual(raw);
+      await expect(decompressGzip(compressed, raw.length - 1)).rejects.toBeInstanceOf(KafkaNonRetriableError);
+    });
   });
 });

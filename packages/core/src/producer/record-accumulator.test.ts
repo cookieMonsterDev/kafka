@@ -131,6 +131,52 @@ describe('producer/RecordAccumulator', () => {
       expect(dispatched).toHaveLength(4);
     });
 
+    it('groups interleaved settings in first-seen order, keeping call order in each request', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch();
+      const accumulator = createAccumulator(dispatch, { lingerMs: 50 });
+
+      const sends = [
+        accumulator.append(call('a', { acks: 1 })),
+        accumulator.append(call('b')),
+        accumulator.append(call('c', { acks: 1 })),
+        // No compression and explicit None share a request.
+        accumulator.append(call('d', { compression: COMPRESSION_TYPES.None })),
+      ];
+      await vi.advanceTimersByTimeAsync(50);
+      await Promise.all(sends);
+
+      expect(dispatched.map(({ request }) => request.acks)).toEqual([1, -1]);
+      expect([0, 1].map(values)).toEqual([
+        ['a', 'c'],
+        ['b', 'd'],
+      ]);
+    });
+
+    it('merges calls topic by topic without changing their own message arrays', async () => {
+      const { dispatch, dispatched } = recordingDispatch();
+      const accumulator = createAccumulator(dispatch, { lingerMs: 50 });
+      const first = call('a');
+      first.topicMessages = [
+        { topic, messages: [{ value: 'a' }] },
+        { topic: 'other', messages: [{ value: 'x' }] },
+      ];
+      const second = call('b');
+      second.topicMessages = [
+        { topic: 'other', messages: [{ value: 'y' }] },
+        { topic, messages: [{ value: 'b' }] },
+      ];
+
+      const sends = [accumulator.append(first), accumulator.append(second)];
+      await vi.advanceTimersByTimeAsync(50);
+      await Promise.all(sends);
+
+      expect(dispatched[0]?.request.topicMessages).toEqual([
+        { topic, messages: [{ value: 'a' }, { value: 'b' }] },
+        { topic: 'other', messages: [{ value: 'x' }, { value: 'y' }] },
+      ]);
+      expect(first.topicMessages.map(({ messages }) => messages.length)).toEqual([1, 1]);
+    });
+
     it('resolves each caller with the metadata for its own topics', async () => {
       const { dispatch } = recordingDispatch();
       const accumulator = createAccumulator(dispatch, { lingerMs: 50 });
@@ -575,6 +621,8 @@ describe('producer/RecordAccumulator', () => {
         await Promise.resolve();
         const expired = accumulator.append(call('b'));
         clock.mockReturnValue(start + 300);
+        // A later turn reads the clock again.
+        await Promise.resolve();
         const live = accumulator.append(call('c'));
         clock.mockReturnValue(start + 500);
 
@@ -582,6 +630,25 @@ describe('producer/RecordAccumulator', () => {
         expect(values(1)).toEqual(['c']);
         dispatched[1]?.resolve();
         await expect(live).resolves.toHaveLength(1);
+        dispatched[0]?.resolve();
+      });
+
+      it('starts the deadlines of calls made in one turn from one clock read', async () => {
+        const { dispatch, dispatched } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, { lingerMs: 0, deliveryTimeoutMs: 500 });
+        const start = performance.now();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(start);
+
+        void accumulator.append(call('a')).catch(() => {});
+        await Promise.resolve();
+        const first = accumulator.append(call('b'));
+        clock.mockReturnValue(start + 300);
+        const second = accumulator.append(call('c'));
+        clock.mockReturnValue(start + 500);
+
+        await expect(first).rejects.toBeInstanceOf(KafkaDeliveryTimeoutError);
+        await expect(second).rejects.toBeInstanceOf(KafkaDeliveryTimeoutError);
+        expect(dispatched).toHaveLength(1);
         dispatched[0]?.resolve();
       });
 

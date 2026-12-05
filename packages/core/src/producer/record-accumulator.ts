@@ -1,7 +1,7 @@
 import { KafkaDeliveryTimeoutError, KafkaNonRetriableError, KafkaTimeout } from '../errors';
 import { COMPRESSION_TYPES } from '../protocol/compression/index';
-import { DeliveryDeadlines, type DeliveryDeadline } from './delivery-deadlines';
-import { mergeTopicMessages } from './merge-topic-messages';
+import { DeliveryDeadline, DeliveryDeadlines } from './delivery-deadlines';
+import { mergeTopicMessageLists } from './merge-topic-messages';
 import type { SendMessagesRequest } from './send-messages';
 import type { RecordMetadata } from './types';
 
@@ -44,13 +44,27 @@ export interface RecordAccumulator {
   flush: () => Promise<void>;
 }
 
-interface PendingSend {
-  call: ProduceCall;
-  /** `performance.now()` ms at which the caller is rejected with `KafkaDeliveryTimeoutError`. */
-  deadlineAt: number;
-  trackedDeadline?: DeliveryDeadline;
-  resolve: (metadata: RecordMetadata[]) => void;
-  reject: (error: unknown) => void;
+/**
+ * One call waiting for its request, and its own delivery deadline: `at` is the `performance.now()`
+ * ms at which the caller is rejected with `KafkaDeliveryTimeoutError`. A linger-buffered send is
+ * tracked as is, so it needs no separate deadline object; a lingerMs 0 send is never tracked.
+ */
+class PendingSend extends DeliveryDeadline {
+  readonly call: ProduceCall;
+  readonly resolve: (metadata: RecordMetadata[]) => void;
+  readonly reject: (error: unknown) => void;
+
+  constructor(
+    call: ProduceCall,
+    at: number,
+    resolve: (metadata: RecordMetadata[]) => void,
+    reject: (error: unknown) => void,
+  ) {
+    super(at, reject);
+    this.call = call;
+    this.resolve = resolve;
+    this.reject = reject;
+  }
 }
 
 interface BufferWaiter {
@@ -59,10 +73,14 @@ interface BufferWaiter {
   reject: (error: Error) => void;
 }
 
-function groupKey(call: ProduceCall): string {
-  const compression = call.compression ?? COMPRESSION_TYPES.None;
-  const compressionLevel = call.compressionLevel ?? '';
-  return `${call.acks}\0${compression}\0${compressionLevel}\0${call.timeout}`;
+/** Whether two calls can share a Produce request. */
+function hasSameRequestSettings(a: ProduceCall, b: ProduceCall): boolean {
+  return (
+    a.acks === b.acks &&
+    a.timeout === b.timeout &&
+    a.compressionLevel === b.compressionLevel &&
+    (a.compression ?? COMPRESSION_TYPES.None) === (b.compression ?? COMPRESSION_TYPES.None)
+  );
 }
 
 /**
@@ -84,7 +102,7 @@ export function createRecordAccumulator({
   const bufferLimit =
     lingerMs > 0 && bufferMemory != null && bufferMemory > 0 ? bufferMemory : Number.POSITIVE_INFINITY;
   /** Linger-buffered calls the next flush sends. */
-  const pending: PendingSend[] = [];
+  let pending: PendingSend[] = [];
   /** Bytes of `pending`: what the next flush groups into requests. */
   let pendingBytes = 0;
   /** Bytes admitted under `bufferMemory` and not yet released: `pending` plus flushes still in flight. */
@@ -102,9 +120,26 @@ export function createRecordAccumulator({
   let unsettledDispatches = 0;
   let deferredSend: ReturnType<typeof setImmediate> | null = null;
 
+  /** The clock read by the first call of this turn; cleared once the microtasks queued before it have run. */
+  let turnStartedAt: number | undefined;
+
+  function clearTurnClock(): void {
+    turnStartedAt = undefined;
+  }
+
+  /**
+   * Starts a call's delivery deadline. Calls made together, such as many senders resuming on one
+   * response, share one clock read, so a deadline can start early by the time the synchronous code
+   * of its turn ran.
+   */
   function deliveryDeadline(): number {
-    // Monotonic, so a wall-clock jump moves no deadline.
-    return deliveryTimeoutMs > 0 ? performance.now() + deliveryTimeoutMs : Number.POSITIVE_INFINITY;
+    if (deliveryTimeoutMs <= 0) return Number.POSITIVE_INFINITY;
+    if (turnStartedAt === undefined) {
+      // Monotonic, so a wall-clock jump moves no deadline.
+      turnStartedAt = performance.now();
+      queueMicrotask(clearTurnClock);
+    }
+    return turnStartedAt + deliveryTimeoutMs;
   }
 
   // Decrement before the callers resume, so senders resuming together on one response find no
@@ -126,10 +161,6 @@ export function createRecordAccumulator({
   }
 
   const dispatchRequest = tracksInFlight ? countedDispatch : dispatch;
-
-  function untrack(entry: PendingSend): void {
-    if (entry.trackedDeadline) deliveryDeadlines.untrack(entry.trackedDeadline);
-  }
 
   /**
    * Dispatches one request under `deadline`: once it passes, retries stop and the partition gates
@@ -180,7 +211,7 @@ export function createRecordAccumulator({
     let deadline = Number.POSITIVE_INFINITY;
     for (const entry of group) {
       bytes += entry.call.bytes;
-      deadline = Math.min(deadline, entry.deadlineAt);
+      deadline = Math.min(deadline, entry.at);
     }
 
     try {
@@ -191,7 +222,7 @@ export function createRecordAccumulator({
           topicMessages:
             group.length === 1
               ? call.topicMessages
-              : mergeTopicMessages(group.flatMap((entry) => entry.call.topicMessages)),
+              : mergeTopicMessageLists(group.map((entry) => entry.call.topicMessages)),
           acks: call.acks,
           timeout: call.timeout,
           compression: call.compression,
@@ -207,7 +238,7 @@ export function createRecordAccumulator({
         else metadataByTopic.set(item.topicName, [item]);
       }
       for (const entry of group) {
-        untrack(entry);
+        deliveryDeadlines.untrack(entry);
         const { topicMessages } = entry.call;
         const only = topicMessages[0];
         if (topicMessages.length === 1 && only) {
@@ -219,7 +250,7 @@ export function createRecordAccumulator({
       }
     } catch (error) {
       for (const entry of group) {
-        untrack(entry);
+        deliveryDeadlines.untrack(entry);
         entry.reject(error);
       }
     }
@@ -231,7 +262,11 @@ export function createRecordAccumulator({
    * only has to cut a *combined* batch back down - "send what fits, keep the rest for the next
    * request" - never split a single entry.
    */
-  function chunkByRequestSize(entries: readonly PendingSend[]): PendingSend[][] {
+  function chunkByRequestSize(entries: readonly PendingSend[]): (readonly PendingSend[])[] {
+    let totalBytes = 0;
+    for (const entry of entries) totalBytes += entry.call.bytes;
+    if (totalBytes <= maxRequestSize) return [entries];
+
     const chunks: PendingSend[][] = [];
     let current: PendingSend[] = [];
     let currentBytes = 0;
@@ -316,25 +351,37 @@ export function createRecordAccumulator({
     return pendingBytes >= maxRequestSize;
   }
 
-  async function sendGrouped(entries: readonly PendingSend[]): Promise<void> {
-    const groups = new Map<string, PendingSend[]>();
+  /** Groups `entries` by request settings, in first-seen order, keeping each group's calls in order. */
+  function groupByRequestSettings(entries: readonly PendingSend[]): PendingSend[][] {
+    const groups: PendingSend[][] = [];
     for (const entry of entries) {
-      const key = groupKey(entry.call);
-      const group = groups.get(key);
+      // A flush mostly holds one or two sets of settings, so a scan beats building a key per call.
+      let group: PendingSend[] | undefined;
+      for (const candidate of groups) {
+        const [first] = candidate;
+        if (first && hasSameRequestSettings(first.call, entry.call)) {
+          group = candidate;
+          break;
+        }
+      }
       if (group) {
         group.push(entry);
       } else {
-        groups.set(key, [entry]);
+        groups.push([entry]);
       }
     }
+    return groups;
+  }
 
+  async function sendGrouped(entries: readonly PendingSend[]): Promise<void> {
     // Each caller's tracked deadline already rejects it on time.
-    await Promise.all([...groups.values()].map((group) => sendRequest(group, { rejectAtDeadline: false })));
+    await Promise.all(groupByRequestSettings(entries).map((group) => sendRequest(group, { rejectAtDeadline: false })));
   }
 
   async function doFlush(): Promise<void> {
     clearLingerTimer();
-    const entries = pending.splice(0);
+    const entries = pending;
+    pending = [];
     const flushedBytes = pendingBytes;
     pendingBytes = 0;
     if (entries.length === 0) return;
@@ -384,17 +431,14 @@ export function createRecordAccumulator({
    * Splits the open batch into requests of consecutive calls that share request settings and fit in
    * `maxRequestSize`, so no call is sent ahead of an earlier one.
    */
-  function splitOpenBatch(entries: readonly PendingSend[]): PendingSend[][] {
+  function splitOpenBatch(entries: readonly PendingSend[]): (readonly PendingSend[])[] {
     const runs: PendingSend[][] = [];
-    let runKey: string | undefined;
     for (const entry of entries) {
-      const key = groupKey(entry.call);
       const run = runs.at(-1);
-      if (run && key === runKey) {
+      if (run?.[0] && hasSameRequestSettings(run[0].call, entry.call)) {
         run.push(entry);
       } else {
         runs.push([entry]);
-        runKey = key;
       }
     }
     return runs.flatMap((run) => chunkByRequestSize(run));
@@ -413,10 +457,7 @@ export function createRecordAccumulator({
     const [only] = entries;
     if (entries.length === 1 && only) {
       // The common sequential case: send it exactly as an uncoalesced call.
-      return dispatchUntil(only.call, { deadline: only.deadlineAt, rejectAtDeadline: true }).then(
-        only.resolve,
-        only.reject,
-      );
+      return dispatchUntil(only.call, { deadline: only.at, rejectAtDeadline: true }).then(only.resolve, only.reject);
     }
 
     // All requests start now, in call order, as separate calls would: waiting for one to settle
@@ -436,7 +477,7 @@ export function createRecordAccumulator({
     const now = performance.now();
     const live: PendingSend[] = [];
     for (const entry of entries) {
-      if (entry.deadlineAt > now) {
+      if (entry.at > now) {
         live.push(entry);
       } else {
         entry.reject(new KafkaDeliveryTimeoutError(deliveryTimeoutMs));
@@ -467,7 +508,7 @@ export function createRecordAccumulator({
     const entries = openBatch;
 
     return new Promise<RecordMetadata[]>((resolve, reject) => {
-      entries.push({ call, deadlineAt: deadline, resolve, reject });
+      entries.push(new PendingSend(call, deadline, resolve, reject));
     });
   }
 
@@ -481,8 +522,8 @@ export function createRecordAccumulator({
     }
 
     return new Promise<RecordMetadata[]>((resolve, reject) => {
-      const trackedDeadline = Number.isFinite(deadline) ? deliveryDeadlines.track(deadline, reject) : undefined;
-      const entry = { call, deadlineAt: deadline, trackedDeadline, resolve, reject };
+      const entry = new PendingSend(call, deadline, resolve, reject);
+      if (Number.isFinite(deadline)) deliveryDeadlines.trackDeadline(entry);
       if (canAdmit(call.bytes)) {
         reservedBytes += call.bytes;
         enqueue(entry);
@@ -491,7 +532,7 @@ export function createRecordAccumulator({
       void waitForBuffer(call.bytes, call.timeout).then(
         () => enqueue(entry),
         (error: unknown) => {
-          untrack(entry);
+          deliveryDeadlines.untrack(entry);
           // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- forward the wait failure
           reject(error);
         },

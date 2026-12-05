@@ -67,6 +67,16 @@ export class DeliveryDeadlines {
    */
   track(at: number, onExpire?: (error: Error) => void): DeliveryDeadline {
     const deadline = new DeliveryDeadline(at, onExpire);
+    this.trackDeadline(deadline);
+    return deadline;
+  }
+
+  /**
+   * Tracks a deadline the caller built, such as a subclass that also holds its send, so tracking
+   * allocates nothing more. It must not be tracked already.
+   */
+  trackDeadline(deadline: DeliveryDeadline): void {
+    const { at } = deadline;
     // An ordered list ends with its latest deadline.
     this.#isInDeadlineOrder = this.#tail === undefined || (this.#isInDeadlineOrder && at >= this.#tail.at);
     if (this.#tail) {
@@ -82,7 +92,6 @@ export class DeliveryDeadlines {
     } else if (this.#head === deadline) {
       this.#timer?.ref();
     }
-    return deadline;
   }
 
   /** Stops tracking the deadline of a settled send. Does nothing once it expired or was untracked. */

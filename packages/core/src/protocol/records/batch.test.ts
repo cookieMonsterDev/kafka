@@ -60,6 +60,27 @@ describe('protocol/records/batch', () => {
     expect(decoded.records.map((r) => r.byteSize)).toEqual(records.map((r) => r.size() - 1));
   });
 
+  it('round-trips headers that repeat their keys on every record', async () => {
+    const records = Array.from({ length: 4 }, (_, index) =>
+      encodeRecord({
+        offsetDelta: index,
+        key: 'k',
+        value: 'v',
+        headers: { 'trace-id': `t${index}`, kind: ['a', 'b'] },
+      }),
+    );
+
+    const encoded = await encodeRecordBatch({ lastOffsetDelta: 3, records });
+    const decoded = await decodeRecordBatch(new Decoder(encoded.buffer));
+
+    expect(decoded.records.map((r) => r.headers)).toEqual(
+      Array.from({ length: 4 }, (_, index) => ({
+        'trace-id': Buffer.from(`t${index}`),
+        kind: [Buffer.from('a'), Buffer.from('b')],
+      })),
+    );
+  });
+
   it('RECORD_BATCH_OVERHEAD_BYTES is the size of an encoded batch with no records', async () => {
     const encoded = await encodeRecordBatch({ records: [] });
     expect(encoded.size()).toBe(RECORD_BATCH_OVERHEAD_BYTES);

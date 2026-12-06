@@ -10,7 +10,13 @@ import { crc32c } from '../crc32c';
 import { Decoder } from '../decoder';
 import { Encoder } from '../encoder';
 import { TIMESTAMP_TYPES } from '../enums/timestamp-types';
-import { decodeRecord, type DecodedRecord, type RecordBatchContext, type RecordTimestampCache } from './record';
+import {
+  createRecordDecodeCache,
+  decodeRecord,
+  type DecodedRecord,
+  type RecordBatchContext,
+  type RecordDecodeCache,
+} from './record';
 import type { RecordSetMetrics } from './record-set-metrics';
 
 /**
@@ -191,9 +197,9 @@ function decodeRecords(
   metrics: RecordSetMetrics | undefined,
 ): DecodedRecord[] {
   const start = decoder.offset;
-  const timestamps = { delta: 0, timestamp: batchContext.firstTimestamp };
+  const cache = createRecordDecodeCache(batchContext.firstTimestamp);
   for (let i = 0; i < length; i++) {
-    records.push(decodeOneRecord(decoder, batchContext, timestamps));
+    records.push(decodeOneRecord(decoder, batchContext, cache));
   }
   if (metrics && length > 0) {
     metrics.bytes += RECORD_BATCH_OVERHEAD_BYTES + decoder.offset - start;
@@ -203,11 +209,7 @@ function decodeRecords(
 }
 
 /** Decodes a length-prefixed record in place, without a per-record buffer view or decoder. */
-function decodeOneRecord(
-  decoder: Decoder,
-  batchContext: RecordBatchContext,
-  timestamps: RecordTimestampCache,
-): DecodedRecord {
+function decodeOneRecord(decoder: Decoder, batchContext: RecordBatchContext, cache: RecordDecodeCache): DecodedRecord {
   const recordLength = decoder.readVarInt();
   const recordEnd = decoder.offset + recordLength;
   if (recordLength < 0 || recordEnd > decoder.buffer.length) {
@@ -215,7 +217,7 @@ function decodeOneRecord(
       `Record length ${recordLength} does not fit the ${decoder.buffer.length - decoder.offset} remaining bytes`,
     );
   }
-  return decodeRecord(decoder, batchContext, recordEnd, timestamps);
+  return decodeRecord(decoder, batchContext, recordEnd, cache);
 }
 
 export interface DecodeRecordBatchOptions {

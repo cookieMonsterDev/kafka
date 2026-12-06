@@ -3,6 +3,7 @@ import { Decoder } from '../decoder';
 import { Encoder } from '../encoder';
 import { TIMESTAMP_TYPES } from '../enums/timestamp-types';
 import {
+  createRecordDecodeCache,
   decodeRecord,
   encodeRecord,
   sizeOfRecordHeaders,
@@ -228,6 +229,138 @@ describe('protocol/records/record', () => {
       expect(first.headers).not.toBe(second.headers);
       first.headers.added = 'x';
       expect(second.headers).toEqual({});
+    });
+  });
+
+  describe('header key reuse within a batch', () => {
+    // Index of the first header key's length varint: after attributes, both deltas, key 'k',
+    // value 'v' and the header count.
+    const FIRST_HEADER_KEY_LENGTH_INDEX = 1 + 1 + 1 + 2 + 2 + 1;
+
+    function encodeBody(headers: RecordHeaders): Buffer {
+      return unwrapRecordBody(encodeRecord({ key: 'k', value: 'v', headers }).buffer);
+    }
+
+    // Decodes consecutive record bodies from one buffer with one shared cache, as a batch does.
+    function decodeHeadersWithSharedCache(bodies: Buffer[]) {
+      const decoder = new Decoder(Buffer.concat(bodies));
+      const cache = createRecordDecodeCache(0n);
+      let recordEnd = 0;
+      return bodies.map((body) => {
+        recordEnd += body.length;
+        return decodeRecord(decoder, baseBatchContext(), recordEnd, cache).headers;
+      });
+    }
+
+    function toBuffers(headers: RecordHeaders): Record<string, HeaderValue | HeaderValue[]> {
+      const toBuffer = (value: HeaderValue) => (value === null ? null : Buffer.from(value));
+      return Object.fromEntries(
+        Object.entries(headers).map(([key, value]) => [
+          key,
+          Array.isArray(value) ? value.map(toBuffer) : toBuffer(value),
+        ]),
+      );
+    }
+
+    const longKey = 'k'.repeat(40); // longer than the cached key size
+    const manyHeaders = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`key-${index}`, String(index)]));
+    // Enough different keys at one position to stop probing for the rest of the batch.
+    const changingKeys = Array.from({ length: 20 }, (_, index) => ({ [`key-${String(index).padStart(2, '0')}`]: 'v' }));
+
+    const batches: [string, RecordHeaders[]][] = [
+      [
+        'repeated keys with each record its own values',
+        [
+          { 'trace-id': 't0', source: 'a' },
+          { 'trace-id': 't1', source: 'b' },
+          { 'trace-id': 't2', source: 'c' },
+        ],
+      ],
+      ['different keys of equal length at one position', [{ abc: '1' }, { abd: '2' }, { xbc: '3' }, { abc: '4' }]],
+      ['multi-byte UTF-8 keys of equal byte length', [{ ключ: '1' }, { клюк: '2' }, { ключ: '3' }, { '🚀': '4' }]],
+      [
+        'duplicate keys as arrays in wire order',
+        [
+          { h: ['a', 'b'], x: 'c' },
+          { h: ['d', 'e', 'f'], x: 'g' },
+          { x: 'h', h: ['i', 'j'] },
+        ],
+      ],
+      ['null values', [{ h: null }, { h: [null, 'v'] }, { h: 'v', n: null }]],
+      [
+        'keys whose order changes between records',
+        [
+          { a: '1', b: '2' },
+          { b: '3', a: '4' },
+          { a: '5', b: '6' },
+        ],
+      ],
+      [
+        'long keys and keys past the cached positions',
+        [
+          { [longKey]: '1', ...manyHeaders },
+          { [longKey]: '2', ...manyHeaders },
+          { ...manyHeaders, [longKey]: '3' },
+        ],
+      ],
+      ['keys after probing stops', [...changingKeys, { 'key-00': 'again' }, { 'key-00': 'and again' }]],
+    ];
+
+    it.each(batches)('decodes %s', (_, headersPerRecord) => {
+      const decoded = decodeHeadersWithSharedCache(headersPerRecord.map(encodeBody));
+
+      // Entries keep insertion order, so this also checks the decoded key order.
+      expect(decoded.map((headers) => Object.entries(headers))).toEqual(
+        headersPerRecord.map((headers) => Object.entries(toBuffers(headers))),
+      );
+    });
+
+    it('decodes a null key as the string "null" and keeps reusing cached keys', () => {
+      const nullKey = new Encoder()
+        .writeInt8(0)
+        .writeVarLong(0n)
+        .writeVarInt(0)
+        .writeVarIntBytes('k')
+        .writeVarIntBytes('v')
+        .writeVarInt(1)
+        .writeVarInt(-1)
+        .writeVarIntBytes('x').buffer;
+
+      const decoded = decodeHeadersWithSharedCache([encodeBody({ h: '1' }), nullKey, encodeBody({ h: '2' })]);
+
+      expect(decoded).toEqual([{ h: Buffer.from('1') }, { null: Buffer.from('x') }, { h: Buffer.from('2') }]);
+    });
+
+    it('throws when a header key runs past the record into the next one', () => {
+      const first = encodeBody({ h: 'hv' });
+      const corrupted = Buffer.concat([first, encodeBody({ h: 'hv' })]);
+      corrupted[FIRST_HEADER_KEY_LENGTH_INDEX] = 0x14; // zigzag 10, longer than the rest of the record
+
+      expect(() =>
+        decodeRecord(new Decoder(corrupted), baseBatchContext(), first.length, createRecordDecodeCache(0n)),
+      ).toThrow(RangeError);
+    });
+
+    it('throws when a header key runs past the end of the buffer', () => {
+      const truncated = Buffer.from(encodeBody({ h: 'hv' }));
+      truncated[FIRST_HEADER_KEY_LENGTH_INDEX] = 0x28; // zigzag 20
+
+      expect(() =>
+        decodeRecord(new Decoder(truncated), baseBatchContext(), truncated.length, createRecordDecodeCache(0n)),
+      ).toThrow(RangeError);
+    });
+
+    it('gives every record its own headers object and arrays', () => {
+      const [first, second] = decodeHeadersWithSharedCache([
+        encodeBody({ h: ['a', 'b'] }),
+        encodeBody({ h: ['a', 'b'] }),
+      ]);
+      if (first === undefined || second === undefined) throw new Error('expected two records');
+
+      (first.h as HeaderValue[]).push('c');
+      first.added = 'x';
+
+      expect(second).toEqual({ h: [Buffer.from('a'), Buffer.from('b')] });
     });
   });
 

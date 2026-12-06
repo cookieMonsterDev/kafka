@@ -4,7 +4,7 @@ import { COMPRESSION_TYPES } from '../compression/index';
 import { Decoder } from '../decoder';
 import { Encoder } from '../encoder';
 import { TIMESTAMP_TYPES } from '../enums/timestamp-types';
-import { decodeRecordBatch, encodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES } from './batch';
+import { decodeRecordBatch, encodeRecordBatch, prepareRecordBatch, RECORD_BATCH_OVERHEAD_BYTES } from './batch';
 import { encodeRecord } from './record';
 
 // One gzip-compressed record batch.
@@ -171,6 +171,40 @@ describe('protocol/records/batch', () => {
     });
 
     expect(inplace.buffer).toEqual(copied.buffer);
+  });
+
+  it.each([
+    ['uncompressed', COMPRESSION_TYPES.None],
+    ['GZIP', COMPRESSION_TYPES.GZIP],
+  ])('prepareRecordBatch writes a %s batch in place, matching encodeRecordBatch', async (_label, compression) => {
+    const options = {
+      compression,
+      firstTimestamp: 1_500_000_000_000,
+      maxTimestamp: 1_500_000_000_100,
+      lastOffsetDelta: 1,
+      producerId: 7n,
+      producerEpoch: 1,
+      firstSequence: 3,
+      transactional: true,
+    };
+    const records = [
+      encodeRecord({ offsetDelta: 0, key: 'k0', value: 'v0'.repeat(50) }),
+      encodeRecord({ offsetDelta: 1, key: 'k1', value: 'v1'.repeat(50) }),
+    ];
+    const recordsBytes = records.reduce((size, record) => size + record.size(), 0);
+
+    const expected = await encodeRecordBatch({ ...options, records });
+    const prepared = await prepareRecordBatch({
+      ...options,
+      recordCount: records.length,
+      recordsBytes,
+      writeRecords: (encoder) => void encoder.writeEncoderArray(records),
+    });
+    const target = new Encoder().writeInt32(42);
+    prepared.write(target);
+
+    expect(prepared.size).toBe(expected.size());
+    expect(target.buffer.subarray(4)).toEqual(expected.buffer);
   });
 
   it('compressionLevel threads through to the codec: gzip level 1 vs 9 change the encoded size', async () => {

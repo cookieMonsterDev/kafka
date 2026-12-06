@@ -101,19 +101,18 @@ function createConsumer(options: AdapterOptions): BenchConsumer {
         return;
       }
 
+      // Returns a promise only when a commit is due, so no other record allocates one.
+      const eachMessage = ({ partition, message }: EachMessagePayload): Promise<void> | undefined => {
+        consume.onMessage(message.value);
+        if (committer === null) {
+          return undefined;
+        }
+        committer.seen(partition, message);
+        return committer.delivered(1) ?? undefined;
+      };
       await consumer.run({
         autoCommit,
-        eachMessage: async ({ partition, message }: EachMessagePayload) => {
-          consume.onMessage(message.value);
-          if (committer === null) {
-            return;
-          }
-          committer.seen(partition, message);
-          const commit = committer.delivered(1);
-          if (commit !== null) {
-            await commit;
-          }
-        },
+        eachMessage: options.usesAsyncHandler ? async (payload) => eachMessage(payload) : eachMessage,
       });
     },
     async disconnect() {
@@ -133,7 +132,7 @@ export const adapter: ClientAdapter = {
       : undefined,
   // Every WireSettings field maps to a kafka-core option, so nothing is missing under either profile.
   // `checkCrcs` stays at its default (true) except in the CRC32C A/B series; the other adapters declare that
-  // they skip the check.
+  // they skip the check. `usesAsyncHandler` only changes the handler shape of the async handler control series.
   capabilityGaps: () => [],
   createProducer,
   createConsumer,

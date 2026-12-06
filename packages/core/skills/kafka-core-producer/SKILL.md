@@ -74,7 +74,9 @@ Defaults: `acks: -1` (all in-sync replicas), `lingerMs: 5`, `batchSize: 16384`,
 `maxInFlightRequests: 5`, `idempotent: false`. Consecutive `send()` calls within `lingerMs` share
 one Produce request. `lingerMs: 0` adds no delay, but `send()` calls made in the same event-loop
 turn (before the first `await`) still share one request and its outcome; an awaited `send()` goes
-alone. For high volume, spread the preset:
+alone. While a request is in flight, `lingerMs: 0` calls from separate callbacks (such as one
+`send()` per HTTP request) also share the next request, in call order, except inside a
+transaction; `mergeWhileInFlight: false` turns that off. For high volume, spread the preset:
 
 ```ts
 import { throughputPreset } from '@cookiemonsterdev/kafka-core';

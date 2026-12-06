@@ -51,7 +51,8 @@ See [Compatibility](../../reference/compatibility/) and
 
 `lingerMs: 5` (the constructor default) waits briefly so consecutive `send()`
 calls can share a Produce request. `lingerMs: 0` adds no delay, but calls made
-in the same event-loop turn still share a request; see
+in the same event-loop turn, and calls from separate callbacks while a request
+is in flight, still share a request; see
 [Producer API](../../reference/producer/#linger-0-and-same-turn-sends). `flush()` still drains linger-buffered records.
 
 Prefer **GZIP** or **ZSTD** for compression: both use Node’s zlib threadpool
@@ -108,7 +109,8 @@ better fit than a high default when only some traffic is worth the extra CPU.
 
 `eachBatch` plus `partitionsConsumedConcurrently` is the heavy-load consume API.
 `eachMessage` is the usual per-record path; under load it pays more per-record
-await cost. The run default for `partitionsConsumedConcurrently` remains `1`
+await cost. A synchronous `eachMessage` handler avoids that cost for messages it
+does not need to wait on. The run default for `partitionsConsumedConcurrently` remains `1`
 (ordering). The preset raises it to `4`.
 
 ### Fetch sessions

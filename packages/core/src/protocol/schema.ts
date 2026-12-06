@@ -109,7 +109,7 @@ export const compactNullableBytes: FieldCodec<Buffer | null> = codec(
 
 /**
  * A `bytes` field that takes ownership of an `Encoder`: its bytes are copied in, then it is
- * released to the buffer pool. For one-shot child encoders such as Produce record batches.
+ * released to the buffer pool. For one-shot child encoders such as Produce v0-v2 message sets.
  */
 export const ownedEncoderBytes: FieldCodec<Encoder> = codec(
   (e, v) => {
@@ -118,13 +118,46 @@ export const ownedEncoderBytes: FieldCodec<Encoder> = codec(
   },
   (d) => new Encoder().writeBuffer(bytes.read(d)),
 );
-/** Compact (KIP-482) form of {@link ownedEncoderBytes}. */
-export const compactOwnedEncoderBytes: FieldCodec<Encoder> = codec(
+
+/**
+ * Bytes of a known size that their owner writes straight into the target encoder, so they need
+ * no buffer of their own. A Produce record batch is written this way into its request frame.
+ */
+export interface SizedBytes {
+  /** Exact number of bytes `write` appends. */
+  size: number;
+  write(encoder: Encoder): void;
+}
+
+function writeSizedBytes(encoder: Encoder, value: SizedBytes): void {
+  const start = encoder.size();
+  value.write(encoder);
+  const written = encoder.size() - start;
+  // The length prefix is already on the wire, so a size mismatch would corrupt the request.
+  if (written !== value.size) {
+    throw new Error(`Invariant violated: wrote ${written} bytes for a ${value.size}-byte field`);
+  }
+}
+
+function bufferSizedBytes(buffer: Buffer): SizedBytes {
+  return { size: buffer.length, write: (encoder) => void encoder.writeBuffer(buffer) };
+}
+
+/** A `bytes` field written in place by a {@link SizedBytes} writer. */
+export const sizedBytes: FieldCodec<SizedBytes> = codec(
   (e, v) => {
-    e.writeUVarIntBytes(v.buffer);
-    v.release();
+    e.writeInt32(v.size);
+    writeSizedBytes(e, v);
   },
-  (d) => new Encoder().writeBuffer(compactBytes.read(d)),
+  (d) => bufferSizedBytes(bytes.read(d)),
+);
+/** Compact (KIP-482) form of {@link sizedBytes}. */
+export const compactSizedBytes: FieldCodec<SizedBytes> = codec(
+  (e, v) => {
+    e.writeUVarInt(v.size + 1);
+    writeSizedBytes(e, v);
+  },
+  (d) => bufferSizedBytes(compactBytes.read(d)),
 );
 
 /**

@@ -11,10 +11,15 @@ describe('protocol/buffer-pool', () => {
     expect(bufferPoolStats()).toEqual({ acquireCount: 1, allocCount: 1, releaseCount: 0 });
   });
 
-  it('reuses a released buffer of the same size instead of allocating again', () => {
-    const first = acquireBuffer(512);
+  // 512 KiB is the frame size of a full Produce request; 1 MiB is the largest pooled size.
+  it.each([
+    ['512 B', 512],
+    ['512 KiB', 1 << 19],
+    ['1 MiB', 1 << 20],
+  ])('reuses a released %s buffer instead of allocating again', (_label, size) => {
+    const first = acquireBuffer(size);
     releaseBuffer(first);
-    const second = acquireBuffer(512);
+    const second = acquireBuffer(size);
 
     expect(second).toBe(first);
     expect(bufferPoolStats()).toEqual({ acquireCount: 2, allocCount: 1, releaseCount: 1 });
@@ -29,32 +34,34 @@ describe('protocol/buffer-pool', () => {
   });
 
   it('does not pool buffers larger than the max pooled size', () => {
-    const huge = acquireBuffer(1 << 20);
+    const huge = acquireBuffer(1 << 21);
     releaseBuffer(huge);
-    acquireBuffer(1 << 20);
+    acquireBuffer(1 << 21);
 
     expect(bufferPoolStats()).toEqual({ acquireCount: 2, allocCount: 2, releaseCount: 1 });
   });
 
-  it('caps how many buffers a single size class retains', () => {
-    const size = 256;
+  it.each([
+    ['256 B', 256, 32, 16],
+    ['256 KiB', 1 << 18, 16, 16],
+    ['512 KiB', 1 << 19, 8, 4],
+    ['1 MiB', 1 << 20, 8, 4],
+  ])('caps how many free %s buffers the pool retains', (_label, size, count, kept) => {
     const released: Buffer[] = [];
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < count; i++) {
       released.push(acquireBuffer(size));
     }
     for (const buffer of released) {
       releaseBuffer(buffer);
     }
 
-    // Only MAX_FREE_PER_BUCKET (16) of the 32 released buffers can have been kept, so half of
-    // the next 32 acquisitions must fall back to a fresh allocation.
-    for (let i = 0; i < 32; i++) {
+    // Only `kept` of the released buffers can have been retained, so the rest of the next
+    // `count` acquisitions must fall back to a fresh allocation.
+    for (let i = 0; i < count; i++) {
       acquireBuffer(size);
     }
 
-    const stats = bufferPoolStats();
-    expect(stats.acquireCount).toBe(64);
-    expect(stats.allocCount).toBe(32 + 16);
+    expect(bufferPoolStats().allocCount).toBe(count + (count - kept));
   });
 
   it('ignores a zero-length buffer on release', () => {

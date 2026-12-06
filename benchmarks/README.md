@@ -19,7 +19,9 @@ cell has the same glibc and allocator.
 
 This is a standalone project, not a member of the repository's pnpm workspace. Its dependencies are installed
 only inside the Docker images; the runner on the host uses nothing but Node.js built-ins. It does not replace
-`packages/core/bench/`, which measures kafka-core internals without a broker.
+`packages/core/bench/`, which measures kafka-core internals without a real broker. Its `produce-fake-broker` bench
+runs the produce scenarios' call shapes against a fake broker in seconds, a quick check of a producer change before a
+session ([how to run it](../packages/core/README.md#tests)).
 
 Results are valid as ratios on the machine that produced them, not as absolute numbers for other hardware.
 
@@ -43,13 +45,14 @@ pnpm benchmarks:run --tier smoke               # harness check in minutes; never
 pnpm benchmarks:run --tier standard            # the headline comparison, 1 KiB values with headers
 pnpm benchmarks:run --tier full                # every scenario; expect hours
 pnpm benchmarks:run --tier full --scenarios C1,C2,C3 --clients kafka-core,platformatic --crc-ab   # CRC32C A/B
+pnpm benchmarks:run --tier full --scenarios C1,C3,C4 --clients kafka-core --async-handler    # async handler control
 pnpm benchmarks:report                         # re-aggregate the latest session
 pnpm benchmarks:publish                        # copy a session to results/published/ if it passes the guards
 ```
 
 Or from `benchmarks/`: `node runner/cli.ts <command>`. `node runner/cli.ts --help` lists every flag, for example
-`--clients`, `--runtimes`, `--scenarios`, `--repetitions`, `--seed`, `--count-scale`, `--aa`, `--crc-ab` and
-`--core-ref`. Every run uses 1 KiB values; `--payload medium` is still accepted so older commands keep working, and
+`--clients`, `--runtimes`, `--scenarios`, `--repetitions`, `--seed`, `--count-scale`, `--aa`, `--crc-ab`,
+`--async-handler` and `--core-ref`. Every run uses 1 KiB values; `--payload medium` is still accepted so older commands keep working, and
 `--payload small` fails because the 100 B workload was retired.
 
 `--core-ref <ref>` builds kafka-core from another ref, and `--core-ref WORKTREE` from the current checkout,
@@ -192,6 +195,15 @@ C3 runs only in the full tier, so the A/B command above uses it. The docs page s
 (see [Docs page](#docs-page)). `publish` refuses A/B sessions; publish the cross-client comparison from a session
 without `--crc-ab`.
 
+### Async handler control
+
+The kafka-core adapter's `eachMessage` handler is synchronous and returns a promise only when a commit is due.
+Earlier sessions used an `async` handler, because kafka-core's type required one, which creates a promise for every
+record. `--async-handler` adds the series `kafka-core#async-handler`, which wraps the same handler in
+`async`, to C1, C3 and C4 under every selected profile. Use it to tell how much of a difference against an earlier
+session comes from the handler shape. The report compares it with the `kafka-core` series like any other series.
+`publish` refuses these sessions.
+
 ### Comparison rule
 
 Repetitions run in fresh containers and are interleaved: each round runs every cell once, in an order shuffled
@@ -224,7 +236,9 @@ puts it ahead of every other client there, and otherwise says there is no clear 
    verifies record-batch CRCs on consume by default, so the other clients' consume and E1 results carry a CRC
    footnote, and the [CRC32C A/B test](#crc32c-verification-ab) measures that cost.
 4. Adapters are thin and symmetric: the same payload bytes, `Buffer` keys and values, no serializers, logging off,
-   the same call shape, and the same commit policy.
+   the same call shape, and the same commit policy. Each handler takes the cheapest form its library's API accepts:
+   Platformatic's stream listener is synchronous, kafka-core's `eachMessage` returns a promise only when a commit is
+   due, and the kafkajs and Confluent APIs require a promise for every message.
 5. Every run is verified: broker end offsets must equal what was produced; consumed count and bytes must equal
    what was seeded. A mismatch fails the run.
 6. Consume topics are seeded by Kafka's own `kafka-producer-perf-test.sh` inside the broker container, so no

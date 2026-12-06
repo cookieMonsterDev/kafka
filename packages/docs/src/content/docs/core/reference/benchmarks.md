@@ -23,16 +23,16 @@ These head-to-head results compare the median of each client’s normalized runs
 
 This draft session used run-to-run variability to screen differences. The A/A noise floor was uncalibrated.
 
-| Metric                             | Node.js 24             | Node.js 26             | Bun                       |
-| ---------------------------------- | ---------------------- | ---------------------- | ------------------------- |
-| Batched send (100 records)         | Inconclusive           | Inconclusive           | Inconclusive              |
-| Consume (per message)              | Inconclusive           | Inconclusive           | Inconclusive              |
-| Consume (batch)                    | Inconclusive           | Inconclusive           | Platformatic 12.3% higher |
-| Consume (per message with gzip)    | Inconclusive           | kafka-core 6.1% higher | Inconclusive              |
-| End-to-end latency, p99            | Inconclusive           | Inconclusive           | Inconclusive              |
-| Peak memory, batched send          | kafka-core 57.8% lower | kafka-core 35.6% lower | Inconclusive              |
-| Peak memory, consume (per message) | kafka-core 24.8% lower | Inconclusive           | Inconclusive              |
-| Peak memory, consume (batch)       | kafka-core 11.9% lower | Inconclusive           | Inconclusive              |
+| Metric                             | Node.js 24             | Node.js 26              | Bun                     |
+| ---------------------------------- | ---------------------- | ----------------------- | ----------------------- |
+| Batched send (100 records)         | Inconclusive           | Inconclusive            | Inconclusive            |
+| Consume (per message)              | Inconclusive           | Inconclusive            | Inconclusive            |
+| Consume (batch)                    | Inconclusive           | Inconclusive            | Inconclusive            |
+| Consume (per message with gzip)    | Inconclusive           | kafka-core 12.2% higher | kafka-core 60.9% higher |
+| End-to-end latency, p99            | Inconclusive           | Inconclusive            | Inconclusive            |
+| Peak memory, batched send          | kafka-core 58.4% lower | kafka-core 43.6% lower  | Inconclusive            |
+| Peak memory, consume (per message) | Inconclusive           | Inconclusive            | Inconclusive            |
+| Peak memory, consume (batch)       | kafka-core 12.2% lower | kafka-core 23.3% lower  | Inconclusive            |
 
 Kafka-core supports [share groups](../../guides/share-consumers/) and powers two tools in the same project. Use the [Kafka CLI](../../../cli/start/introduction/) for administration from the terminal and [Kafka Studio](../../../studio/start/introduction/) to inspect topics, messages and consumer groups in a local web UI.
 
@@ -85,15 +85,15 @@ Full-tier consume runs replay the seeded topic using a fresh consumer group for 
 
 | Scenario                  | 1 KiB measured records | 1 KiB warm-up | 1 KiB measured time |
 | ------------------------- | ---------------------- | ------------- | ------------------- |
-| P1 `produce-single`       | 120,000                | 5,000         | 8.2–12.6 s          |
-| P2 `produce-batch`        | 1,200,000              | 60,000        | 1.9–10.7 s          |
-| P3 `produce-throughput`   | 350,000                | 17,500        | 0.6–16.8 s          |
+| P1 `produce-single`       | 120,000                | 5,000         | 8.0–12.6 s          |
+| P2 `produce-batch`        | 1,200,000              | 60,000        | 1.8–10.7 s          |
+| P3 `produce-throughput`   | 350,000                | 17,500        | 0.5–16.8 s          |
 | P4 `produce-gzip`         | 250,000                | 12,500        | 2.1–16.0 s          |
-| P5 `produce-idempotent`   | 350,000                | 17,500        | 0.6–31.4 s          |
+| P5 `produce-idempotent`   | 350,000                | 17,500        | 0.5–31.4 s          |
 | C1 `consume-each-message` | 12,150,000             | 450,000       | 5.4–18.2 s          |
-| C2 `consume-each-batch`   | 12,150,000             | 450,000       | 5.0–9.6 s           |
-| C3 `consume-gzip`         | 12,150,000             | 450,000       | 21.0–68.1 s         |
-| C4 `consume-commit`       | 12,150,000             | 450,000       | 6.6–20.4 s          |
+| C2 `consume-each-batch`   | 12,150,000             | 450,000       | 4.9–9.6 s           |
+| C3 `consume-gzip`         | 12,150,000             | 450,000       | 18.4–68.1 s         |
+| C4 `consume-commit`       | 12,150,000             | 450,000       | 5.8–20.4 s          |
 | E1 `e2e-latency`          | 5,000/s for 15 s       | 5,000         | —                   |
 | L1 `startup`              | 1                      | 0             | —                   |
 
@@ -124,18 +124,18 @@ The normalized profile requests these wire settings. Each adapter applies the se
 
 Every container runs on one Docker VM, each pinned to its own CPUs. Scenarios, fairness rules and the option mapping of each client are in the [benchmarks README](https://github.com/cookieMonsterDev/kafka/blob/develop/benchmarks/README.md).
 
-| Setting          | 1 KiB                                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| Session          | `20261129091752-f6ec1264a779`, full tier, count scale 1                                                 |
-| Date             | 2026-11-29                                                                                              |
-| Repetitions      | 5, interleaved                                                                                          |
-| Run verification | 635 of 650 scheduled runs passed, 15 failed                                                             |
-| Clients          | kafka-core 2.9.0 (`f6ec1264a779`), Platformatic 2.20.0, KafkaJS 2.2.4 and Confluent 1.11.0              |
-| Runtimes         | Node.js 24.22.3, Node.js 26.13.1 and Bun 1.4.5                                                          |
-| Host             | Apple M5, 10 CPUs, 32 GiB, darwin 27.2.0 arm64                                                          |
-| Docker VM        | Docker 29.9.2, 6 vCPUs, 9.7 GiB                                                                         |
-| Broker           | `apache/kafka:4.4.0`, one KRaft node; 3 vCPUs (cpuset `0-2`), 5 GiB memory, 2 GiB heap, 2 GiB tmpfs log |
-| Client container | 2 vCPUs (cpuset `3-4`), 2 GiB memory, swap off; a fresh container per run                               |
+| Setting          | 1 KiB                                                                                                      |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| Session          | `20261129091752-f6ec1264a779`, full tier, count scale 1; kafka-core from `20261206084013-eb51cc9bb81d`     |
+| Date             | 2026-11-29; kafka-core: 2026-12-06                                                                         |
+| Repetitions      | 5, interleaved                                                                                             |
+| Run verification | 635 of 650 scheduled runs passed, 15 failed; kafka-core: 195 of 195 scheduled runs passed, 0 failed        |
+| Clients          | kafka-core 2.10.1 (`eb51cc9bb81d`), Platformatic 2.20.0, KafkaJS 2.2.4 and Confluent 1.11.0                |
+| Runtimes         | Node.js 24.22.3, Node.js 26.13.1 and Bun 1.4.5; kafka-core: Node.js 24.23.0, Node.js 26.14.0 and Bun 1.4.5 |
+| Host             | Apple M5, 10 CPUs, 32 GiB, darwin 27.2.0 arm64                                                             |
+| Docker VM        | Docker 29.9.2, 6 vCPUs, 9.7 GiB                                                                            |
+| Broker           | `apache/kafka:4.4.0`, one KRaft node; 3 vCPUs (cpuset `0-2`), 5 GiB memory, 2 GiB heap, 2 GiB tmpfs log    |
+| Client container | 2 vCPUs (cpuset `3-4`), 2 GiB memory, swap off; a fresh container per run                                  |
 
 ## Produce
 
@@ -165,7 +165,7 @@ Each call awaits `send()` of 100 records with acks 1. This is the fairest produc
   "series": [
     {
       "name": "kafka-core",
-      "data": [539562, 558145, 618064]
+      "data": [555611, 589601, 667795]
     },
     {
       "name": "Platformatic",
@@ -185,22 +185,22 @@ Each call awaits `send()` of 100 records with acks 1. This is the fairest produc
     "title": {
       "text": "records per second"
     },
-    "max": 850000
+    "max": 900000
   }
 }
 ```
 
 | Runtime    | Client       | Median (records/s) | Min–max         |
 | ---------- | ------------ | ------------------ | --------------- |
-| Node.js 24 | kafka-core   | 539,562            | 526,048–554,974 |
+| Node.js 24 | kafka-core   | 555,611            | 460,287–593,976 |
 | Node.js 24 | Platformatic | 523,408            | 476,376–551,121 |
 | Node.js 24 | KafkaJS      | 112,351            | 107,566–117,055 |
 | Node.js 24 | Confluent    | 141,905            | 139,079–144,250 |
-| Node.js 26 | kafka-core   | 558,145            | 473,899–572,253 |
+| Node.js 26 | kafka-core   | 589,601            | 512,679–611,842 |
 | Node.js 26 | Platformatic | 524,281            | 499,118–538,611 |
 | Node.js 26 | KafkaJS      | 112,463            | 111,441–112,994 |
 | Node.js 26 | Confluent    | not supported      | —               |
-| Bun        | kafka-core   | 618,064            | 598,407–650,176 |
+| Bun        | kafka-core   | 667,795            | 576,431–689,928 |
 | Bun        | Platformatic | 549,469            | 447,466–608,420 |
 | Bun        | KafkaJS      | 138,253            | 130,017–143,971 |
 | Bun        | Confluent    | not supported      | —               |
@@ -231,7 +231,7 @@ Each call awaits `send()` of one record with acks 1 and no linger, so every reco
   "series": [
     {
       "name": "kafka-core",
-      "data": [14310, 14459, 14638]
+      "data": [13902, 14299, 14913]
     },
     {
       "name": "Platformatic",
@@ -258,15 +258,15 @@ Each call awaits `send()` of one record with acks 1 and no linger, so every reco
 
 | Runtime    | Client       | Median (records/s) | Min–max       |
 | ---------- | ------------ | ------------------ | ------------- |
-| Node.js 24 | kafka-core   | 14,310             | 14,243–14,788 |
+| Node.js 24 | kafka-core   | 13,902             | 13,384–14,609 |
 | Node.js 24 | Platformatic | 14,697             | 14,415–14,841 |
 | Node.js 24 | KafkaJS      | 11,454             | 10,928–12,302 |
 | Node.js 24 | Confluent    | 9,510              | 9,124–9,694   |
-| Node.js 26 | kafka-core   | 14,459             | 13,714–14,799 |
+| Node.js 26 | kafka-core   | 14,299             | 11,437–14,695 |
 | Node.js 26 | Platformatic | 14,085             | 13,254–14,925 |
 | Node.js 26 | KafkaJS      | 12,400             | 11,390–12,524 |
 | Node.js 26 | Confluent    | not supported      | —             |
-| Bun        | kafka-core   | 14,638             | 14,340–14,934 |
+| Bun        | kafka-core   | 14,913             | 13,442–15,115 |
 | Bun        | Platformatic | 14,315             | 14,072–14,960 |
 | Bun        | KafkaJS      | 12,572             | 11,818–12,776 |
 | Bun        | Confluent    | not supported      | —             |
@@ -277,7 +277,7 @@ Up to 256 concurrent single-record `send()` calls with linger 5 ms. This favours
 
 ```chart
 {
-  "description": "Bar chart of concurrent sends with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: no clear highest, Bun: kafka-core (554.2k records/s). The table below lists every value.",
+  "description": "Bar chart of concurrent sends with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: no clear highest, Bun: no clear highest. The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -297,7 +297,7 @@ Up to 256 concurrent single-record `send()` calls with linger 5 ms. This favours
   "series": [
     {
       "name": "kafka-core",
-      "data": [420132, 429646, 554180]
+      "data": [605146, 597255, 692999]
     },
     {
       "name": "Platformatic",
@@ -317,22 +317,22 @@ Up to 256 concurrent single-record `send()` calls with linger 5 ms. This favours
     "title": {
       "text": "records per second"
     },
-    "max": 750000
+    "max": 950000
   }
 }
 ```
 
 | Runtime    | Client       | Median (records/s) | Min–max         |
 | ---------- | ------------ | ------------------ | --------------- |
-| Node.js 24 | kafka-core   | 420,132            | 396,740–436,234 |
+| Node.js 24 | kafka-core   | 605,146            | 594,782–625,525 |
 | Node.js 24 | Platformatic | 409,820            | 364,309–446,580 |
 | Node.js 24 | KafkaJS      | 20,798             | 20,041–21,044   |
 | Node.js 24 | Confluent    | 201,687            | 186,504–215,712 |
-| Node.js 26 | kafka-core   | 429,646            | 367,487–438,888 |
+| Node.js 26 | kafka-core   | 597,255            | 527,040–636,863 |
 | Node.js 26 | Platformatic | 513,008            | 484,504–527,706 |
 | Node.js 26 | KafkaJS      | 21,018             | 20,250–21,378   |
 | Node.js 26 | Confluent    | not supported      | —               |
-| Bun        | kafka-core   | 554,180            | 510,729–562,992 |
+| Bun        | kafka-core   | 692,999            | 527,807–715,165 |
 | Bun        | Platformatic | 492,602            | 474,801–507,374 |
 | Bun        | KafkaJS      | 21,509             | 19,971–22,032   |
 | Bun        | Confluent    | not supported      | —               |
@@ -343,7 +343,7 @@ Concurrent single-record sends with gzip compression.
 
 ```chart
 {
-  "description": "Bar chart of concurrent sends with gzip with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: no clear highest, Bun: no clear highest. The table below lists every value.",
+  "description": "Bar chart of concurrent sends with gzip with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: kafka-core (76.3k records/s), Bun: kafka-core (94.7k records/s). The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -363,7 +363,7 @@ Concurrent single-record sends with gzip compression.
   "series": [
     {
       "name": "kafka-core",
-      "data": [69268, 69876, 84135]
+      "data": [72458, 76271, 94744]
     },
     {
       "name": "Platformatic",
@@ -390,15 +390,15 @@ Concurrent single-record sends with gzip compression.
 
 | Runtime    | Client       | Median (records/s) | Min–max        |
 | ---------- | ------------ | ------------------ | -------------- |
-| Node.js 24 | kafka-core   | 69,268             | 67,751–70,398  |
+| Node.js 24 | kafka-core   | 72,458             | 70,125–73,703  |
 | Node.js 24 | Platformatic | 66,501             | 64,868–67,962  |
 | Node.js 24 | KafkaJS      | 16,109             | 15,635–16,479  |
 | Node.js 24 | Confluent    | 117,286            | 49,038–118,587 |
-| Node.js 26 | kafka-core   | 69,876             | 61,234–71,655  |
+| Node.js 26 | kafka-core   | 76,271             | 72,267–76,483  |
 | Node.js 26 | Platformatic | 65,175             | 63,116–68,365  |
 | Node.js 26 | KafkaJS      | 15,615             | 15,131–16,325  |
 | Node.js 26 | Confluent    | not supported      | —              |
-| Bun        | kafka-core   | 84,135             | 79,149–92,127  |
+| Bun        | kafka-core   | 94,744             | 86,139–95,722  |
 | Bun        | Platformatic | 81,464             | 80,326–82,443  |
 | Bun        | KafkaJS      | 18,168             | 17,083–18,825  |
 | Bun        | Confluent    | not supported      | —              |
@@ -409,7 +409,7 @@ Concurrent single-record sends with idempotence and acks all.
 
 ```chart
 {
-  "description": "Bar chart of idempotent concurrent sends with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: Platformatic (499.0k records/s), Bun: no clear highest. The table below lists every value.",
+  "description": "Bar chart of idempotent concurrent sends with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: no clear highest, Bun: no clear highest. The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -429,7 +429,7 @@ Concurrent single-record sends with idempotence and acks all.
   "series": [
     {
       "name": "kafka-core",
-      "data": [418747, 430187, 543271]
+      "data": [573226, 601026, 669402]
     },
     {
       "name": "Platformatic",
@@ -449,22 +449,22 @@ Concurrent single-record sends with idempotence and acks all.
     "title": {
       "text": "records per second"
     },
-    "max": 750000
+    "max": 900000
   }
 }
 ```
 
 | Runtime    | Client       | Median (records/s) | Min–max         |
 | ---------- | ------------ | ------------------ | --------------- |
-| Node.js 24 | kafka-core   | 418,747            | 353,586–434,243 |
+| Node.js 24 | kafka-core   | 573,226            | 508,320–586,810 |
 | Node.js 24 | Platformatic | 444,344            | 306,730–462,336 |
 | Node.js 24 | KafkaJS      | 11,133             | 11,020–11,314   |
 | Node.js 24 | Confluent    | 206,537            | 194,663–221,714 |
-| Node.js 26 | kafka-core   | 430,187            | 396,240–439,817 |
+| Node.js 26 | kafka-core   | 601,026            | 534,748–612,551 |
 | Node.js 26 | Platformatic | 499,014            | 487,496–513,279 |
 | Node.js 26 | KafkaJS      | 11,809             | 11,290–11,906   |
 | Node.js 26 | Confluent    | not supported      | —               |
-| Bun        | kafka-core   | 543,271            | 501,536–576,225 |
+| Bun        | kafka-core   | 669,402            | 442,489–715,163 |
 | Bun        | Platformatic | 461,885            | 384,641–492,127 |
 | Bun        | KafkaJS      | 11,338             | 11,116–12,242   |
 | Bun        | Confluent    | not supported      | —               |
@@ -497,7 +497,7 @@ Reads preloaded records with a per-record handler and the same fetch settings fo
   "series": [
     {
       "name": "kafka-core",
-      "data": [1847667, 2098685, 1978101]
+      "data": [2079955, 2120686, 2116662]
     },
     {
       "name": "Platformatic",
@@ -524,15 +524,15 @@ Reads preloaded records with a per-record handler and the same fetch settings fo
 
 | Runtime    | Client       | Median (records/s) | Min–max             |
 | ---------- | ------------ | ------------------ | ------------------- |
-| Node.js 24 | kafka-core   | 1,847,667          | 1,804,142–2,005,462 |
+| Node.js 24 | kafka-core   | 2,079,955          | 1,899,597–2,535,561 |
 | Node.js 24 | Platformatic | 2,241,871          | 2,170,175–2,283,206 |
 | Node.js 24 | KafkaJS      | 668,719            | 642,558–695,260     |
 | Node.js 24 | Confluent    | all 5 runs failed  | —                   |
-| Node.js 26 | kafka-core   | 2,098,685          | 2,054,868–2,225,955 |
+| Node.js 26 | kafka-core   | 2,120,686          | 2,019,936–2,306,584 |
 | Node.js 26 | Platformatic | 2,013,270          | 1,683,151–2,280,673 |
 | Node.js 26 | KafkaJS      | 891,012            | 744,842–1,020,111   |
 | Node.js 26 | Confluent    | not supported      | —                   |
-| Bun        | kafka-core   | 1,978,101          | 1,740,716–2,035,200 |
+| Bun        | kafka-core   | 2,116,662          | 2,001,575–2,158,912 |
 | Bun        | Platformatic | 2,090,693          | 1,892,526–2,171,535 |
 | Bun        | KafkaJS      | 883,063            | 838,590–903,402     |
 | Bun        | Confluent    | not supported      | —                   |
@@ -563,7 +563,7 @@ The same read with each library's default settings, including its own auto-commi
   "series": [
     {
       "name": "kafka-core",
-      "data": [1858423, 1989057, 1892847]
+      "data": [2030101, 1993320, 1994072]
     },
     {
       "name": "Platformatic",
@@ -590,15 +590,15 @@ The same read with each library's default settings, including its own auto-commi
 
 | Runtime    | Client       | Median (records/s) | Min–max             |
 | ---------- | ------------ | ------------------ | ------------------- |
-| Node.js 24 | kafka-core   | 1,858,423          | 1,584,030–2,025,096 |
+| Node.js 24 | kafka-core   | 2,030,101          | 1,615,699–2,344,600 |
 | Node.js 24 | Platformatic | 2,161,716          | 1,986,831–2,320,837 |
 | Node.js 24 | KafkaJS      | 607,647            | 594,367–621,799     |
 | Node.js 24 | Confluent    | 113,420            | 112,713–114,922     |
-| Node.js 26 | kafka-core   | 1,989,057          | 1,784,253–2,023,991 |
+| Node.js 26 | kafka-core   | 1,993,320          | 1,794,976–2,268,461 |
 | Node.js 26 | Platformatic | 2,173,413          | 2,020,864–2,242,164 |
 | Node.js 26 | KafkaJS      | 690,242            | 610,356–835,617     |
 | Node.js 26 | Confluent    | not supported      | —                   |
-| Bun        | kafka-core   | 1,892,847          | 1,777,522–1,914,633 |
+| Bun        | kafka-core   | 1,994,072          | 1,861,407–2,073,770 |
 | Bun        | Platformatic | 2,264,484          | 2,159,661–2,302,263 |
 | Bun        | KafkaJS      | 762,896            | 726,814–784,770     |
 | Bun        | Confluent    | not supported      | —                   |
@@ -629,7 +629,7 @@ The same read through each client's batch API. Platformatic has none, so its ada
   "series": [
     {
       "name": "kafka-core",
-      "data": [2406696, 2370126, 2098458]
+      "data": [2489900, 2302188, 2054713]
     },
     {
       "name": "Platformatic",
@@ -656,15 +656,15 @@ The same read through each client's batch API. Platformatic has none, so its ada
 
 | Runtime    | Client       | Median (records/s) | Min–max             |
 | ---------- | ------------ | ------------------ | ------------------- |
-| Node.js 24 | kafka-core   | 2,406,696          | 2,340,410–2,517,474 |
+| Node.js 24 | kafka-core   | 2,489,900          | 1,984,387–2,650,551 |
 | Node.js 24 | Platformatic | 2,399,648          | 2,049,462–2,524,824 |
 | Node.js 24 | KafkaJS      | 1,262,799          | 1,223,787–1,289,577 |
 | Node.js 24 | Confluent    | all 5 runs failed  | —                   |
-| Node.js 26 | kafka-core   | 2,370,126          | 1,927,031–2,499,490 |
+| Node.js 26 | kafka-core   | 2,302,188          | 2,012,185–2,553,591 |
 | Node.js 26 | Platformatic | 2,219,614          | 2,130,311–2,250,976 |
 | Node.js 26 | KafkaJS      | 1,315,674          | 1,297,558–1,369,050 |
 | Node.js 26 | Confluent    | not supported      | —                   |
-| Bun        | kafka-core   | 2,098,458          | 2,029,602–2,134,906 |
+| Bun        | kafka-core   | 2,054,713          | 1,866,640–2,244,634 |
 | Bun        | Platformatic | 2,356,397          | 2,246,712–2,425,332 |
 | Bun        | KafkaJS      | 1,331,348          | 1,100,175–1,342,298 |
 | Bun        | Confluent    | not supported      | —                   |
@@ -675,7 +675,7 @@ Reads preloaded gzip-compressed record batches through a per-record handler.
 
 ```chart
 {
-  "description": "Bar chart of consume (per message with gzip) with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: no clear highest, Bun: no clear highest. The table below lists every value.",
+  "description": "Bar chart of consume (per message with gzip) with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: no clear highest, Bun: kafka-core (660.2k records/s). The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -695,7 +695,7 @@ Reads preloaded gzip-compressed record batches through a per-record handler.
   "series": [
     {
       "name": "kafka-core",
-      "data": [298995, 505608, 577532]
+      "data": [517915, 534369, 660204]
     },
     {
       "name": "Platformatic",
@@ -715,22 +715,22 @@ Reads preloaded gzip-compressed record batches through a per-record handler.
     "title": {
       "text": "records per second"
     },
-    "max": 800000
+    "max": 900000
   }
 }
 ```
 
 | Runtime    | Client       | Median (records/s) | Min–max         |
 | ---------- | ------------ | ------------------ | --------------- |
-| Node.js 24 | kafka-core   | 298,995            | 265,376–302,005 |
+| Node.js 24 | kafka-core   | 517,915            | 415,043–531,327 |
 | Node.js 24 | Platformatic | 422,899            | 414,294–438,189 |
 | Node.js 24 | KafkaJS      | 178,454            | 167,660–182,601 |
 | Node.js 24 | Confluent    | 235,741            | 232,396–237,031 |
-| Node.js 26 | kafka-core   | 505,608            | 487,810–514,516 |
+| Node.js 26 | kafka-core   | 534,369            | 502,362–540,815 |
 | Node.js 26 | Platformatic | 476,361            | 470,692–483,289 |
 | Node.js 26 | KafkaJS      | 206,683            | 185,275–215,138 |
 | Node.js 26 | Confluent    | not supported      | —               |
-| Bun        | kafka-core   | 577,532            | 487,124–602,062 |
+| Bun        | kafka-core   | 660,204            | 595,723–666,044 |
 | Bun        | Platformatic | 410,235            | 406,439–424,546 |
 | Bun        | KafkaJS      | 196,355            | 190,934–203,378 |
 | Bun        | Confluent    | not supported      | —               |
@@ -741,7 +741,7 @@ Reads through a per-record handler and waits for an offset commit every 1,000 re
 
 ```chart
 {
-  "description": "Bar chart of consume (per message with offset commits) with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: kafka-core (1.84M records/s), Bun: no clear highest. The table below lists every value.",
+  "description": "Bar chart of consume (per message with offset commits) with 1 KiB values by runtime and client, higher is better. Highest: Node.js 24: no clear highest, Node.js 26: no clear highest, Bun: no clear highest. The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -761,7 +761,7 @@ Reads through a per-record handler and waits for an offset commit every 1,000 re
   "series": [
     {
       "name": "kafka-core",
-      "data": [1680900, 1836273, 1806571]
+      "data": [2080065, 2081082, 1998593]
     },
     {
       "name": "Platformatic",
@@ -781,22 +781,22 @@ Reads through a per-record handler and waits for an offset commit every 1,000 re
     "title": {
       "text": "records per second"
     },
-    "max": 2500000
+    "max": 3000000
   }
 }
 ```
 
 | Runtime    | Client       | Median (records/s) | Min–max             |
 | ---------- | ------------ | ------------------ | ------------------- |
-| Node.js 24 | kafka-core   | 1,680,900          | 1,521,989–1,705,771 |
+| Node.js 24 | kafka-core   | 2,080,065          | 1,924,526–2,212,492 |
 | Node.js 24 | Platformatic | 1,666,827          | 1,445,406–1,834,929 |
 | Node.js 24 | KafkaJS      | 594,889            | 562,339–658,578     |
 | Node.js 24 | Confluent    | all 5 runs failed  | —                   |
-| Node.js 26 | kafka-core   | 1,836,273          | 1,743,151–1,923,759 |
+| Node.js 26 | kafka-core   | 2,081,082          | 1,241,098–2,240,472 |
 | Node.js 26 | Platformatic | 1,683,579          | 1,629,344–1,709,319 |
 | Node.js 26 | KafkaJS      | 639,379            | 616,429–668,155     |
 | Node.js 26 | Confluent    | not supported      | —                   |
-| Bun        | kafka-core   | 1,806,571          | 1,746,143–1,851,481 |
+| Bun        | kafka-core   | 1,998,593          | 1,821,441–2,164,528 |
 | Bun        | Platformatic | 1,800,229          | 1,727,498–1,958,892 |
 | Bun        | KafkaJS      | 762,733            | 726,728–774,081     |
 | Bun        | Confluent    | not supported      | —                   |
@@ -809,7 +809,7 @@ A producer sends 5,000 records per second for 15 seconds while a consumer reads 
 
 ```chart
 {
-  "description": "Bar chart of end-to-end latency, median with 1 KiB values by runtime and client, lower is better. Lowest: Node.js 24: no clear lowest, Node.js 26: no clear lowest, Bun: kafka-core (0.97 ms). The table below lists every value.",
+  "description": "Bar chart of end-to-end latency, median with 1 KiB values by runtime and client, lower is better. Lowest: Node.js 24: no clear lowest, Node.js 26: no clear lowest, Bun: kafka-core (0.95 ms). The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -829,7 +829,7 @@ A producer sends 5,000 records per second for 15 seconds while a consumer reads 
   "series": [
     {
       "name": "kafka-core",
-      "data": [1.549, 1.424, 0.971]
+      "data": [1.312, 1.279, 0.954]
     },
     {
       "name": "Platformatic",
@@ -856,15 +856,15 @@ A producer sends 5,000 records per second for 15 seconds while a consumer reads 
 
 | Runtime    | Client       | Median (ms)   | Min–max   |
 | ---------- | ------------ | ------------- | --------- |
-| Node.js 24 | kafka-core   | 1.55          | 1.35–1.64 |
+| Node.js 24 | kafka-core   | 1.31          | 1.25–1.43 |
 | Node.js 24 | Platformatic | 1.48          | 1.39–1.65 |
 | Node.js 24 | KafkaJS      | 1.41          | 1.38–1.55 |
 | Node.js 24 | Confluent    | 3.47          | 3.35–3.56 |
-| Node.js 26 | kafka-core   | 1.42          | 1.38–1.55 |
+| Node.js 26 | kafka-core   | 1.28          | 1.27–1.31 |
 | Node.js 26 | Platformatic | 1.53          | 1.40–1.61 |
 | Node.js 26 | KafkaJS      | 1.46          | 1.43–1.65 |
 | Node.js 26 | Confluent    | not supported | —         |
-| Bun        | kafka-core   | 0.97          | 0.96–0.98 |
+| Bun        | kafka-core   | 0.95          | 0.94–0.96 |
 | Bun        | Platformatic | 1.11          | 1.10–1.21 |
 | Bun        | KafkaJS      | 1.05          | 1.04–1.07 |
 | Bun        | Confluent    | not supported | —         |
@@ -895,7 +895,7 @@ The same runs, 99th percentile.
   "series": [
     {
       "name": "kafka-core",
-      "data": [3.161, 2.978, 2.299]
+      "data": [3.058, 3.473, 2.417]
     },
     {
       "name": "Platformatic",
@@ -922,15 +922,15 @@ The same runs, 99th percentile.
 
 | Runtime    | Client       | Median (ms)   | Min–max     |
 | ---------- | ------------ | ------------- | ----------- |
-| Node.js 24 | kafka-core   | 3.16          | 3.03–3.92   |
+| Node.js 24 | kafka-core   | 3.06          | 2.80–5.55   |
 | Node.js 24 | Platformatic | 3.93          | 3.47–8.49   |
 | Node.js 24 | KafkaJS      | 3.96          | 3.66–18.49  |
 | Node.js 24 | Confluent    | 13.18         | 10.81–14.06 |
-| Node.js 26 | kafka-core   | 2.98          | 2.95–3.13   |
+| Node.js 26 | kafka-core   | 3.47          | 2.89–73.23  |
 | Node.js 26 | Platformatic | 3.50          | 2.92–4.10   |
 | Node.js 26 | KafkaJS      | 3.27          | 3.20–7.38   |
 | Node.js 26 | Confluent    | not supported | —           |
-| Bun        | kafka-core   | 2.30          | 1.97–4.21   |
+| Bun        | kafka-core   | 2.42          | 2.16–5.15   |
 | Bun        | Platformatic | 3.07          | 2.94–9.79   |
 | Bun        | KafkaJS      | 3.35          | 3.18–21.26  |
 | Bun        | Confluent    | not supported | —           |
@@ -961,7 +961,7 @@ Time from process start to the first acknowledged produce.
   "series": [
     {
       "name": "kafka-core",
-      "data": [92.8, 86.1, 52.1]
+      "data": [89.5, 77.6, 49.7]
     },
     {
       "name": "Platformatic",
@@ -988,15 +988,15 @@ Time from process start to the first acknowledged produce.
 
 | Runtime    | Client       | Median (ms)   | Min–max     |
 | ---------- | ------------ | ------------- | ----------- |
-| Node.js 24 | kafka-core   | 92.8          | 88.8–97.0   |
+| Node.js 24 | kafka-core   | 89.5          | 83.6–114.2  |
 | Node.js 24 | Platformatic | 105.7         | 100.8–201.1 |
 | Node.js 24 | KafkaJS      | 96.2          | 94.7–119.6  |
 | Node.js 24 | Confluent    | 230.6         | 79.7–235.8  |
-| Node.js 26 | kafka-core   | 86.1          | 81.5–93.2   |
+| Node.js 26 | kafka-core   | 77.6          | 75.1–95.9   |
 | Node.js 26 | Platformatic | 102.5         | 95.7–111.6  |
 | Node.js 26 | KafkaJS      | 97.0          | 92.6–102.2  |
 | Node.js 26 | Confluent    | not supported | —           |
-| Bun        | kafka-core   | 52.1          | 48.3–66.0   |
+| Bun        | kafka-core   | 49.7          | 47.9–195.6  |
 | Bun        | Platformatic | 49.6          | 42.9–54.6   |
 | Bun        | KafkaJS      | 46.3          | 37.8–70.7   |
 | Bun        | Confluent    | not supported | —           |
@@ -1009,7 +1009,7 @@ Peak container memory during batched send, under a 2 GiB limit.
 
 ```chart
 {
-  "description": "Bar chart of peak memory, batched send with 1 KiB values by runtime and client, lower is better. Lowest: Node.js 24: kafka-core (84 MiB), Node.js 26: kafka-core (82 MiB), Bun: no clear lowest. The table below lists every value.",
+  "description": "Bar chart of peak memory, batched send with 1 KiB values by runtime and client, lower is better. Lowest: Node.js 24: kafka-core (83 MiB), Node.js 26: kafka-core (72 MiB), Bun: no clear lowest. The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -1029,7 +1029,7 @@ Peak container memory during batched send, under a 2 GiB limit.
   "series": [
     {
       "name": "kafka-core",
-      "data": [83.96, 81.73, 62.18]
+      "data": [82.77, 71.55, 65.63]
     },
     {
       "name": "Platformatic",
@@ -1056,15 +1056,15 @@ Peak container memory during batched send, under a 2 GiB limit.
 
 | Runtime    | Client       | Median (MiB)  | Min–max |
 | ---------- | ------------ | ------------- | ------- |
-| Node.js 24 | kafka-core   | 84            | 81–87   |
+| Node.js 24 | kafka-core   | 83            | 81–85   |
 | Node.js 24 | Platformatic | 199           | 195–201 |
 | Node.js 24 | KafkaJS      | 179           | 171–184 |
 | Node.js 24 | Confluent    | 111           | 104–112 |
-| Node.js 26 | kafka-core   | 82            | 75–83   |
+| Node.js 26 | kafka-core   | 72            | 69–74   |
 | Node.js 26 | Platformatic | 127           | 122–128 |
 | Node.js 26 | KafkaJS      | 125           | 121–127 |
 | Node.js 26 | Confluent    | not supported | —       |
-| Bun        | kafka-core   | 62            | 62–64   |
+| Bun        | kafka-core   | 66            | 63–68   |
 | Bun        | Platformatic | 72            | 68–78   |
 | Bun        | KafkaJS      | 78            | 70–78   |
 | Bun        | Confluent    | not supported | —       |
@@ -1095,7 +1095,7 @@ Peak container memory while consuming per message, under a 2 GiB limit.
   "series": [
     {
       "name": "kafka-core",
-      "data": [168.69, 133.23, 120.87]
+      "data": [199.89, 153.84, 115.35]
     },
     {
       "name": "Platformatic",
@@ -1122,15 +1122,15 @@ Peak container memory while consuming per message, under a 2 GiB limit.
 
 | Runtime    | Client       | Median (MiB)      | Min–max |
 | ---------- | ------------ | ----------------- | ------- |
-| Node.js 24 | kafka-core   | 169               | 163–175 |
+| Node.js 24 | kafka-core   | 200               | 165–213 |
 | Node.js 24 | Platformatic | 224               | 214–230 |
 | Node.js 24 | KafkaJS      | 174               | 167–182 |
 | Node.js 24 | Confluent    | all 5 runs failed | —       |
-| Node.js 26 | kafka-core   | 133               | 107–148 |
+| Node.js 26 | kafka-core   | 154               | 144–172 |
 | Node.js 26 | Platformatic | 160               | 157–168 |
 | Node.js 26 | KafkaJS      | 127               | 125–133 |
 | Node.js 26 | Confluent    | not supported     | —       |
-| Bun        | kafka-core   | 121               | 109–126 |
+| Bun        | kafka-core   | 115               | 107–131 |
 | Bun        | Platformatic | 140               | 132–148 |
 | Bun        | KafkaJS      | 127               | 121–134 |
 | Bun        | Confluent    | not supported     | —       |
@@ -1141,7 +1141,7 @@ Peak container memory while consuming in batches, under a 2 GiB limit.
 
 ```chart
 {
-  "description": "Bar chart of peak memory, consume (batch) with 1 KiB values by runtime and client, lower is better. Lowest: Node.js 24: no clear lowest, Node.js 26: no clear lowest, Bun: no clear lowest. The table below lists every value.",
+  "description": "Bar chart of peak memory, consume (batch) with 1 KiB values by runtime and client, lower is better. Lowest: Node.js 24: no clear lowest, Node.js 26: kafka-core (133 MiB), Bun: no clear lowest. The table below lists every value.",
   "chart": {
     "type": "bar",
     "height": 420
@@ -1161,7 +1161,7 @@ Peak container memory while consuming in batches, under a 2 GiB limit.
   "series": [
     {
       "name": "kafka-core",
-      "data": [213.98, 146.44, 116.1]
+      "data": [213.42, 133.03, 117.5]
     },
     {
       "name": "Platformatic",
@@ -1188,15 +1188,15 @@ Peak container memory while consuming in batches, under a 2 GiB limit.
 
 | Runtime    | Client       | Median (MiB)      | Min–max |
 | ---------- | ------------ | ----------------- | ------- |
-| Node.js 24 | kafka-core   | 214               | 210–231 |
+| Node.js 24 | kafka-core   | 213               | 211–225 |
 | Node.js 24 | Platformatic | 243               | 236–251 |
 | Node.js 24 | KafkaJS      | 166               | 154–191 |
 | Node.js 24 | Confluent    | all 5 runs failed | —       |
-| Node.js 26 | kafka-core   | 146               | 132–152 |
+| Node.js 26 | kafka-core   | 133               | 126–139 |
 | Node.js 26 | Platformatic | 173               | 166–178 |
 | Node.js 26 | KafkaJS      | 143               | 141–150 |
 | Node.js 26 | Confluent    | not supported     | —       |
-| Bun        | kafka-core   | 116               | 105–128 |
+| Bun        | kafka-core   | 118               | 107–133 |
 | Bun        | Platformatic | 140               | 137–151 |
 | Bun        | KafkaJS      | 126               | 120–142 |
 | Bun        | Confluent    | not supported     | —       |
@@ -1209,7 +1209,7 @@ This is information, not a ranking, because size follows what each client implem
 
 | Client       | Version | Required (MB) | Required dependencies | Required files | Optional (MB) | Optional dependencies | Optional files | Native addon  |
 | ------------ | ------- | ------------- | --------------------- | -------------- | ------------- | --------------------- | -------------- | ------------- |
-| kafka-core   | 2.9.0   | 1.54          | 3                     | 212            | 0.54          | 2                     | 9              | optional only |
+| kafka-core   | 2.10.1  | 1.55          | 3                     | 212            | 0.54          | 2                     | 9              | optional only |
 | Platformatic | 2.20.0  | 6.10          | 19                    | 1,856          | 4.46          | 4                     | 129            | optional only |
 | KafkaJS      | 2.2.4   | 0.73          | 0                     | 391            | 0.00          | 0                     | 0              | no            |
 | Confluent    | 1.11.0  | 47.23         | 25                    | 1,316          | 0.00          | 0                     | 0              | yes           |
@@ -1221,7 +1221,7 @@ MB is 1,000,000 bytes.
 Run from the repository root with Docker running. The command pins the measured kafka-core commit, and the seed repeats the run order for the same set of supported clients. Message counts come from the current runner.
 
 ```sh
-pnpm benchmarks:run --tier full --seed 1282110356 --core-ref f6ec1264a77927133baa7e537cdeda7ed72554d5
+pnpm benchmarks:run --tier full --seed 1282110356 --core-ref eb51cc9bb81d78d0119b905ff3180adbd0f184c0
 ```
 
 On macOS, prefix the benchmark command with `caffeinate -is` while connected to AC power to keep the Mac awake.

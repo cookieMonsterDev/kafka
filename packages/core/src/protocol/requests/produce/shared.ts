@@ -1,5 +1,5 @@
 import { measureRecordBody, writeRecord, type RecordHeaders } from '../../records/record';
-import { encodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES } from '../../records/batch';
+import { prepareRecordBatch } from '../../records/batch';
 import { COMPRESSION_TYPES, type CompressionType } from '../../compression/index';
 import { Decoder } from '../../decoder';
 import { Encoder } from '../../encoder';
@@ -8,7 +8,7 @@ import {
   array,
   compactArray,
   compactNullableString,
-  compactOwnedEncoderBytes,
+  compactSizedBytes,
   compactString,
   field,
   flexibleObject,
@@ -17,11 +17,12 @@ import {
   int64,
   nullableString,
   object,
-  ownedEncoderBytes,
+  sizedBytes,
   string,
   uuid,
   type RequestDefinition,
   type ResponseDefinition,
+  type SizedBytes,
 } from '../../schema';
 import { API_KEYS } from '../api-keys';
 import { requireTopicId } from '../topic-ids';
@@ -82,15 +83,16 @@ const requestBodySchema = object([
     array(
       object([
         field('topic', string),
-        field('partitions', array(object([field('partition', int32), field('recordSet', ownedEncoderBytes)]))),
+        field('partitions', array(object([field('partition', int32), field('recordSet', sizedBytes)]))),
       ]),
     ),
   ),
 ]);
 
-interface EncodedPartition {
+/** A partition's record batch, sized but written only once the request frame is. */
+interface PreparedPartition {
   partition: number;
-  recordSet: Encoder;
+  recordSet: SizedBytes;
 }
 
 function timestampDelta(timestamp: number, firstTimestamp: number): number | bigint {
@@ -99,7 +101,7 @@ function timestampDelta(timestamp: number, firstTimestamp: number): number | big
 }
 
 /** Synchronous for an uncompressed batch; a promise only when a codec has to compress the records. */
-function encodePartition(
+function preparePartition(
   { partition, firstSequence = 0, messages }: ProducePartitionData,
   {
     compression,
@@ -114,7 +116,7 @@ function encodePartition(
     producerId?: bigint;
     producerEpoch?: number;
   },
-): EncodedPartition | Promise<EncodedPartition> {
+): PreparedPartition | Promise<PreparedPartition> {
   const dateNow = Date.now();
   let firstTimestamp = dateNow;
   let maxTimestamp = dateNow;
@@ -137,18 +139,18 @@ function encodePartition(
   const bodySizes = new Int32Array(messages.length);
   const headerCounts = new Int32Array(messages.length);
   const headers = { count: 0, size: 0 };
-  let estimatedBytes = RECORD_BATCH_OVERHEAD_BYTES;
+  let recordsBytes = 0;
   let offsetDelta = 0;
   for (const message of messages) {
     const delta = timestampDelta(message.timestamp ?? dateNow, firstTimestamp);
     const bodyBytes = measureRecordBody(message, offsetDelta, delta, headers);
     bodySizes[offsetDelta] = bodyBytes;
     headerCounts[offsetDelta] = headers.count;
-    estimatedBytes += Encoder.sizeOfVarInt(bodyBytes) + bodyBytes;
+    recordsBytes += Encoder.sizeOfVarInt(bodyBytes) + bodyBytes;
     offsetDelta += 1;
   }
 
-  const recordBatch = encodeRecordBatch({
+  const recordBatch = prepareRecordBatch({
     compression,
     compressionLevel,
     firstTimestamp,
@@ -159,7 +161,7 @@ function encodePartition(
     transactional: transactionalId != null,
     lastOffsetDelta: messages.length - 1,
     recordCount: messages.length,
-    estimatedBytes,
+    recordsBytes,
     writeRecords: (encoder) => {
       let offsetDelta = 0;
       for (const message of messages) {
@@ -182,9 +184,9 @@ function encodePartition(
   return { partition, recordSet: recordBatch };
 }
 
-function isEncoded(
-  topicPartitions: readonly (EncodedPartition | Promise<EncodedPartition>)[][],
-): topicPartitions is EncodedPartition[][] {
+function isPrepared(
+  topicPartitions: readonly (PreparedPartition | Promise<PreparedPartition>)[][],
+): topicPartitions is PreparedPartition[][] {
   return topicPartitions.every((partitions) => partitions.every((partition) => !(partition instanceof Promise)));
 }
 
@@ -199,7 +201,7 @@ const flexibleRequestBodySchema = flexibleObject([
         field('topic', compactString),
         field(
           'partitions',
-          compactArray(flexibleObject([field('partition', int32), field('recordSet', compactOwnedEncoderBytes)])),
+          compactArray(flexibleObject([field('partition', int32), field('recordSet', compactSizedBytes)])),
         ),
       ]),
     ),
@@ -217,7 +219,7 @@ const flexibleRequestBodySchemaV13 = flexibleObject([
         field('topicId', uuid),
         field(
           'partitions',
-          compactArray(flexibleObject([field('partition', int32), field('recordSet', compactOwnedEncoderBytes)])),
+          compactArray(flexibleObject([field('partition', int32), field('recordSet', compactSizedBytes)])),
         ),
       ]),
     ),
@@ -238,15 +240,15 @@ export function createProduceRequest(apiVersion: number, options: ProduceRequest
   const schema = apiVersion >= 9 ? flexibleRequestBodySchema : requestBodySchema;
 
   function encode(header?: Encoder): Encoder | Promise<Encoder> {
-    // When compressing, `async` turns a partition's encode throw into a rejection that
+    // When compressing, `async` turns a partition's prepare throw into a rejection that
     // `Promise.all` observes, so batches already compressing never reject unhandled.
-    const encodeTopicPartition =
+    const prepareTopicPartition =
       compression === COMPRESSION_TYPES.None
-        ? (partition: ProducePartitionData) => encodePartition(partition, partitionOptions)
-        : async (partition: ProducePartitionData) => encodePartition(partition, partitionOptions);
-    const topicPartitions = topicData.map(({ partitions }) => partitions.map(encodeTopicPartition));
-    // Uncompressed batches are already encoded, so the body is written without a promise hop.
-    if (isEncoded(topicPartitions)) {
+        ? (partition: ProducePartitionData) => preparePartition(partition, partitionOptions)
+        : async (partition: ProducePartitionData) => preparePartition(partition, partitionOptions);
+    const topicPartitions = topicData.map(({ partitions }) => partitions.map(prepareTopicPartition));
+    // Uncompressed batches are prepared synchronously, so the body is written without a promise hop.
+    if (isPrepared(topicPartitions)) {
       return writeBody(topicPartitions, header);
     }
     return Promise.all(
@@ -266,13 +268,16 @@ export function createProduceRequest(apiVersion: number, options: ProduceRequest
     encodeWithHeader: encode,
   };
 
-  /** `encodedPartitions[i]` holds the encoded partitions of `topicData[i]`. */
-  function writeBody(encodedPartitions: readonly EncodedPartition[][], header: Encoder | undefined): Encoder {
+  /**
+   * `preparedPartitions[i]` holds the prepared partitions of `topicData[i]`. Each record batch is
+   * written straight into the frame, so its bytes are copied only once.
+   */
+  function writeBody(preparedPartitions: readonly PreparedPartition[][], header: Encoder | undefined): Encoder {
     // Upper-bound the framing, including room for the encoder's speculative varint writes.
     let bytes = (header?.size() ?? 0) + 32 + Buffer.byteLength(transactionalId ?? '');
     for (const [index, topic] of topicData.entries()) {
       bytes += apiVersion >= PRODUCE_TOPIC_ID_MIN_VERSION ? 24 : 16 + Buffer.byteLength(topic.topic);
-      for (const { recordSet } of encodedPartitions[index] ?? []) bytes += 10 + recordSet.size();
+      for (const { recordSet } of preparedPartitions[index] ?? []) bytes += 10 + recordSet.size;
     }
     const encoder = new Encoder(bytes);
     if (header) encoder.writeEncoder(header, { release: true });
@@ -280,7 +285,7 @@ export function createProduceRequest(apiVersion: number, options: ProduceRequest
     if (apiVersion >= PRODUCE_TOPIC_ID_MIN_VERSION) {
       const encodedTopicData = topicData.map((topic, index) => ({
         topicId: requireTopicId('Produce', apiVersion, topic),
-        partitions: encodedPartitions[index] ?? [],
+        partitions: preparedPartitions[index] ?? [],
       }));
       flexibleRequestBodySchemaV13.write(encoder, { transactionalId, acks, timeout, topicData: encodedTopicData });
       return encoder;
@@ -288,7 +293,7 @@ export function createProduceRequest(apiVersion: number, options: ProduceRequest
 
     const encodedTopicData = topicData.map(({ topic }, index) => ({
       topic,
-      partitions: encodedPartitions[index] ?? [],
+      partitions: preparedPartitions[index] ?? [],
     }));
     schema.write(encoder, { transactionalId, acks, timeout, topicData: encodedTopicData });
     return encoder;

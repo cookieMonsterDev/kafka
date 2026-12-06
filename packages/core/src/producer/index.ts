@@ -44,6 +44,7 @@ export interface ProducerOptions {
   bufferMemory?: number;
   deliveryTimeoutMs?: number;
   maxRequestSize?: number;
+  mergeWhileInFlight?: boolean;
   /** Ordered async `onSend`/`onAck` hooks, also used by every {@link Transaction} this producer starts. */
   hooks?: ProducerHooks;
   metrics?: MetricsRecorder | null;
@@ -64,7 +65,10 @@ export interface Producer {
   ) => RemoveInstrumentationEventListener;
   send: (record: ProducerRecord & { signal?: AbortSignal }) => Promise<RecordMetadata[]>;
   sendBatch: (batch: ProducerBatch & { signal?: AbortSignal }) => Promise<RecordMetadata[]>;
-  /** Send any linger-buffered records immediately. No-op when lingerMs is 0. */
+  /**
+   * Send any linger-buffered records, and with lingerMs 0 any calls not yet sent, immediately.
+   * Settles once their requests have.
+   */
   flush: () => Promise<void>;
   /** Begin a transaction. Requires `transactionalId` on the producer. */
   transaction: () => Promise<Transaction>;
@@ -105,6 +109,7 @@ export function createProducer({
   bufferMemory,
   deliveryTimeoutMs,
   maxRequestSize,
+  mergeWhileInFlight,
   hooks,
   metrics,
 }: ProducerOptions): Producer {
@@ -151,6 +156,7 @@ export function createProducer({
     bufferMemory,
     deliveryTimeoutMs,
     maxRequestSize,
+    mergeWhileInFlight,
     hooks,
     metrics,
   };

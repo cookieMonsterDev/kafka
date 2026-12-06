@@ -203,13 +203,80 @@ export interface DecodedRecord {
   byteSize: number;
 }
 
-export interface RecordTimestampCache {
-  delta: number | bigint;
+// Most header keys are short and few; these limits bound the per-batch work and memory, and
+// stop probing in batches whose keys keep changing.
+const MAX_CACHED_HEADER_KEYS_PER_BATCH = 8;
+const MAX_CACHED_BATCH_HEADER_KEY_BYTES = 32;
+const MAX_BATCH_HEADER_KEY_MISSES = 8;
+
+interface CachedHeaderKey {
+  bytes: Buffer;
+  key: string;
+}
+
+/**
+ * Values the records of one batch repeat, reused while decoding that batch: the last timestamp
+ * delta and its timestamp, and header keys by header position, so records that repeat the same
+ * keys skip the UTF-8 conversion. Create one per batch with {@link createRecordDecodeCache}.
+ */
+export interface RecordDecodeCache {
+  timestampDelta: number | bigint;
   timestamp: bigint;
+  headerKeys: (CachedHeaderKey | undefined)[];
+  headerKeyMisses: number;
+}
+
+export function createRecordDecodeCache(firstTimestamp: bigint): RecordDecodeCache {
+  return { timestampDelta: 0, timestamp: firstTimestamp, headerKeys: [], headerKeyMisses: 0 };
 }
 
 function throwRecordOverrun(recordStart: number, recordEnd: number): never {
   throw new RangeError(`Record fields overran the record length (${recordEnd - recordStart} bytes)`);
+}
+
+// A plain loop instead of `Buffer.compare`, which would add a native call for every key of at most
+// `MAX_CACHED_BATCH_HEADER_KEY_BYTES` bytes.
+function hasSameBytes(buffer: Buffer, start: number, cached: Buffer): boolean {
+  for (let i = 0; i < cached.length; i++) {
+    if (buffer[start + i] !== cached[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Reads one header key, reusing the cached string when the bytes at this header position equal
+ * the cached key's bytes exactly. After `MAX_BATCH_HEADER_KEY_MISSES` mismatches the rest of the
+ * batch decodes every key without probing.
+ */
+function readHeaderKey(decoder: Decoder, position: number, cache: RecordDecodeCache | undefined): string {
+  if (
+    cache === undefined ||
+    position >= MAX_CACHED_HEADER_KEYS_PER_BATCH ||
+    cache.headerKeyMisses >= MAX_BATCH_HEADER_KEY_MISSES
+  ) {
+    return String(decoder.readVarIntString());
+  }
+  const lengthStart = decoder.offset;
+  const byteLength = decoder.readVarInt();
+  const start = decoder.offset;
+  const end = start + byteLength;
+  const { buffer } = decoder;
+  if (byteLength < 0 || end > buffer.length) {
+    // Null, invalid and truncated keys take the uncached path, which handles each case.
+    decoder.offset = lengthStart;
+    return String(decoder.readVarIntString());
+  }
+  decoder.offset = end;
+  if (byteLength > MAX_CACHED_BATCH_HEADER_KEY_BYTES) return buffer.toString('utf8', start, end);
+
+  const cached = cache.headerKeys[position];
+  if (cached !== undefined) {
+    if (cached.bytes.length === byteLength && hasSameBytes(buffer, start, cached.bytes)) return cached.key;
+    cache.headerKeyMisses += 1;
+  }
+  const key = buffer.toString('utf8', start, end);
+  cache.headerKeys[position] = { bytes: buffer.subarray(start, end), key };
+  return key;
 }
 
 /** Always returns a fresh object, even with no headers, because callers may mutate it. */
@@ -217,11 +284,12 @@ function decodeHeaders(
   decoder: Decoder,
   recordStart: number,
   recordEnd: number,
+  cache: RecordDecodeCache | undefined,
 ): Record<string, HeaderValue | HeaderValue[]> {
   const headers: Record<string, HeaderValue | HeaderValue[]> = {};
   const headerCount = decoder.readVarInt();
   for (let i = 0; i < headerCount; i++) {
-    const headerKey = String(decoder.readVarIntString());
+    const headerKey = readHeaderKey(decoder, i, cache);
     const headerValue = decoder.readVarIntBytes();
     // Checked per header so a corrupt header count stops at the record end instead of parsing
     // the following records as headers.
@@ -241,7 +309,8 @@ function decodeHeaders(
 /**
  * Decodes one record body that runs from `decoder.offset` to `recordEnd` (the end of the buffer by
  * default) and leaves `decoder` at `recordEnd`. Decoding reads the shared batch decoder in place,
- * with no per-record decoder, and throws a `RangeError` when the fields overrun `recordEnd`.
+ * with no per-record decoder, and throws a `RangeError` when the fields overrun `recordEnd`. Pass
+ * the same `cache` to every record of one batch, and only that batch, to reuse repeated values.
  *
  * The result is an object literal with no accessors, built with its fields in one fixed order, so
  * every record shares one V8 hidden class. Getters on a literal are defined through a runtime call
@@ -251,7 +320,7 @@ export function decodeRecord(
   decoder: Decoder,
   batchContext: RecordBatchContext,
   recordEnd: number = decoder.buffer.length,
-  timestamps?: RecordTimestampCache,
+  cache?: RecordDecodeCache,
 ): DecodedRecord {
   const recordStart = decoder.offset;
   const attributes = decoder.readInt8();
@@ -260,20 +329,20 @@ export function decodeRecord(
   const key = decoder.readVarIntBytes();
   const value = decoder.readVarIntBytes();
   if (decoder.offset > recordEnd) throwRecordOverrun(recordStart, recordEnd);
-  const headers = decodeHeaders(decoder, recordStart, recordEnd);
+  const headers = decodeHeaders(decoder, recordStart, recordEnd, cache);
   if (decoder.offset > recordEnd) throwRecordOverrun(recordStart, recordEnd);
   decoder.offset = recordEnd;
 
   const { firstOffset, firstTimestamp, maxTimestamp, timestampType } = batchContext;
   let timestamp = maxTimestamp;
   if (timestampType !== TIMESTAMP_TYPES.LOG_APPEND_TIME) {
-    if (timestamps?.delta === timestampDelta) {
-      timestamp = timestamps.timestamp;
+    if (cache?.timestampDelta === timestampDelta) {
+      timestamp = cache.timestamp;
     } else {
       timestamp = firstTimestamp + BigInt(timestampDelta);
-      if (timestamps) {
-        timestamps.delta = timestampDelta;
-        timestamps.timestamp = timestamp;
+      if (cache) {
+        cache.timestampDelta = timestampDelta;
+        cache.timestamp = timestamp;
       }
     }
   }

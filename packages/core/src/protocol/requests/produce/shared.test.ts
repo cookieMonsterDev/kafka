@@ -1,10 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { bufferPoolStats, clearBufferPool, resetBufferPoolStats } from '../../buffer-pool';
 import { Decoder } from '../../decoder';
 import { COMPRESSION_TYPES, type CompressionType } from '../../compression/index';
 import { Encoder } from '../../encoder';
-import { decodeRecordBatch, encodeRecordBatch } from '../../records/batch';
-import type * as BatchModule from '../../records/batch';
+import { decodeRecordBatch } from '../../records/batch';
 import { createRequest } from '../../request';
 import {
   createProduceRequest,
@@ -12,11 +11,6 @@ import {
   readProduceResponseNodeEndpoints,
   type ProduceMessage,
 } from './shared';
-
-vi.mock('../../records/batch', async (importOriginal) => {
-  const actual = await importOriginal<typeof BatchModule>();
-  return { ...actual, encodeRecordBatch: vi.fn(actual.encodeRecordBatch) };
-});
 
 async function encodeFirstRecordSet(messages: ProduceMessage[]): Promise<Buffer> {
   const encoded = await createProduceRequest(3, {
@@ -82,16 +76,27 @@ describe('protocol/requests/produce/shared', () => {
     expect(batch.maxTimestamp).toBe(200n);
   });
 
-  it('sizes the record batch estimate to cover header bytes, so the encoder never grows', async () => {
-    vi.mocked(encodeRecordBatch).mockClear();
-
-    const recordSet = await encodeFirstRecordSet([
+  it('writes every uncompressed record batch straight into the one frame buffer', () => {
+    const messages: ProduceMessage[] = [
       { key: 'k', value: 'v', headers: { trace: 'x'.repeat(300), tags: ['a', 'b'], empty: null } },
-      { value: 'v', headers: { trace: 'y'.repeat(300) } },
-    ]);
+      { value: 'é'.repeat(200), headers: { trace: 'y'.repeat(300) } },
+    ];
+    const request = createProduceRequest(9, {
+      acks: 1,
+      timeout: 1000,
+      topicData: [
+        { topic: 'a', partitions: [0, 1].map((partition) => ({ partition, messages })) },
+        { topic: 'b', partitions: [{ partition: 0, messages }] },
+      ],
+    });
 
-    const estimatedBytes = vi.mocked(encodeRecordBatch).mock.calls[0]?.[0]?.estimatedBytes;
-    expect(estimatedBytes).toBeGreaterThanOrEqual(recordSet.length);
+    resetBufferPoolStats();
+    const encoded = request.encode();
+    if (encoded instanceof Promise) throw new Error('expected a synchronous encode');
+
+    // The frame is sized up front and each batch is written into it, so no other buffer is used.
+    expect(bufferPoolStats().acquireCount).toBe(1);
+    encoded.release();
   });
 
   describe('createProduceRequest', () => {

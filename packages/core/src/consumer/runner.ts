@@ -11,7 +11,7 @@ import { Batch } from './batch';
 import type { ConsumerGroupHandle } from './consumer-group';
 import { createFetchManager, type FetchManager } from './fetch-manager';
 import { END_BATCH_PROCESS, FETCH, FETCH_START, REBALANCING, START_BATCH_PROCESS } from './instrumentation-events';
-import type { ConsumerHooks, EachBatchHandler, EachMessageHandler, Offsets } from './types';
+import type { ConsumerHooks, ConsumerRunConfig, EachBatchHandler, Offsets } from './types';
 import { DEFAULT_PREFETCH_MAX_BATCHES, DEFAULT_PREFETCH_MAX_BYTES, estimatePrefetchBytes } from './worker-queue';
 
 const CONSUMING_START = 'consuming-start';
@@ -34,7 +34,7 @@ export interface RunnerOptions {
   prefetchMaxBatches?: number;
   prefetchMaxBytes?: number;
   eachBatch?: EachBatchHandler | null;
-  eachMessage?: EachMessageHandler | null;
+  eachMessage?: ConsumerRunConfig['eachMessage'];
   onCrash: (reason: Error) => void | Promise<void>;
   retry?: RetryOptions;
   autoCommit?: boolean;
@@ -79,7 +79,7 @@ export class Runner extends EventEmitter {
   instrumentationEmitter: InstrumentationEventEmitter;
   eachBatchAutoResolve: boolean;
   eachBatch: EachBatchHandler | null | undefined;
-  eachMessage: EachMessageHandler | null | undefined;
+  eachMessage: ConsumerRunConfig['eachMessage'];
   retrier: ReturnType<typeof retrier>;
   onCrash: (reason: Error) => void | Promise<void>;
   autoCommit: boolean;

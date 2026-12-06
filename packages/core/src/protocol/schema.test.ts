@@ -9,7 +9,7 @@ import {
   compactNullableArray,
   compactNullableBytes,
   compactNullableString,
-  compactOwnedEncoderBytes,
+  compactSizedBytes,
   compactString,
   field,
   flexibleObject,
@@ -25,6 +25,7 @@ import {
   nullableStruct,
   object,
   ownedEncoderBytes,
+  sizedBytes,
   string,
   taggedFields,
   uuid,
@@ -151,22 +152,40 @@ describe('protocol/schema', () => {
     expect(() => compactBytes.read(new Decoder(new Encoder().writeUVarIntBytes(null).buffer))).toThrow(RangeError);
   });
 
-  it.each([
-    ['ownedEncoderBytes', ownedEncoderBytes, (e: Encoder, v: Buffer) => e.writeBytes(v)],
-    ['compactOwnedEncoderBytes', compactOwnedEncoderBytes, (e: Encoder, v: Buffer) => e.writeUVarIntBytes(v)],
-  ] as const)(
-    '%s writes the same wire bytes as a Buffer and releases the source encoder',
-    (_, fieldCodec, writeBytes) => {
-      const payload = Buffer.from([1, 2, 3]);
-      const source = new Encoder().writeBuffer(payload);
-      const encoded = new Encoder();
-      fieldCodec.write(encoded, source);
+  it('ownedEncoderBytes writes the same wire bytes as a Buffer and releases the source encoder', () => {
+    const payload = Buffer.from([1, 2, 3]);
+    const source = new Encoder().writeBuffer(payload);
+    const encoded = new Encoder();
+    ownedEncoderBytes.write(encoded, source);
 
-      expect(encoded.buffer).toEqual(writeBytes(new Encoder(), payload).buffer);
-      expect(() => source.buffer).toThrow(/released/);
-      expect(fieldCodec.read(new Decoder(encoded.buffer)).buffer).toEqual(payload);
-    },
-  );
+    expect(encoded.buffer).toEqual(new Encoder().writeBytes(payload).buffer);
+    expect(() => source.buffer).toThrow(/released/);
+    expect(ownedEncoderBytes.read(new Decoder(encoded.buffer)).buffer).toEqual(payload);
+  });
+
+  it.each([
+    ['sizedBytes', sizedBytes, (e: Encoder, v: Buffer) => e.writeBytes(v)],
+    ['compactSizedBytes', compactSizedBytes, (e: Encoder, v: Buffer) => e.writeUVarIntBytes(v)],
+  ] as const)('%s writes the same wire bytes as a Buffer, in place', (_, fieldCodec, writeBytes) => {
+    const payload = Buffer.from([1, 2, 3]);
+    const encoded = new Encoder();
+    fieldCodec.write(encoded, { size: payload.length, write: (encoder) => void encoder.writeBuffer(payload) });
+
+    expect(encoded.buffer).toEqual(writeBytes(new Encoder(), payload).buffer);
+    const read = fieldCodec.read(new Decoder(encoded.buffer));
+    expect(read.size).toBe(payload.length);
+    const copy = new Encoder();
+    read.write(copy);
+    expect(copy.buffer).toEqual(payload);
+  });
+
+  it.each([
+    ['sizedBytes', sizedBytes],
+    ['compactSizedBytes', compactSizedBytes],
+  ] as const)('%s throws when the writer writes a different size than it declared', (_, fieldCodec) => {
+    const writer = { size: 2, write: (encoder: Encoder) => void encoder.writeBuffer(Buffer.from([1, 2, 3])) };
+    expect(() => fieldCodec.write(new Encoder(), writer)).toThrow(/wrote 3 bytes for a 2-byte field/);
+  });
 
   it('round-trips compact arrays and maps a null compact array to []', () => {
     const withValues = new Encoder();

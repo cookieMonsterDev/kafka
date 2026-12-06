@@ -27,8 +27,9 @@ Platformatic section was re-read for 2.20.0 on 2026-11-29.
   consumption. `start()` resolves once consumption is running, not when it ends.
 - **Commits.** Under `normalized` auto-commit is off. With `commitEvery` > 0 (both profiles) auto-commit is off and,
   every `commitEvery` delivered records, the adapter commits the next offset of every partition delivered since the
-  previous commit, in one request, and waits for it before delivering more (an awaited commit inside the handler; for
-  the Platformatic stream, the stream is paused until the commit resolves). Every adapter, kafka-core included,
+  previous commit, in one request, and waits for it before delivering more (an awaited commit inside the handler, or for
+  kafka-core's `eachMessage` a commit promise the handler returns; for the Platformatic stream, the stream is paused
+  until the commit resolves). Every adapter, kafka-core included,
   uses the same `createOffsetCommitter` from [`shared.ts`](shared.ts). Under `defaults` with `commitEvery` 0 the
   library's auto-commit stays on, so `defaults` changes the commit cadence as well as the wire settings. Each table
   below gives the library's default cadence in its auto-commit row.
@@ -60,6 +61,10 @@ Platformatic section was re-read for 2.20.0 on 2026-11-29.
 | auto-commit              | `run({ autoCommit: false })`                                     | library default (on, one commit after each fetched batch) |
 
 No `WireSettings` gaps.
+
+The `eachMessage` handler is synchronous and returns the commit promise only when a commit is due, so records
+between commits allocate no promise. The `kafka-core#async-handler` control series wraps it in `async`, as earlier
+sessions did ([README](../../README.md#async-handler-control)). The `eachBatch` handler stays `async`.
 
 `batchBytes` is not like-for-like. kafka-core flushes the linger buffer once the bytes buffered across all
 partitions reach `batchSize`. Java's and librdkafka's `batch.size` apply to each partition's batch. In P3 to P5,

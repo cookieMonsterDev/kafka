@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { KafkaDeliveryTimeoutError } from '../errors';
-import { DeliveryDeadlines } from './delivery-deadlines';
+import { DeliveryDeadlines, type DeliveryDeadline } from './delivery-deadlines';
 
 describe('producer/DeliveryDeadlines', () => {
   let setTimeoutSpy: MockInstance<typeof setTimeout>;
@@ -17,6 +17,9 @@ describe('producer/DeliveryDeadlines', () => {
   });
 
   const createDeadlines = () => new DeliveryDeadlines(1_000);
+  /** Tracks one deadline per delay, each that many ms from now. */
+  const trackAll = <const Delays extends readonly number[]>(deadlines: DeliveryDeadlines, delays: Delays) =>
+    delays.map((delay) => deadlines.track(performance.now() + delay)) as { [K in keyof Delays]: DeliveryDeadline };
   const timer = (index = 0) => setTimeoutSpy.mock.results[index]?.value as NodeJS.Timeout;
 
   it('expires a deadline once it passes, passing its error to onExpire', async () => {
@@ -142,6 +145,101 @@ describe('producer/DeliveryDeadlines', () => {
     await vi.advanceTimersByTimeAsync(500);
 
     expect(() => deadlines.untrack(deadline)).not.toThrow();
+  });
+
+  it.each([
+    { untracked: 'head', index: 0, expired: [false, true, true] },
+    { untracked: 'middle', index: 1, expired: [true, false, true] },
+    { untracked: 'tail', index: 2, expired: [true, true, false] },
+  ] as const)('expires the rest but not an untracked $untracked deadline', async ({ index, expired }) => {
+    const deadlines = createDeadlines();
+    const tracked = trackAll(deadlines, [500, 500, 500]);
+    deadlines.untrack(tracked[index]);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(tracked.map(({ reason }) => reason !== undefined)).toEqual(expired);
+  });
+
+  it('keeps tracking the rest when the same deadline is untracked twice', async () => {
+    const deadlines = createDeadlines();
+    const [first, second, third] = trackAll(deadlines, [500, 500, 500]);
+    deadlines.untrack(first);
+    deadlines.untrack(first);
+    deadlines.untrack(third);
+    deadlines.untrack(third);
+    expect(timer().hasRef()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect([first, second, third].map(({ reason }) => reason !== undefined)).toEqual([false, true, false]);
+  });
+
+  it('expires the deadlines after one that an onExpire untracks', async () => {
+    const deadlines = createDeadlines();
+    const first = deadlines.track(performance.now() + 500, () => deadlines.untrack(second));
+    const [second, third] = trackAll(deadlines, [500, 500]);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect([first.reason, third.reason]).toEqual([expect.any(Error), expect.any(Error)]);
+  });
+
+  it('expires on time a deadline that an onExpire tracks during a sweep', async () => {
+    const deadlines = createDeadlines();
+    let fromSweep: DeliveryDeadline | undefined;
+    deadlines.track(performance.now() + 500, () => {
+      fromSweep = deadlines.track(performance.now() + 100);
+    });
+    const later = deadlines.track(performance.now() + 1000);
+
+    await vi.advanceTimersByTimeAsync(599);
+    expect(fromSweep?.reason).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fromSweep?.reason).toBeInstanceOf(Error);
+    expect(later.reason).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(later.reason).toBeInstanceOf(Error);
+  });
+
+  it('expires each deadline on time after out-of-order deadlines are untracked', async () => {
+    const deadlines = createDeadlines();
+    const [first, second, third] = trackAll(deadlines, [1000, 300, 600]);
+    deadlines.untrack(second);
+
+    await vi.advanceTimersByTimeAsync(599);
+    expect(third.reason).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect([first, second, third].map(({ reason }) => reason !== undefined)).toEqual([false, false, true]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(first.reason).toBeInstanceOf(Error);
+  });
+
+  it('expires on time a deadline earlier than one left from an out-of-order sweep', async () => {
+    const deadlines = createDeadlines();
+    const [later] = trackAll(deadlines, [1000, 300]);
+    await vi.advanceTimersByTimeAsync(300);
+    // Tracked after `later` but due before it, so the list is out of order again.
+    const earlier = deadlines.track(performance.now() + 200);
+
+    await vi.advanceTimersByTimeAsync(199);
+    expect(earlier.reason).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(earlier.reason).toBeInstanceOf(Error);
+    expect(later.reason).toBeUndefined();
+  });
+
+  it('clears the links of an untracked or expired deadline', async () => {
+    const deadlines = createDeadlines();
+    const [first, second, third] = trackAll(deadlines, [500, 500, 1000]);
+    expect(second.previous).toBe(first);
+    expect(second.next).toBe(third);
+
+    deadlines.untrack(second);
+    expect([second.previous, second.next]).toEqual([undefined, undefined]);
+    expect(first.next).toBe(third);
+    expect(third.previous).toBe(first);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect([first.previous, first.next]).toEqual([undefined, undefined]);
+    expect(third.previous).toBeUndefined();
   });
 
   it('unrefs the timer while nothing is tracked and refs it again for the next send', () => {

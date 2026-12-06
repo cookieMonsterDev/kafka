@@ -10,7 +10,14 @@ import { crc32c } from '../crc32c';
 import { Decoder } from '../decoder';
 import { Encoder } from '../encoder';
 import { TIMESTAMP_TYPES } from '../enums/timestamp-types';
-import { decodeRecord, type DecodedRecord, type RecordBatchContext, type RecordTimestampCache } from './record';
+import type { SizedBytes } from '../schema';
+import {
+  createRecordDecodeCache,
+  decodeRecord,
+  type DecodedRecord,
+  type RecordBatchContext,
+  type RecordDecodeCache,
+} from './record';
 import type { RecordSetMetrics } from './record-set-metrics';
 
 /**
@@ -61,8 +68,6 @@ export interface EncodeRecordBatchOptions {
   recordCount?: number;
   /** Write records in place into the batch encoder (or a temp encoder when compressing). */
   writeRecords?: (encoder: Encoder) => void;
-  /** Encoder capacity hint in bytes (power-of-two rounded). */
-  estimatedBytes?: number;
 }
 
 /**
@@ -87,96 +92,123 @@ async function compressEncoder(compression: CompressionType, encoder: Encoder, l
   return codec.compress(encoder, level);
 }
 
-async function compressRecords(
-  compression: CompressionType,
-  records: readonly Encoder[],
-  level?: number,
-): Promise<Buffer> {
-  return compressEncoder(compression, new Encoder(sizeOfEncodedRecords(records)).writeEncoderArray(records), level);
-}
-
 /**
- * Encodes a v2 RecordBatch. Returns the encoder directly for an uncompressed batch and a promise
- * only when a codec has to compress the records.
+ * Writes a v2 RecordBatch at `encoder`'s current offset; `writeRecords` writes its records, either
+ * uncompressed or already compressed with `compression`.
  */
-export function encodeRecordBatch({
-  compression = COMPRESSION_TYPES.None,
-  compressionLevel,
-  firstOffset = 0n,
-  firstTimestamp = Date.now(),
-  maxTimestamp = Date.now(),
-  partitionLeaderEpoch = 0,
-  lastOffsetDelta = 0,
-  transactional = false,
-  producerId = -1n, // for idempotent messages
-  producerEpoch = 0, // for idempotent messages
-  firstSequence = 0, // for idempotent messages
-  records = [],
-  recordCount,
-  writeRecords,
-  estimatedBytes,
-}: EncodeRecordBatchOptions = {}): Encoder | Promise<Encoder> {
+function writeRecordBatch(
+  encoder: Encoder,
+  {
+    compression = COMPRESSION_TYPES.None,
+    firstOffset = 0n,
+    firstTimestamp = Date.now(),
+    maxTimestamp = Date.now(),
+    partitionLeaderEpoch = 0,
+    lastOffsetDelta = 0,
+    transactional = false,
+    producerId = -1n, // for idempotent messages
+    producerEpoch = 0, // for idempotent messages
+    firstSequence = 0, // for idempotent messages
+  }: EncodeRecordBatchOptions,
+  recordCount: number,
+  writeRecords: (encoder: Encoder) => void,
+): void {
   const compressionCodecBits = compression & COMPRESSION_CODEC_MASK;
   const inTransactionBit = transactional ? TRANSACTIONAL_MASK : 0;
   const attributes = compressionCodecBits | TIMESTAMP_MASK | inTransactionBit;
-  const count = recordCount ?? records.length;
 
-  const writeBatch = (compressedRecords: Buffer | undefined): Encoder => {
-    const estimatedSize =
-      compressedRecords !== undefined
-        ? RECORD_BATCH_OVERHEAD_BYTES + compressedRecords.length
-        : (estimatedBytes ?? RECORD_BATCH_OVERHEAD_BYTES + sizeOfEncodedRecords(records));
+  encoder.writeInt64(firstOffset);
 
-    const encoder = new Encoder(estimatedSize);
-    encoder.writeInt64(firstOffset);
+  const lengthOffset = encoder.size();
+  encoder.writeInt32(0);
 
-    const lengthOffset = encoder.size();
-    encoder.writeInt32(0);
+  encoder.writeInt32(partitionLeaderEpoch);
+  encoder.writeInt8(MAGIC_BYTE);
 
-    encoder.writeInt32(partitionLeaderEpoch);
-    encoder.writeInt8(MAGIC_BYTE);
+  const crcOffset = encoder.size();
+  encoder.writeUInt32(0);
 
-    const crcOffset = encoder.size();
-    encoder.writeUInt32(0);
+  // CRC32C covers attributes through the last record:
+  // https://github.com/apache/kafka/blob/0.11.0.1/clients/src/main/java/org/apache/kafka/common/record/DefaultRecordBatch.java#L148
+  const bodyStart = encoder.size();
+  encoder
+    .writeInt16(attributes)
+    .writeInt32(lastOffsetDelta)
+    .writeInt64(firstTimestamp)
+    .writeInt64(maxTimestamp)
+    .writeInt64(producerId)
+    .writeInt16(producerEpoch)
+    .writeInt32(firstSequence)
+    .writeInt32(recordCount);
+  writeRecords(encoder);
 
-    // CRC32C covers attributes through the last record:
-    // https://github.com/apache/kafka/blob/0.11.0.1/clients/src/main/java/org/apache/kafka/common/record/DefaultRecordBatch.java#L148
-    const bodyStart = encoder.size();
-    encoder
-      .writeInt16(attributes)
-      .writeInt32(lastOffsetDelta)
-      .writeInt64(firstTimestamp)
-      .writeInt64(maxTimestamp)
-      .writeInt64(producerId)
-      .writeInt16(producerEpoch)
-      .writeInt32(firstSequence);
+  const end = encoder.size();
+  encoder.writeInt32At(lengthOffset, end - lengthOffset - 4);
+  encoder.writeUInt32At(crcOffset, crc32c(encoder.buffer.subarray(bodyStart)));
+}
 
-    if (compressedRecords !== undefined) {
-      encoder.writeInt32(count).writeBuffer(compressedRecords);
-    } else {
-      encoder.writeInt32(count);
-      if (writeRecords) {
-        writeRecords(encoder);
-      } else {
-        encoder.writeEncoderArray(records);
-      }
-    }
+export interface PrepareRecordBatchOptions extends Omit<
+  EncodeRecordBatchOptions,
+  'records' | 'recordCount' | 'writeRecords'
+> {
+  recordCount: number;
+  /**
+   * Size in bytes of everything `writeRecords` writes. It must be exact for a batch written into a
+   * larger encoder, whose length prefix is written first.
+   */
+  recordsBytes: number;
+  writeRecords: (encoder: Encoder) => void;
+}
 
-    const end = encoder.size();
-    encoder.writeInt32At(lengthOffset, end - lengthOffset - 4);
-    encoder.writeUInt32At(crcOffset, crc32c(encoder.buffer.subarray(bodyStart)));
-    return encoder;
-  };
-
+/**
+ * Prepares a v2 RecordBatch to be written straight into a larger encoder, such as a Produce
+ * request frame, so the batch never needs a buffer of its own. Uncompressed records are written
+ * only when `write` runs. Compressed records are compressed here, so a promise is returned only
+ * then.
+ */
+export function prepareRecordBatch(options: PrepareRecordBatchOptions): SizedBytes | Promise<SizedBytes> {
+  const { compression = COMPRESSION_TYPES.None, compressionLevel, recordCount, recordsBytes, writeRecords } = options;
   if (compression === COMPRESSION_TYPES.None) {
-    return writeBatch(undefined);
+    return {
+      size: RECORD_BATCH_OVERHEAD_BYTES + recordsBytes,
+      write: (encoder) => writeRecordBatch(encoder, options, recordCount, writeRecords),
+    };
   }
-  if (writeRecords) {
-    const recordsEncoder = new Encoder(estimatedBytes ?? 511);
-    writeRecords(recordsEncoder);
-    return compressEncoder(compression, recordsEncoder, compressionLevel).then(writeBatch);
-  }
-  return compressRecords(compression, records, compressionLevel).then(writeBatch);
+  const recordsEncoder = new Encoder(recordsBytes);
+  writeRecords(recordsEncoder);
+  return compressEncoder(compression, recordsEncoder, compressionLevel).then((compressedRecords) => ({
+    size: RECORD_BATCH_OVERHEAD_BYTES + compressedRecords.length,
+    write: (encoder) =>
+      writeRecordBatch(
+        encoder,
+        options,
+        recordCount,
+        (batchEncoder) => void batchEncoder.writeBuffer(compressedRecords),
+      ),
+  }));
+}
+
+function encodeOnItsOwn(batch: SizedBytes): Encoder {
+  const encoder = new Encoder(batch.size);
+  batch.write(encoder);
+  return encoder;
+}
+
+/**
+ * Encodes a v2 RecordBatch into an encoder of its own. Returns the encoder directly for an
+ * uncompressed batch and a promise only when a codec has to compress the records.
+ */
+export function encodeRecordBatch(options: EncodeRecordBatchOptions = {}): Encoder | Promise<Encoder> {
+  const { records = [] } = options;
+  const batch = prepareRecordBatch({
+    ...options,
+    recordCount: options.recordCount ?? records.length,
+    // Only a capacity hint here: with `writeRecords` the size is unknown, and the batch's own
+    // encoder grows as needed.
+    recordsBytes: sizeOfEncodedRecords(records),
+    writeRecords: options.writeRecords ?? ((encoder) => void encoder.writeEncoderArray(records)),
+  });
+  return batch instanceof Promise ? batch.then(encodeOnItsOwn) : encodeOnItsOwn(batch);
 }
 
 export type DecodedRecordBatch = Omit<RecordBatchContext, 'magicByte'> & {
@@ -191,9 +223,9 @@ function decodeRecords(
   metrics: RecordSetMetrics | undefined,
 ): DecodedRecord[] {
   const start = decoder.offset;
-  const timestamps = { delta: 0, timestamp: batchContext.firstTimestamp };
+  const cache = createRecordDecodeCache(batchContext.firstTimestamp);
   for (let i = 0; i < length; i++) {
-    records.push(decodeOneRecord(decoder, batchContext, timestamps));
+    records.push(decodeOneRecord(decoder, batchContext, cache));
   }
   if (metrics && length > 0) {
     metrics.bytes += RECORD_BATCH_OVERHEAD_BYTES + decoder.offset - start;
@@ -203,11 +235,7 @@ function decodeRecords(
 }
 
 /** Decodes a length-prefixed record in place, without a per-record buffer view or decoder. */
-function decodeOneRecord(
-  decoder: Decoder,
-  batchContext: RecordBatchContext,
-  timestamps: RecordTimestampCache,
-): DecodedRecord {
+function decodeOneRecord(decoder: Decoder, batchContext: RecordBatchContext, cache: RecordDecodeCache): DecodedRecord {
   const recordLength = decoder.readVarInt();
   const recordEnd = decoder.offset + recordLength;
   if (recordLength < 0 || recordEnd > decoder.buffer.length) {
@@ -215,7 +243,7 @@ function decodeOneRecord(
       `Record length ${recordLength} does not fit the ${decoder.buffer.length - decoder.offset} remaining bytes`,
     );
   }
-  return decodeRecord(decoder, batchContext, recordEnd, timestamps);
+  return decodeRecord(decoder, batchContext, recordEnd, cache);
 }
 
 export interface DecodeRecordBatchOptions {

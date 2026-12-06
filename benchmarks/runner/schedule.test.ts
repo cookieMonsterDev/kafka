@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { headerValueBytes, payloadShape } from '../client/payload.ts';
 import { scenarioIds, tiers } from '../client/spec.ts';
 import type { RunSpec } from '../client/spec.ts';
-import { crcOffSeries } from './aggregate.ts';
+import { asyncHandlerSeries, crcOffSeries } from './aggregate.ts';
 import { deriveBudget, minimumVmCpus, minimumVmMemoryBytes } from './budget.ts';
 import { buildSchedule, createRunSpec, runCounts } from './schedule.ts';
 import type { ScheduleOptions } from './schedule.ts';
@@ -67,6 +67,7 @@ describe('buildSchedule', () => {
     profiles: ['normalized', 'defaults'],
     isAaTest: false,
     isCrcAbTest: true,
+    isAsyncHandlerTest: false,
     repetitions: 3,
     seed: 7,
     support: null,
@@ -121,5 +122,19 @@ describe('buildSchedule', () => {
   it('adds no CRC-off runs without the A/B test', () => {
     const specs = buildSchedule({ ...options, isCrcAbTest: false });
     assert.ok(specs.every((spec) => spec.checkCrcs && spec.series !== crcOffSeries));
+  });
+
+  it('adds an async handler kafka-core run to the eachMessage consume scenarios under every profile', () => {
+    const specs = buildSchedule({ ...options, isCrcAbTest: false, isAsyncHandlerTest: true });
+    const control = specs.filter((spec) => spec.series === asyncHandlerSeries);
+    assert.deepEqual([...new Set(control.map((spec) => spec.scenario))].sort(), ['C1', 'C3', 'C4']);
+    assert.deepEqual([...new Set(control.map((spec) => spec.profile))].sort(), ['defaults', 'normalized']);
+    assert.ok(control.every((spec) => spec.client === 'kafka-core' && spec.usesAsyncHandler && spec.checkCrcs));
+    assert.ok(specs.every((spec) => spec.usesAsyncHandler === (spec.series === asyncHandlerSeries)));
+  });
+
+  it('adds no async handler runs without the control', () => {
+    const specs = buildSchedule(options);
+    assert.ok(specs.every((spec) => !spec.usesAsyncHandler && spec.series !== asyncHandlerSeries));
   });
 });

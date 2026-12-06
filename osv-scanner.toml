@@ -16,3 +16,8 @@ reason = "minimatch@3.1.5/10.2.6 via semantic-release and shadcn's ts-morph, dev
 id = "GHSA-gcqx-w48m-w2h4"
 ignoreUntil = 2027-02-02
 reason = "deepmerge@4.3.1 via the shadcn CLI, docs and studio component tooling only on trusted registry data; no patched version yet."
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-02-05
+reason = "glob@7.2.3 via semantic-release-monorepo > tempy@1.0.1 (pinned) > del@6 > rimraf@3, release tooling only; del calls rimraf with glob: false, so glob never runs there; the fix is 14.x, which rimraf 3 does not accept."

@@ -77,4 +77,37 @@ describe('producer.idempotent', () => {
     await waitForMessages(consumed, { number: values.length });
     expect(consumed.map((c) => c.message.value?.toString())).toEqual(values);
   });
+
+  testIfKafkaAtLeast_0_11('writes lingerMs 0 sends from separate callbacks once and in call order', async () => {
+    await producer!.disconnect();
+    producer = createProducer({ cluster: createCluster(), logger: newLogger(), idempotent: true, lingerMs: 0 });
+    await producer.connect();
+
+    // Several rounds of separate timer callbacks, so later calls arrive while a request is in flight.
+    const sendCount = 40;
+    const callOrder: string[] = [];
+    const sends: Promise<unknown>[] = [];
+    await new Promise<void>((resolve) => {
+      for (let index = 0; index < sendCount; index++) {
+        setTimeout(() => {
+          const value = `${index}`;
+          callOrder.push(value);
+          sends.push(producer!.send({ acks: -1, topic: topicName, messages: [{ key: 'k', value }] }));
+          if (sends.length === sendCount) resolve();
+        }, index % 4);
+      }
+    });
+    await Promise.all(sends);
+
+    const consumed: { message: { value: Buffer | null } }[] = [];
+    const join = waitForConsumerToJoinGroup(consumer!);
+    await consumer!.run({
+      eachMessage: async (event) => {
+        consumed.push(event);
+      },
+    });
+    await join;
+    await waitForMessages(consumed, { number: callOrder.length });
+    expect(consumed.map((c) => c.message.value?.toString())).toEqual(callOrder);
+  });
 });

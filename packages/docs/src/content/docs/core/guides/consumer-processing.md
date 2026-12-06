@@ -27,6 +27,24 @@ for await (const batch of consumer.stream()) {
 
 `run({ signal })` stops when the signal aborts.
 
+An `eachMessage` handler may be synchronous. When it returns a promise, the
+consumer waits for it before the next message of that partition; when it
+returns nothing, no promise is created for the message. Return a promise only
+when there is work to wait for, such as a commit:
+
+```ts
+await consumer.run({
+  autoCommit: false,
+  eachMessage: ({ topic, partition, message }) => {
+    console.log(message.offset);
+    if (message.offset % 1000n !== 0n) return;
+    return consumer.commitOffsets([{ topic, partition, offset: message.offset + 1n }]);
+  },
+});
+```
+
+A synchronous throw is handled like a rejected promise.
+
 ## maxRecords
 
 Fetch size is byte-driven (`maxBytesPerPartition`, `maxBytes`): the broker can

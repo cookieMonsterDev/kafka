@@ -8,16 +8,28 @@ import type { Message, TopicMessages } from './types';
 export function mergeTopicMessages(topicMessages: readonly TopicMessages[]): TopicMessages[] {
   const [onlyTopic] = topicMessages;
   if (topicMessages.length === 1 && onlyTopic) return [{ topic: onlyTopic.topic, messages: [...onlyTopic.messages] }];
+  return mergeTopicMessageLists([topicMessages]);
+}
 
-  const mergedByTopic = new Map<string, Message[]>();
-  for (const { topic, messages } of topicMessages) {
-    const current = mergedByTopic.get(topic);
-    if (current) {
-      current.push(...messages);
-    } else {
-      mergedByTopic.set(topic, [...messages]);
+/**
+ * {@link mergeTopicMessages} over several lists in turn, such as the calls one Produce request
+ * merges, without first joining them into one list.
+ */
+export function mergeTopicMessageLists(lists: readonly (readonly TopicMessages[])[]): TopicMessages[] {
+  const merged: TopicMessages[] = [];
+  const messagesByTopic = new Map<string, Message[]>();
+  for (const topicMessages of lists) {
+    for (const { topic, messages } of topicMessages) {
+      const current = messagesByTopic.get(topic);
+      if (current) {
+        // A loop, not push(...messages), which overflows the stack on a very large array.
+        for (const message of messages) current.push(message);
+      } else {
+        const copy = messages.slice();
+        messagesByTopic.set(topic, copy);
+        merged.push({ topic, messages: copy });
+      }
     }
   }
-
-  return [...mergedByTopic.entries()].map(([topic, messages]) => ({ topic, messages }));
+  return merged;
 }

@@ -5,6 +5,7 @@ const INT16_SIZE = 2;
 const INT32_SIZE = 4;
 const INT64_SIZE = 8;
 const DOUBLE_SIZE = 8;
+const SET_COPY_MIN_BYTES = 32;
 
 const MOST_SIGNIFICANT_BIT = 0x80; // 128
 const OTHER_BITS = 0x7f; // 127
@@ -89,8 +90,19 @@ export class Encoder {
   #writeBufferInternal(buffer: Buffer): void {
     const bufferLength = buffer.length;
     this.#ensureAvailable(bufferLength);
-    buffer.copy(this.#buf, this.#offset, 0);
-    this.#offset += bufferLength;
+    const target = this.#buf;
+    const offset = this.#offset;
+    // Record keys and header fields are mostly short, and a byte loop beats a native call there.
+    // Longer copies use `set`, which skips the per-call overhead `Buffer#copy` has on Node.js 26.
+    // Re-measure the threshold on Node.js 24, 26 and Bun before changing it (see issue #307).
+    if (bufferLength < SET_COPY_MIN_BYTES) {
+      for (let index = 0; index < bufferLength; index++) {
+        target[offset + index] = buffer[index] as number;
+      }
+    } else {
+      target.set(buffer, offset);
+    }
+    this.#offset = offset + bufferLength;
   }
 
   #ensureAvailable(length: number): void {

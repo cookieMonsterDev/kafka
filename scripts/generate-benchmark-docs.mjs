@@ -1191,17 +1191,30 @@ function sessionCellText(dataset) {
   return `${text}; kafka-core from \`${core.sessionId}\``;
 }
 
+/**
+ * One environment value of the competitors session, followed by the kafka-core session's value when kafka-core
+ * comes from another session and the two differ.
+ */
+function perSessionText({ competitors, core }, describe) {
+  const text = describe(competitors);
+  if (core.sessionId === competitors.sessionId) return text;
+  const coreText = describe(core);
+  return coreText === text ? text : `${text}; kafka-core: ${coreText}`;
+}
+
 function environmentText(datasets) {
   const rows = [
     ['Session', sessionCellText],
-    ['Date', (dataset) => dataset.sessions.competitors.startedAt.slice(0, 10)],
-    ['Repetitions', (dataset) => `${dataset.sessions.competitors.repetitions}, interleaved`],
+    ['Date', ({ sessions }) => perSessionText(sessions, (session) => session.startedAt.slice(0, 10))],
+    ['Repetitions', ({ sessions }) => perSessionText(sessions, (session) => `${session.repetitions}, interleaved`)],
     [
       'Run verification',
-      ({ sessions: { competitors } }) =>
-        competitors.plannedRuns === undefined
-          ? '—'
-          : `${competitors.passedRuns} of ${competitors.plannedRuns} scheduled runs passed, ${competitors.failedRuns} failed`,
+      ({ sessions }) =>
+        perSessionText(sessions, (session) =>
+          session.plannedRuns === undefined
+            ? '—'
+            : `${session.passedRuns} of ${session.plannedRuns} scheduled runs passed, ${session.failedRuns} failed`,
+        ),
     ],
     [
       'Clients',
@@ -1217,10 +1230,8 @@ function environmentText(datasets) {
     [
       'Runtimes',
       ({ sessions }) =>
-        listText(
-          RUNTIMES.map(
-            (runtime) => `${runtime.label.split(' ')[0]} ${sessions.competitors.runtimeVersions[runtime.id]}`,
-          ),
+        perSessionText(sessions, (session) =>
+          listText(RUNTIMES.map((runtime) => `${runtime.label.split(' ')[0]} ${session.runtimeVersions[runtime.id]}`)),
         ),
     ],
     [

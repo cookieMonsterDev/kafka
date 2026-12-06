@@ -3,7 +3,8 @@ import { COMPRESSION_TYPES } from '../../../compression/index';
 import { Decoder } from '../../../decoder';
 import { produceRequestV12 } from '../v12/request';
 import { produceRequestV13 } from './request';
-import type { ProduceRequestOptions } from '../shared';
+import type { ProduceMessage, ProduceRequestOptions } from '../shared';
+import v13RequestFixture from '../fixtures/v13-request.json' with { type: 'json' };
 
 const topicId = Buffer.from('0123456789abcdef');
 
@@ -25,6 +26,36 @@ const args: ProduceRequestOptions = {
           messages: [{ key: 'k', value: 'v', timestamp: 1509928155660 }],
         },
       ],
+    },
+  ],
+};
+
+const fixtureMessages: ProduceMessage[] = [
+  { key: 'key-1', value: 'value-1', timestamp: 1509928155660, headers: { a: 'b', c: ['d', 'e'] } },
+  { key: null, value: Buffer.from([0, 1, 2, 255]), timestamp: 1509928155000, headers: { empty: null } },
+  { key: 'key-3', value: 'é'.repeat(70), timestamp: 1509928155999 },
+];
+
+/** Several topics and partitions, headers and multi-byte text; the fixture was captured before #314. */
+const fixtureArgs: ProduceRequestOptions = {
+  acks: -1,
+  timeout: 30000,
+  transactionalId: null,
+  producerId: 42n,
+  producerEpoch: 3,
+  topicData: [
+    {
+      topic: 'orders',
+      topicId: Buffer.alloc(16, 1),
+      partitions: [
+        { partition: 2, firstSequence: 5, messages: fixtureMessages },
+        { partition: 0, firstSequence: 0, messages: fixtureMessages.slice(0, 1) },
+      ],
+    },
+    {
+      topic: 'payments',
+      topicId: Buffer.alloc(16, 2),
+      partitions: [{ partition: 1, firstSequence: 9, messages: fixtureMessages.slice(1) }],
     },
   ],
 };
@@ -61,5 +92,10 @@ describe('protocol/requests/produce/v13/request', () => {
       topicData: [{ topic: 'test-topic', partitions: [{ partition: 0, firstSequence: 0, messages: [] }] }],
     });
     expect(() => request.encode()).toThrow(/requires a 16-byte topicId/);
+  });
+
+  it('encodes a request matching a captured fixture', async () => {
+    const encoder = await produceRequestV13(fixtureArgs).encode();
+    expect(encoder.buffer).toEqual(Buffer.from(v13RequestFixture.data));
   });
 });

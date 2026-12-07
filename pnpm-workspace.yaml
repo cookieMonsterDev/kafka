@@ -6,8 +6,8 @@ packages:
 # Packages reference these with "typescript": "catalog:".
 catalog:
   typescript: ^7.0.2
-  astro: ^7.4.13
-  vite: ^8.3.8
+  astro: ^7.4.14
+  vite: ^8.4.0
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
   '@types/node': ^26.6.11

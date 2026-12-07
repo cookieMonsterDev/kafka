@@ -9,6 +9,11 @@ updates:
       semver-patch-days: 3
       semver-minor-days: 7
       semver-major-days: 14
+    ignore:
+      # semantic-release 26 requires Node >=26.13; with `engineStrict`, `pnpm install` would then
+      # fail on Node 24, which development still supports. Revisit when Node 24 support ends.
+      - dependency-name: semantic-release
+        update-types: ['version-update:semver-major']
     labels:
       - dependencies
     groups:

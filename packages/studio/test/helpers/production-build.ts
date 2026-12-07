@@ -22,6 +22,9 @@ export function buildProduction(
     '--outDir',
     outDir,
     '--emptyOutDir',
+    // Vite 8.4+ refuses a second concurrent build of the same project root. Suites build in
+    // parallel, each into its own temporary outDir, so the lock only causes false failures.
+    '--bypass-lock',
     '--logLevel',
     'silent',
   ];

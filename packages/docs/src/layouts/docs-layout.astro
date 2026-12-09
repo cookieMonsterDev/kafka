@@ -113,35 +113,39 @@ const hasCharts = content.includes('class="chart-container"');
 
     <div id="docs-scroll" class="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain">
       {/* Padding on an inner wrapper so lg scrollport includes space below prev/next */}
-      <div class="flex w-full min-w-0 justify-center pb-12 lg:pb-16">
-        <main id="main-content" tabindex="-1" class="w-full min-w-0 max-w-4xl px-4 sm:px-6 pt-8">
-          {tocHeadings.length > 0 && (
-            <details class="docs-disclosure border-border mb-8 rounded-lg border px-4 py-2 xl:hidden">
-              <summary class="focus-visible:ring-ring flex cursor-pointer list-none items-center justify-between gap-2 rounded-sm text-sm font-medium outline-none focus-visible:ring-3 [&::-webkit-details-marker]:hidden">
-                On this page
-                <svg
-                  class="accordion-chevron text-muted-foreground size-3.5 shrink-0"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="m6 9 6 6 6-6"></path>
-                </svg>
-              </summary>
-              <div class="pt-3 pb-2">
-                <TableOfContents headings={headings} showHeading={false} />
-              </div>
-            </details>
-          )}
-          <Fragment set:html={content} />
-          {hasCharts && <MarkdownCharts />}
-          <PrevNext prev={prev} next={next} />
-        </main>
+      <div class="flex w-full min-w-0 pb-12 lg:pb-16">
+        {/* The article centres in the space between the two side columns, so the TOC stays
+            pinned to the right edge like the nav sidebar is pinned to the left. */}
+        <div class="flex min-w-0 flex-1 justify-center">
+          <main id="main-content" tabindex="-1" class="w-full min-w-0 max-w-4xl px-4 pt-8 sm:px-6 2xl:max-w-5xl min-[120rem]:max-w-6xl">
+            {tocHeadings.length > 0 && (
+              <details class="docs-disclosure border-border mb-8 rounded-lg border px-4 py-2 xl:hidden">
+                <summary class="focus-visible:ring-ring flex cursor-pointer list-none items-center justify-between gap-2 rounded-sm text-sm font-medium outline-none focus-visible:ring-3 [&::-webkit-details-marker]:hidden">
+                  On this page
+                  <svg
+                    class="accordion-chevron text-muted-foreground size-3.5 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m6 9 6 6 6-6"></path>
+                  </svg>
+                </summary>
+                <div class="pt-3 pb-2">
+                  <TableOfContents headings={headings} showHeading={false} />
+                </div>
+              </details>
+            )}
+            <Fragment set:html={content} />
+            {hasCharts && <MarkdownCharts />}
+            <PrevNext prev={prev} next={next} />
+          </main>
+        </div>
 
-        <aside class="sticky top-0 hidden max-h-[calc(100dvh-var(--header-height))] w-52 shrink-0 self-start overflow-y-auto py-8 pr-6 xl:block">
+        <aside class="sticky top-0 hidden max-h-[calc(100dvh-var(--header-height))] w-60 shrink-0 self-start overflow-y-auto px-3 py-8 xl:block">
           <TableOfContents headings={headings} />
         </aside>
       </div>

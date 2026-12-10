@@ -6,7 +6,7 @@
 # `pnpm audit` checks the same lockfile against the npm registry's advisory database.
 #
 # Any finding fails either job. Reviewed exceptions live in osv-scanner.toml, each with a reason
-# and an expiry, mirrored by GHSA id under auditConfig in pnpm-workspace.yaml.
+# and an expiry, mirrored by GHSA id under audit.ignore in pnpm-workspace.yaml.
 #
 # CI calls this workflow on each of its runs, so its `Verification gate` job can wait for these
 # jobs. CI's weekly run catches advisories published after the lockfile last changed. There is no
@@ -33,7 +33,7 @@ jobs:
       - name: Scan lockfile
         run: |
           docker run --rm -v "${GITHUB_WORKSPACE}:/src:ro" -w /src \
-            ghcr.io/google/osv-scanner:v2.7.0@sha256:4f3b7e2c64b9d38a5febc5a7e4a3dfef1d1362f726dea7a2ef4762b46469fcd0 \
+            ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde \
             scan source --config=osv-scanner.toml --lockfile=pnpm-lock.yaml
 
   audit:
@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Audit reads only the lockfile, so dependencies are not installed. Reviewed exceptions
-      # live under auditConfig in pnpm-workspace.yaml.
+      # live under audit.ignore in pnpm-workspace.yaml.
       - uses: pnpm/setup@v3
         with:
           runtime: node@26

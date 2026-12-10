@@ -6,12 +6,12 @@ packages:
 # Packages reference these with "typescript": "catalog:".
 catalog:
   typescript: ^7.0.2
-  astro: ^7.4.13
-  vite: ^8.3.8
+  astro: ^7.4.14
+  vite: ^8.4.2
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
   '@types/node': ^26.6.11
-  oxlint: ^1.95.0
+  oxlint: ^1.97.0
 
 # Astro's current checker requires TypeScript 6; runtime packages retain the main catalog.
 catalogs:
@@ -30,21 +30,18 @@ engineStrict: true
 # explicitly also turns on minimumReleaseAgeStrict, so install fails
 # instead of falling back to a too-new release.
 minimumReleaseAge: 1440
-# astro2tsx omits its runtime dependency; match its pinned @emnapi/core until upstream fixes it.
-packageExtensions:
-  '@astrojs/astro2tsx@0.1.3':
-    dependencies:
-      '@emnapi/runtime': 1.11.3
+# astro > svgo 4.1 and its css-select 6 still ask for css-what ^7; 8.1 fixes GHSA-4x64-245j-54h4,
+# GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. 8.x only drops CommonJS, and both consumers are
+# ESM. Drop this once svgo and css-select accept css-what >=8.1.
+overrides:
+  css-what@<8.1.0: ^8.1.0
 # esbuild ships a platform-specific binary and needs its install script to run.
 allowBuilds:
   protobufjs: false
   esbuild: true
 # Reviewed exceptions for `pnpm audit` in the Security workflow (.github/workflows/security.yml).
 # Keep in sync with osv-scanner.toml, which holds each entry's reason and expiry date.
-auditConfig:
-  ignoreGhsas:
-    - GHSA-vfj7-8cjw-p6xm
+audit:
+  ignore:
     - GHSA-rj75-hqrm-r3gf
-    - GHSA-g3hv-75wg-m249
-    - GHSA-gcqx-w48m-w2h4
     - GHSA-c6wh-w8c3-cv3g

@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "author": "Mykhailo Toporkov",
-  "packageManager": "pnpm@12.23.0+sha512.02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975",
+  "packageManager": "pnpm@12.28.0+sha512.1dbe73bc3b975a92803cb58b5e65e761ac22e60990e6bc5b5d89b73df616eec74aaee5f83290ddd628fec2988fe869fbfb88117f68a2c86c5d125bdab7321369",
   "engines": {
     "node": ">=24.0.0",
     "pnpm": ">=12"
@@ -37,8 +37,8 @@
     "benchmarks:publish": "node benchmarks/runner/cli.ts publish"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@cookiemonsterdev/kafka-studio": "workspace:*",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/commit-analyzer": "^13.0.1",
@@ -47,13 +47,13 @@
     "@semantic-release/github": "^12.0.11",
     "@semantic-release/npm": "^13.2.0",
     "@semantic-release/release-notes-generator": "^14.1.1",
-    "@tanstack/intent": "^0.5.6",
+    "@tanstack/intent": "^0.5.7",
     "@types/node": "catalog:",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.2",
+    "lint-staged": "^17.7.0",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "^7.0.2009",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "semantic-release": "^25.0.9",
     "semantic-release-monorepo": "^8.0.2",
     "semver": "^7.8.6"

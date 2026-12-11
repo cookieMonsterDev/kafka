@@ -91,6 +91,24 @@ describe('protocol/Encoder', () => {
     });
   });
 
+  describe('nextPowerOfTwo', () => {
+    it.each([
+      [0, 1],
+      [1, 2],
+      [511, 512],
+      [512, 1024],
+      [2 ** 29, 2 ** 30],
+      [2 ** 30, 2 ** 31],
+      [MAX_SAFE_POSITIVE_SIGNED_INT, 2 ** 31],
+    ])('maps %i to the next power of two above it, %i', (value, expected) => {
+      expect(Encoder.nextPowerOfTwo(value)).toBe(expected);
+    });
+
+    it('throws a RangeError above the int32 maximum', () => {
+      expect(() => Encoder.nextPowerOfTwo(MAX_SAFE_POSITIVE_SIGNED_INT + 1)).toThrow(RangeError);
+    });
+  });
+
   describe('writeBuffer', () => {
     const bytesOfLength = (length: number) => Buffer.from(Array.from({ length }, (_, index) => (index * 7 + 1) % 256));
 

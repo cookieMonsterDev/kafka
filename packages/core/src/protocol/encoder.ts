@@ -6,6 +6,8 @@ const INT32_SIZE = 4;
 const INT64_SIZE = 8;
 const DOUBLE_SIZE = 8;
 const SET_COPY_MIN_BYTES = 32;
+// Kafka frame and field sizes are int32, so no encoded request can hold more bytes than this.
+const MAX_ENCODED_BYTES = 0x7fffffff;
 
 const MOST_SIGNIFICANT_BIT = 0x80; // 128
 const OTHER_BITS = 0x7f; // 127
@@ -68,8 +70,17 @@ export class Encoder {
     return Encoder.sizeOfVarInt(size) + size;
   }
 
+  /**
+   * Returns the smallest power of two greater than `value`, used as the backing buffer capacity.
+   *
+   * @throws RangeError when `value` exceeds the int32 maximum that Kafka sizes allow.
+   */
   static nextPowerOfTwo(value: number): number {
-    return 1 << (31 - Math.clz32(value) + 1);
+    if (value > MAX_ENCODED_BYTES) {
+      throw new RangeError(`Encoder size ${value} exceeds the maximum of ${MAX_ENCODED_BYTES} bytes`);
+    }
+    // Exponentiation, not a shift: `1 << 31` is negative in int32.
+    return 2 ** (32 - Math.clz32(value));
   }
 
   #buf: Buffer;

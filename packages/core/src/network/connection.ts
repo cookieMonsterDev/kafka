@@ -692,6 +692,15 @@ export class Connection {
     }
 
     return new Promise((resolve, reject) => {
+      // Once written, the socket's write callback owns the framing buffer. A request rejected
+      // before the write returns it here.
+      let isWritten = false;
+      const rejectAndReleaseUnwritten = (error: unknown): void => {
+        if (!isWritten) requestPayload.release();
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- forward the rejection as-is
+        reject(error);
+      };
+
       const { apiKey, apiName, apiVersion } = request;
       const entry: RequestEntry = {
         apiKey,
@@ -705,7 +714,7 @@ export class Connection {
           }
           this.#settleResponse({ entry, response, size, payload: payload!, logResponseError, resolve, reject });
         },
-        reject,
+        reject: rejectAndReleaseUnwritten,
       };
 
       try {
@@ -718,13 +727,13 @@ export class Connection {
           sendRequest: () => {
             this.#touchActivity();
             // A stream may keep reading a chunk until its write callback runs, so pool the
-            // framing buffer only then. A request that is never sent leaves it to the GC.
+            // framing buffer only then.
             this.#socket!.write(requestPayload.buffer, 'binary', () => requestPayload.release());
+            isWritten = true;
           },
         });
       } catch (e) {
-        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- forward the enqueue failure as-is
-        reject(e);
+        rejectAndReleaseUnwritten(e);
       }
     });
   }

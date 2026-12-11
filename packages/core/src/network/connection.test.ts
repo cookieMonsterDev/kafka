@@ -851,6 +851,50 @@ describe('network/Connection', () => {
       expect(bufferPoolStats().releaseCount).toBe(1);
     });
 
+    it('returns the framing buffer of a queued request to the pool when it is rejected before the write', async () => {
+      const { connection, socket } = await connectWithFakeSocket(createConnection, {
+        enforceRequestTimeout: false,
+        maxInFlightRequests: 1,
+      });
+      const writeCallbacks: (() => void)[] = [];
+      socket.write = vi.fn((_chunk: unknown, _encoding: unknown, callback?: () => void) => {
+        if (callback) writeCallbacks.push(callback);
+        return true;
+      });
+
+      const response = { decode: async (rawData: Buffer) => rawData, parse: async (data: Buffer) => data };
+      const inflight = connection.send({ request: metadataRequest(), response });
+      const queued = connection.send({ request: metadataRequest(), response });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(connection.requestQueue.pending).toHaveLength(1);
+
+      clearBufferPool();
+      connection.requestQueue.rejectAll(new Error('socket closed'));
+      await expect(queued).rejects.toThrow('socket closed');
+      await expect(inflight).rejects.toThrow('socket closed');
+      // The written request keeps its buffer until the socket's write callback runs.
+      expect(bufferPoolStats().releaseCount).toBe(1);
+
+      expect(writeCallbacks).toHaveLength(1);
+      writeCallbacks[0]?.();
+      expect(bufferPoolStats().releaseCount).toBe(2);
+    });
+
+    it('returns the framing buffer to the pool when the connection closes before the request is queued', async () => {
+      const { connection } = await connectWithFakeSocket(createConnection);
+      const response = { decode: async (rawData: Buffer) => rawData, parse: async (data: Buffer) => data };
+
+      // The request encodes asynchronously, so the connection is closed by the time it is queued.
+      clearBufferPool();
+      const sending = connection.send({ request: metadataRequest(), response });
+      await connection.disconnect();
+
+      await expect(sending).rejects.toThrow(KafkaConnectionError);
+      const { acquireCount, releaseCount } = bufferPoolStats();
+      expect(acquireCount).toBeGreaterThan(0);
+      expect(releaseCount).toBe(acquireCount);
+    });
+
     it('strips flexible response header tagged fields before decode', async () => {
       const { server, port } = await startFakeBroker((request, socket) => {
         writeResponseFrame(socket, request.correlationId, new Encoder().writeString('hello'), {

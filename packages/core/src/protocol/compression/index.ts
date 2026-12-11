@@ -30,6 +30,9 @@ export interface CompressionCodec {
    * this codec. GZIP passes it straight to zlib's `level`. ZSTD maps it to
    * `zlib.constants.ZSTD_c_compressionLevel`. Snappy and LZ4 have no compression-level concept
    * here and ignore it.
+   *
+   * The encoder's buffer may go back to a shared pool as soon as the returned promise settles, so
+   * read all of it before then and resolve with a buffer that does not share its memory.
    */
   compress(encoder: Encoder, level?: number): Promise<Buffer>;
   decompress(buffer: Buffer): Promise<Buffer>;

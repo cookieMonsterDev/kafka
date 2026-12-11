@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { KafkaCorruptRecordError } from '../../errors';
-import { COMPRESSION_TYPES } from '../compression/index';
+import { bufferPoolStats, clearBufferPool } from '../buffer-pool';
+import { gzipCodec } from '../compression/gzip';
+import { COMPRESSION_TYPES, CompressionCodecs, type CompressionCodecFactory } from '../compression/index';
 import { Decoder } from '../decoder';
 import { Encoder } from '../encoder';
 import { TIMESTAMP_TYPES } from '../enums/timestamp-types';
@@ -205,6 +207,58 @@ describe('protocol/records/batch', () => {
 
     expect(prepared.size).toBe(expected.size());
     expect(target.buffer.subarray(4)).toEqual(expected.buffer);
+  });
+
+  describe('prepareRecordBatch with compression returns its temp records buffer to the pool', () => {
+    const records = [encodeRecord({ key: 'k', value: 'v'.repeat(256) })];
+    const options = {
+      recordCount: records.length,
+      recordsBytes: records.reduce((size, record) => size + record.size(), 0),
+      writeRecords: (encoder: Encoder) => void encoder.writeEncoderArray(records),
+    };
+
+    it('once the codec resolves', async () => {
+      clearBufferPool();
+      await prepareRecordBatch({ ...options, compression: COMPRESSION_TYPES.GZIP });
+
+      const { acquireCount, releaseCount } = bufferPoolStats();
+      expect(acquireCount).toBeGreaterThan(0);
+      expect(releaseCount).toBe(acquireCount);
+    });
+
+    it('once the codec rejects', async () => {
+      const original = CompressionCodecs[COMPRESSION_TYPES.GZIP] as CompressionCodecFactory;
+      CompressionCodecs[COMPRESSION_TYPES.GZIP] = () => ({
+        ...gzipCodec,
+        compress: () => Promise.reject(new Error('compress failed')),
+      });
+      try {
+        clearBufferPool();
+        await expect(prepareRecordBatch({ ...options, compression: COMPRESSION_TYPES.GZIP })).rejects.toThrow(
+          'compress failed',
+        );
+
+        const { acquireCount, releaseCount } = bufferPoolStats();
+        expect(acquireCount).toBeGreaterThan(0);
+        expect(releaseCount).toBe(acquireCount);
+      } finally {
+        CompressionCodecs[COMPRESSION_TYPES.GZIP] = original;
+      }
+    });
+
+    it('when writing the records throws', async () => {
+      clearBufferPool();
+      const writeRecords = (): void => {
+        throw new Error('write failed');
+      };
+      await expect(
+        prepareRecordBatch({ ...options, compression: COMPRESSION_TYPES.GZIP, writeRecords }),
+      ).rejects.toThrow('write failed');
+
+      const { acquireCount, releaseCount } = bufferPoolStats();
+      expect(acquireCount).toBeGreaterThan(0);
+      expect(releaseCount).toBe(acquireCount);
+    });
   });
 
   it('compressionLevel threads through to the codec: gzip level 1 vs 9 change the encoded size', async () => {

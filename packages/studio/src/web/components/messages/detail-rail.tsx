@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Trash2 } from 'lucide-react';
+import { Check, Copy, Trash2, TriangleAlert } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MessageRecord } from '../../../shared/contracts/message';
 import { decodeMessageField } from '../../lib/decode';
@@ -14,33 +14,38 @@ import type { MessageFiltersValue } from './filters';
 
 const COPY_CONFIRMATION_MS = 1500;
 
-/** Copies decoded text to the clipboard, with a brief inline confirmation instead of only a toast — the toast can be missed while looking at the rail. */
+type CopyState = 'idle' | 'copied' | 'failed';
+
+/**
+ * Copies decoded text to the clipboard, with an inline result instead of only a toast — the toast
+ * can be missed while looking at the rail. A failure stays marked until the next attempt.
+ */
 function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<CopyState>('idle');
 
   async function handleCopy(): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), COPY_CONFIRMATION_MS);
+      setState('copied');
+      setTimeout(() => setState((current) => (current === 'copied' ? 'idle' : current)), COPY_CONFIRMATION_MS);
     } catch (error) {
+      setState('failed');
       toast({ title: 'Could not copy to clipboard', description: errorMessage(error), variant: 'destructive' });
     }
   }
 
   return (
-    <>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label={label} onClick={() => void handleCopy()}>
-        {copied ? (
-          <Check className="size-3.5 text-primary" aria-hidden="true" />
-        ) : (
-          <Copy className="size-3.5" aria-hidden="true" />
-        )}
-      </Button>
-      <span role="status" className="sr-only">
-        {copied ? `${label}: copied to clipboard` : ''}
+    <span className="flex items-center gap-1.5">
+      <span role="status" className={state === 'failed' ? 'text-xs text-destructive' : 'sr-only'}>
+        {state === 'copied' && `${label}: copied to clipboard`}
+        {state === 'failed' && 'Could not copy'}
       </span>
-    </>
+      <Button type="button" variant="ghost" size="icon-xs" aria-label={label} onClick={() => void handleCopy()}>
+        {state === 'copied' && <Check className="size-3.5 text-primary" aria-hidden="true" />}
+        {state === 'failed' && <TriangleAlert className="size-3.5 text-destructive" aria-hidden="true" />}
+        {state === 'idle' && <Copy className="size-3.5" aria-hidden="true" />}
+      </Button>
+    </span>
   );
 }
 

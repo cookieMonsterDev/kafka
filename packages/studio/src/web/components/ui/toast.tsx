@@ -32,6 +32,10 @@ export function toastError(title: string, error: unknown): void {
   toast({ title, description, variant: 'destructive' });
 }
 
+function isSameToast(a: ToastMessage, b: ToastMessage): boolean {
+  return a.title === b.title && a.description === b.description && a.variant === b.variant;
+}
+
 /**
  * Mount once, at the app root. Failures raised while a dialog was closing would otherwise
  * vanish with the dialog.
@@ -41,7 +45,10 @@ export function Toaster() {
 
   React.useEffect(() => {
     function onMessage(message: ToastMessage) {
-      setMessages((current) => [...current, message]);
+      // Error toasts do not expire, so retrying a failing action would otherwise stack copies.
+      setMessages((current) =>
+        current.some((shown) => isSameToast(shown, message)) ? current : [...current, message],
+      );
     }
     listeners.add(onMessage);
     return () => {
@@ -59,6 +66,9 @@ export function Toaster() {
         <ToastPrimitive.Root
           key={message.id}
           open
+          // An error stays until it is dismissed: someone looking elsewhere, zoomed in or reading
+          // slowly would otherwise miss it, and it outlives the view that showed the inline error.
+          duration={message.variant === 'destructive' ? Infinity : undefined}
           onOpenChange={(open) => {
             if (!open) dismiss(message.id);
           }}

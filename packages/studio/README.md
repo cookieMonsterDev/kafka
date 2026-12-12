@@ -205,7 +205,9 @@ graph: the `theme-color` meta and the splash screen in `src/web/index.html`. Bot
 Loading and failure states go through the shared components in `src/web/components/ui/` —
 `skeleton`, `spinner`, `empty-state`, `error-state`, `query-boundary` and `toast`. A failed read
 gets a skeleton then an error panel with a working retry; a failed mutation always raises a toast
-via the `QueryClient`'s `MutationCache`, so it survives the dialog that started it closing.
+via the `QueryClient`'s `MutationCache`, so it survives the dialog that started it closing. Error
+toasts stay until they are dismissed; other toasts close on their own. A toast is never the only
+signal: every action also shows its failure inline, next to the control that started it.
 
 ## Tests
 

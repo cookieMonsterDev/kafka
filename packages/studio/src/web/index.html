@@ -204,8 +204,8 @@
     </script>
     <script>
       // Marks whichever element is actively scrolling with `data-scrolling` so
-      // `styles/theme.css` can show a scrollbar thumb only while it's in use, then fade it back
-      // out — matches the docs site (`packages/docs/src/layouts/BaseLayout.astro`).
+      // `styles/theme.css` can brighten its scrollbar thumb while it's in use, then fade it back
+      // to the resting opacity.
       (function () {
         var timers = new WeakMap();
         function mark(el) {

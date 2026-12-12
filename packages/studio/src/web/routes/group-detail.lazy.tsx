@@ -167,7 +167,7 @@ function GroupDetailPage() {
 
             <div className="rounded-xl border border-destructive/30 bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Delete this group</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p className="mt-1 text-sm wrap-anywhere text-muted-foreground">
                 Permanently deletes <span className="font-medium text-foreground">{groupId}</span> and its committed
                 offsets. This cannot be undone.
               </p>

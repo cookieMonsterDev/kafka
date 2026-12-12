@@ -10,6 +10,7 @@ import type {
 } from '../../../shared/contracts/group';
 import type { MessageRecord, MessagesPageResponse } from '../../../shared/contracts/message';
 import type { BurstProgress, ProduceResponse } from '../../../shared/contracts/produce';
+import type { StreamChannelReady, StreamFrame } from '../../../shared/contracts/stream';
 import type { TopicDetailResponse, TopicListResponse } from '../../../shared/contracts/topic';
 import { DemoApi } from './demo-api';
 
@@ -261,5 +262,119 @@ describe('DemoApi', () => {
 
     expect(response.status).toBe(501);
     await expect(response.json()).resolves.toMatchObject({ error: { code: 'not_in_demo' } });
+  });
+});
+
+describe('DemoApi stream channel', () => {
+  function openChannel(api: DemoApi): ReturnType<typeof openStream> & { readonly channelId: string } {
+    const channel = openStream(api, '/api/streams');
+    const ready = channel.frames.shift();
+    if (ready?.event !== 'ready') throw new Error('the channel did not start with ready');
+    return { ...channel, channelId: (ready.data as StreamChannelReady).channelId };
+  }
+
+  function subscribe(api: DemoApi, channelId: string, id: string, path: string): Response {
+    return call(api, 'POST', `/api/streams/${channelId}/subscriptions`, { id, path });
+  }
+
+  function unsubscribe(api: DemoApi, channelId: string, id: string): Response {
+    return call(api, 'DELETE', `/api/streams/${channelId}/subscriptions/${id}`);
+  }
+
+  const produce = (api: DemoApi, value: string) =>
+    callJson(api, 'POST', '/api/produce', { topic: 'payments', messages: [{ value, partition: 0 }] });
+
+  it('sends ready with a fresh channel id on each connection', () => {
+    const api = new DemoApi();
+
+    const first = openChannel(api);
+    const second = openChannel(api);
+
+    expect(first.channelId).not.toBe('');
+    expect(second.channelId).not.toBe(first.channelId);
+  });
+
+  it('wraps each event of a subscribed stream in a frame carrying the subscription id', async () => {
+    const api = new DemoApi();
+    const channel = openChannel(api);
+
+    const response = subscribe(api, channel.channelId, 'tail-1', '/api/topics/payments/tail?partition=0');
+    expect(response.status).toBe(201);
+    await expect(response.json()).resolves.toEqual({ id: 'tail-1' });
+    await produce(api, 'p0');
+
+    expect(channel.frames.map(({ event }) => event)).toEqual(['frame']);
+    const frame = channel.frames[0]?.data as StreamFrame;
+    expect(frame).toMatchObject({ id: 'tail-1', event: 'message' });
+    expect(decode((frame.data as MessageRecord).value)).toBe('p0');
+  });
+
+  it('sends end when the stream route closes the subscription, and frees its id', () => {
+    const api = new DemoApi();
+    const channel = openChannel(api);
+
+    expect(subscribe(api, channel.channelId, 'tail-1', '/api/topics/missing/tail').status).toBe(201);
+
+    expect(channel.frames).toEqual([
+      {
+        event: 'frame',
+        data: { id: 'tail-1', event: 'tail-error', data: { message: 'topic "missing" does not exist' } },
+      },
+      { event: 'end', data: { id: 'tail-1' } },
+    ]);
+    expect(subscribe(api, channel.channelId, 'tail-1', '/api/events').status).toBe(201);
+  });
+
+  it('stops a subscription on DELETE, idempotently, without sending end', async () => {
+    const api = new DemoApi();
+    const channel = openChannel(api);
+    subscribe(api, channel.channelId, 'tail-1', '/api/topics/payments/tail');
+
+    expect(unsubscribe(api, channel.channelId, 'tail-1').status).toBe(200);
+    expect(unsubscribe(api, channel.channelId, 'tail-1').status).toBe(200);
+    await produce(api, 'after');
+
+    expect(channel.frames).toEqual([]);
+  });
+
+  it('stops every subscription when the channel closes', async () => {
+    const api = new DemoApi();
+    const channel = openChannel(api);
+    const activity = openStream(api, '/api/events');
+    subscribe(api, channel.channelId, 'tail-1', '/api/topics/payments/tail');
+    subscribe(api, channel.channelId, 'events-1', '/api/events');
+
+    channel.close();
+    await produce(api, 'after');
+
+    expect(channel.frames).toEqual([]);
+    // Only the produce itself: the closed tail no longer reports consume activity.
+    expect(activity.frames.map((frame) => (frame.data as StudioEvent).kind)).toEqual(['produce']);
+    expect(subscribe(api, channel.channelId, 'tail-2', '/api/events').status).toBe(404);
+  });
+
+  it('answers an unknown channel, unknown path, duplicate id and invalid request with the server statuses', async () => {
+    const api = new DemoApi();
+    const { channelId } = openChannel(api);
+    subscribe(api, channelId, 'events-1', '/api/events');
+
+    const unknownChannel = subscribe(api, 'nope', 'x', '/api/events');
+    expect(unknownChannel.status).toBe(404);
+    await expect(unknownChannel.json()).resolves.toMatchObject({ error: { code: 'unknown_channel' } });
+
+    for (const path of ['/api/nowhere', '/api/produce/burst/missing', '/api/streams']) {
+      const unknownPath = subscribe(api, channelId, 'x', path);
+      await expect(unknownPath.json()).resolves.toMatchObject({ error: { code: 'not_found' } });
+      expect(unknownPath.status).toBe(404);
+    }
+
+    const duplicate = subscribe(api, channelId, 'events-1', '/api/events');
+    expect(duplicate.status).toBe(409);
+    await expect(duplicate.json()).resolves.toMatchObject({ error: { code: 'duplicate_subscription' } });
+
+    const invalidTail = subscribe(api, channelId, 'x', '/api/topics/orders/tail?partition=abc');
+    expect(invalidTail.status).toBe(400);
+    expect(subscribe(api, channelId, '', '/api/events').status).toBe(400);
+    expect(subscribe(api, channelId, 'x', '/elsewhere').status).toBe(400);
   });
 });

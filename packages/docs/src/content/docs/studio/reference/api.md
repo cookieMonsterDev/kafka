@@ -6,7 +6,8 @@ section: reference
 ---
 
 The studio's browser UI talks to its own `node:http` server over plain REST, plus Server-Sent
-Events for the three live streams (message tail, burst progress, the activity firehose). Every
+Events for the live streams (message tail, burst progress, the activity firehose, terminal output).
+The browser reads every live stream through one [stream channel](#stream-channel). Every
 response is `application/json`, with `bigint` offsets serialized as decimal strings. Errors use real
 HTTP status codes and one envelope:
 
@@ -56,12 +57,37 @@ reason: `404 unknown_group` for an unknown group, `409 group_not_empty` while it
 | `GET`    | `/api/streams-groups`                           | List streams groups (KIP-1071)                               |
 | `GET`    | `/api/streams-groups/:id`                       | Streams group topology, members and tasks (read-only)        |
 | `GET`    | `/api/events`                                   | **SSE** — instrumentation firehose behind the flow board     |
+| `GET`    | `/api/streams`                                  | **SSE** — a [stream channel](#stream-channel)                |
+| `POST`   | `/api/streams/:channelId/subscriptions`         | Start a live stream on a channel                             |
+| `DELETE` | `/api/streams/:channelId/subscriptions/:id`     | Stop a live stream on a channel                              |
 | `GET`    | `/api/acls`, `/api/quotas`, `/api/transactions` | Read-only cluster inspection                                 |
 
 Message keys/values cross the wire as base64 (they're arbitrary bytes, not necessarily UTF-8); the
 web UI decodes them per the viewer's chosen decoder. Sending a message accepts plain strings for
 `key`/`value` directly — `value: null` is Kafka's tombstone, an explicit delete marker rather than
 "no value".
+
+## Stream channel
+
+Browsers open at most about six HTTP/1.1 connections per origin, shared by every tab. One
+connection per live stream would leave none for ordinary requests, so the UI carries all of its
+live streams over a single stream channel. A shared worker holds that channel for every Studio tab
+of the origin. Browsers without shared workers open one channel per tab.
+
+- `GET /api/streams` opens a channel. Its first event is `ready` with `{ channelId }`.
+- `POST /api/streams/:channelId/subscriptions` with `{ id, path }` starts the stream route at
+  `path`, such as `/api/topics/orders/tail?partition=0`. The client picks `id`, unique within the
+  channel. The response is `201 { id }`. A request the stream route itself would reject gets the
+  same status and error. Other errors are `404 unknown_channel`, `404 not_found` (no stream at
+  `path`), `409 duplicate_subscription` and `429 subscription_limit` (64 per channel).
+- The channel sends each event of the stream as `frame` with `{ id, event, data }`, where `event`
+  and `data` are what the stream route sends. Frames can arrive before the `201`. When the server
+  closes the stream, the channel sends `end` with `{ id }`.
+- `DELETE /api/streams/:channelId/subscriptions/:id` stops a stream and always returns `200`.
+
+A channel's subscriptions stop when its connection closes; a reconnect gets a new `channelId` and
+subscribes again. Subscribing only reads, so these routes stay available in read-only mode. The
+stream routes keep working on their own as plain SSE.
 
 ## Terminal sessions
 

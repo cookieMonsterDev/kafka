@@ -60,10 +60,3 @@ export function withAuthHeaders(init?: HeadersInit): Headers {
   if (sessionToken !== null) headers.set(TOKEN_HEADER, sessionToken);
   return headers;
 }
-
-/** `EventSource` cannot set request headers, so live streams carry the token as a query param instead. */
-export function withAuthQuery(url: string): string {
-  if (sessionToken === null) return url;
-  const separator = url.includes('?') ? '&' : '?';
-  return `${url}${separator}token=${encodeURIComponent(sessionToken)}`;
-}

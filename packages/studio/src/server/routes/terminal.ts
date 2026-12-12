@@ -5,9 +5,9 @@ import type { MessageConsumerFactory } from '../kafka/messages';
 import type { StudioEventBus } from '../kafka/events';
 import { z } from 'zod';
 import { terminalInputSchema } from '../../shared/contracts/terminal';
-import { readJsonBody } from '../json';
+import { HttpError, readJsonBody } from '../json';
 import { sendError, sendJson } from '../create-server';
-import { openSseStream } from '../sse';
+import { registerStream, type StreamHub } from '../stream-hub';
 import type { Router } from '../router';
 import type { AdminPool } from '../kafka/admin-pool';
 import { createKafkaClient, type StudioConnectionConfig } from '../kafka/connection';
@@ -24,6 +24,8 @@ export function registerTerminalRoutes(
     readonly producers: ProducerPool;
     readonly consumerFactory: MessageConsumerFactory;
     readonly events: StudioEventBus;
+    /** Also serves terminal output to stream channel subscriptions. */
+    readonly streams?: StreamHub;
     getActiveProfile(): string | null;
   },
 ): { dispose(): void } {
@@ -55,21 +57,23 @@ export function registerTerminalRoutes(
     { allowInReadOnly: true },
   );
 
-  router.get('/api/terminal/sessions/:id/events', (req, res, params) => {
+  registerStream(router, context.streams, '/api/terminal/sessions/:id/events', (params) => {
     const session = sessions.get(params.id ?? '');
-    if (session === undefined) {
-      sendError(res, 404, 'session_closed', 'Terminal session has ended.');
-      return;
-    }
-    let unsubscribe = () => {};
-    const stream = openSseStream(req, res, () => unsubscribe());
-    unsubscribe = session.subscribe((data) => {
-      stream.send('output', { data });
-      if (session.isClosed) {
-        stream.send('exit', {});
-        stream.close();
-      }
-    });
+    if (session === undefined) throw new HttpError(404, 'session_closed', 'Terminal session has ended.');
+
+    return (stream, signal) => {
+      // `subscribe` replays the scrollback synchronously, so an exited session closes the stream
+      // before `subscribe` returns.
+      const unsubscribe = session.subscribe((data) => {
+        stream.send('output', { data });
+        if (session.isClosed) {
+          stream.send('exit', {});
+          stream.close();
+        }
+      });
+      if (signal.aborted) unsubscribe();
+      else signal.addEventListener('abort', unsubscribe, { once: true });
+    };
   });
 
   router.post(

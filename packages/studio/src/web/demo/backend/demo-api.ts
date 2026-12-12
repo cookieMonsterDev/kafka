@@ -10,6 +10,13 @@ import {
 import { deleteRecordsRequestSchema, messagesQuerySchema, tailQuerySchema } from '../../../shared/contracts/message';
 import { burstRequestSchema, produceRequestSchema } from '../../../shared/contracts/produce';
 import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../../shared/contracts/settings';
+import {
+  STREAM_CHANNEL_PATH,
+  streamSubscriptionSchema,
+  type StreamChannelReady,
+  type StreamEnd,
+  type StreamFrame,
+} from '../../../shared/contracts/stream';
 import { terminalInputSchema } from '../../../shared/contracts/terminal';
 import {
   alterTopicConfigsRequestSchema,
@@ -32,6 +39,12 @@ interface DemoRequest {
 
 type RequestHandler = (request: DemoRequest) => Response;
 type StreamHandler = (params: Params, url: URL, emit: StreamEmit, end: () => void) => (() => void) | null;
+
+/** One open stream channel: its own `emit`, and how to stop each subscription it carries, by id. */
+interface StreamChannel {
+  readonly emit: StreamEmit;
+  readonly subscriptions: Map<string, () => void>;
+}
 
 interface Route<Handler> {
   readonly method: string;
@@ -111,6 +124,8 @@ export class DemoApi {
   private readonly terminals = new DemoTerminals(this.cluster);
   private readonly requestRoutes: Route<RequestHandler>[] = [];
   private readonly streamRoutes: Route<StreamHandler>[] = [];
+  private readonly channels = new Map<string, StreamChannel>();
+  private nextChannelId = 1;
 
   constructor() {
     this.registerRequestRoutes();
@@ -134,11 +149,76 @@ export class DemoApi {
     }
   }
 
-  /** Opens the server-sent event streams the UI reads with `EventSource`. `null` when none exists at that path. */
+  /**
+   * Opens the server-sent event streams the UI reads with `EventSource`. `null` when none exists at
+   * that path or the request is invalid, which a real `EventSource` only sees as an error.
+   */
   readonly openStream: StreamOpener = (url, emit, end) => {
     const matched = matchRoute(this.streamRoutes, 'GET', url.pathname);
-    return matched === null ? null : matched.handler(matched.params, url, emit, end);
+    if (matched === null) return null;
+    try {
+      return matched.handler(matched.params, url, emit, end);
+    } catch (error) {
+      if (error instanceof DemoError) return null;
+      throw error;
+    }
   };
+
+  /** `GET /api/streams`: a stream channel. Closing it stops every subscription it carries. */
+  private readonly openChannel: StreamHandler = (_params, _url, emit) => {
+    const channelId = `demo-channel-${String(this.nextChannelId)}`;
+    this.nextChannelId += 1;
+    const channel: StreamChannel = { emit, subscriptions: new Map() };
+    this.channels.set(channelId, channel);
+    emit('ready', { channelId } satisfies StreamChannelReady);
+    return () => {
+      this.channels.delete(channelId);
+      for (const stop of [...channel.subscriptions.values()]) stop();
+    };
+  };
+
+  /**
+   * Starts the stream route at `url` on `channel` as subscription `id`: its frames go out wrapped as
+   * `frame`, and the route ending it sends `end`. Frames the route sends while it starts go out at
+   * once, before the subscribe response, as they can on the real server.
+   */
+  private subscribe(channel: StreamChannel, id: string, url: URL): void {
+    const matched = matchRoute(this.streamRoutes, 'GET', url.pathname);
+    if (matched === null || matched.handler === this.openChannel) {
+      throw new DemoError(404, 'not_found', `no stream at ${url.pathname}`);
+    }
+    let active = true;
+    let cleanup: (() => void) | null = null;
+    const stop = (): void => {
+      if (!active) return;
+      active = false;
+      channel.subscriptions.delete(id);
+      cleanup?.();
+    };
+    const opened = matched.handler(
+      matched.params,
+      url,
+      (event, data) => {
+        if (active) channel.emit('frame', { id, event, data } satisfies StreamFrame);
+      },
+      () => {
+        if (!active) return;
+        stop();
+        channel.emit('end', { id } satisfies StreamEnd);
+      },
+    );
+    if (opened === null) {
+      active = false;
+      throw new DemoError(404, 'not_found', `no stream at ${url.pathname}`);
+    }
+    // The route may end the stream before it returns (a tail of a missing topic, a finished burst).
+    if (!active) {
+      opened();
+      return;
+    }
+    cleanup = opened;
+    channel.subscriptions.set(id, stop);
+  }
 
   private request(method: string, pattern: string, handler: RequestHandler): void {
     this.requestRoutes.push({ method, segments: splitPath(pattern), handler });
@@ -151,12 +231,13 @@ export class DemoApi {
   private registerStreamRoutes(): void {
     const { cluster } = this;
 
+    this.stream(STREAM_CHANNEL_PATH, this.openChannel);
     this.stream('/api/events', (_params, _url, emit) => cluster.onActivity((event) => emit('activity', event)));
     this.stream('/api/topics/:name/tail', (params, url, emit, end) => {
       const topic = param(params, 'name');
       const query = tailQuerySchema.safeParse(Object.fromEntries(url.searchParams));
       // The real server answers an invalid query with a 400, which an EventSource only sees as an error.
-      if (!query.success) return null;
+      if (!query.success) throw new DemoError(400, 'bad_request', 'invalid tail query');
       const { partition } = query.data;
       try {
         cluster.assertTopicExists(topic);
@@ -303,6 +384,22 @@ export class DemoApi {
         ['progress', { scanned: result.scanned, matched: result.matched, coverage: result.coverage }],
         ['result', result],
       ]);
+    });
+
+    this.request('POST', `${STREAM_CHANNEL_PATH}/:channelId/subscriptions`, ({ params, url, body }) => {
+      const channelId = param(params, 'channelId');
+      const channel = this.channels.get(channelId);
+      if (channel === undefined) throw new DemoError(404, 'unknown_channel', `unknown stream channel "${channelId}"`);
+      const { id, path } = parse(streamSubscriptionSchema, body, 'stream subscription');
+      if (channel.subscriptions.has(id)) {
+        throw new DemoError(409, 'duplicate_subscription', `subscription "${id}" is already active on this channel`);
+      }
+      this.subscribe(channel, id, new URL(path, url));
+      return json(201, { id });
+    });
+    this.request('DELETE', `${STREAM_CHANNEL_PATH}/:channelId/subscriptions/:id`, ({ params }) => {
+      this.channels.get(param(params, 'channelId'))?.subscriptions.get(param(params, 'id'))?.();
+      return json(200, { ok: true });
     });
 
     this.request('POST', '/api/terminal/sessions', () =>

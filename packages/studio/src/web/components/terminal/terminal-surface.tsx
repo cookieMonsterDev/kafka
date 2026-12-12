@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { apiSend } from '../../lib/api';
-import { withAuthQuery } from '../../lib/auth';
+import { subscribeStream } from '../../lib/streams';
 import type { TerminalMode } from './terminal-context';
 import { ErrorState } from '../ui/error-state';
 
@@ -37,7 +37,7 @@ export default function TerminalSurface({
     if (element === null) return;
     let disposed = false;
     let id: string | undefined;
-    let stream: EventSource | undefined;
+    let stopStream: (() => void) | undefined;
     let terminal: Terminal | undefined;
     let observer: ResizeObserver | undefined;
     let queue = Promise.resolve();
@@ -96,16 +96,21 @@ export default function TerminalSurface({
         for (let offset = 0; offset < data.length; offset += 8192)
           send('input', { data: data.slice(offset, offset + 8192) });
       });
-      stream = new EventSource(withAuthQuery(`/api/terminal/sessions/${id}/events`));
-      stream.addEventListener('output', (event: MessageEvent<string>) => {
-        const message = JSON.parse(event.data) as { data: string };
-        terminal?.write(message.data);
-      });
-      stream.addEventListener('exit', onExit);
-      stream.onerror = () => {
-        if (stream?.readyState === EventSource.CLOSED && !disposed)
-          setError(new Error('Terminal session ended. Reopen the terminal.'));
+      let exited = false;
+      const ended = () => {
+        if (!exited && !disposed) setError(new Error('Terminal session ended. Reopen the terminal.'));
       };
+      stopStream = subscribeStream(`/api/terminal/sessions/${id}/events`, {
+        onFrame(event, data) {
+          if (event === 'output') terminal?.write((data as { data: string }).data);
+          else if (event === 'exit') {
+            exited = true;
+            onExit();
+          }
+        },
+        onEnd: ended,
+        onError: ended,
+      });
       terminal.focus();
     })().catch((failure: unknown) => {
       if (!disposed) setError(failure);
@@ -113,7 +118,7 @@ export default function TerminalSurface({
     return () => {
       disposed = true;
       observer?.disconnect();
-      stream?.close();
+      stopStream?.();
       terminal?.dispose();
       currentTerminal.current = null;
       if (id !== undefined) void apiSend('DELETE', `/api/terminal/sessions/${id}`).catch(() => {});

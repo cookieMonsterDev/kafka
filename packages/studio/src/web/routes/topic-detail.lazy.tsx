@@ -223,7 +223,7 @@ function TopicDetailPage() {
             */}
             <div className="rounded-xl border border-destructive/30 bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Delete this topic</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p className="mt-1 text-sm wrap-anywhere text-muted-foreground">
                 Permanently deletes <span className="font-medium text-foreground">{name}</span> and every message in it.
                 This cannot be undone.
               </p>

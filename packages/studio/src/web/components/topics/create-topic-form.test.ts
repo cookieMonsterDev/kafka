@@ -26,7 +26,7 @@ describe('CreateTopicForm validation', () => {
     await user.type(topicInput, 'o{Backspace}');
 
     expect(topicInput.getAttribute('aria-invalid')).toBe('false');
-    expect(document.getElementById('topic-error')).toBeNull();
+    expect(document.getElementById('topic-error')?.textContent).toBe('');
     expect(submitButton).toHaveProperty('disabled', false);
   });
 
@@ -61,7 +61,7 @@ describe('CreateTopicForm validation', () => {
     expect(submitButton).toHaveProperty('disabled', false);
     await waitFor(() => expect(document.activeElement).toBe(topicInput));
     expect(screen.getByText('topic name is required')).toBeTruthy();
-    expect(screen.getByText('must be a positive whole number')).toBeTruthy();
+    expect(screen.getByText('must be a positive integer')).toBeTruthy();
 
     await user.type(topicInput, 'orders');
     await user.click(submitButton);
@@ -82,7 +82,7 @@ describe('CreateTopicForm validation', () => {
     await user.type(partitionsInput, '0{Enter}');
 
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getAllByText('must be a positive whole number')).toHaveLength(2);
+    expect(screen.getAllByText('must be a positive integer')).toHaveLength(2);
     await waitFor(() => expect(document.activeElement).toBe(partitionsInput));
   });
 

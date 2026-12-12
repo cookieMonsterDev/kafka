@@ -15,7 +15,7 @@ interface ConfigEntryRow {
 const optionalPositiveIntegerSchema = z
   .string()
   .refine((value) => value.trim() === '' || (/^\d+$/.test(value.trim()) && Number(value.trim()) > 0), {
-    message: 'must be a positive whole number',
+    message: 'must be a positive integer',
   });
 
 /** Form order, so a failed submit can focus the first invalid field. */
@@ -29,12 +29,15 @@ function firstErrorMessage(errors: readonly unknown[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Always rendered, one line tall, so an error appearing on blur cannot shift the layout: in the centred
+ * dialog, a press on Create topic or Cancel blurs the field, and a shift moves the button out from
+ * under the pointer before the click lands.
+ */
 function FieldError({ field }: { readonly field: AnyFieldApi }) {
-  const message = firstErrorMessage(field.state.meta.errors);
-  if (message === undefined) return null;
   return (
-    <p id={`${field.name}-error`} className="text-sm text-destructive">
-      {message}
+    <p id={`${field.name}-error`} className="min-h-5 text-sm text-destructive">
+      {firstErrorMessage(field.state.meta.errors)}
     </p>
   );
 }

@@ -1,10 +1,13 @@
-import { FileQuestion } from 'lucide-react';
-import { Link, Outlet, createRootRoute } from '@tanstack/react-router';
+import { lazy, Suspense } from 'react';
+import { Outlet, createRootRoute } from '@tanstack/react-router';
 import { TerminalProvider } from '../components/terminal/terminal-context';
 import { AppShell } from '../components/layout/app-shell';
-import { Button } from '../components/ui/button';
-import { EmptyState } from '../components/ui/empty-state';
 import { ErrorState } from '../components/ui/error-state';
+
+// Loaded on demand, like the route pages: the glyph rain has no place in the initial bundle.
+const NotFoundPage = lazy(() =>
+  import('../components/not-found/not-found-page').then((module) => ({ default: module.NotFoundPage })),
+);
 
 export const rootRoute = createRootRoute({
   component: RootLayout,
@@ -28,17 +31,9 @@ export function PageError({ error, reset }: { readonly error: unknown; readonly 
 
 function RouteNotFound() {
   return (
-    <EmptyState
-      className="min-h-0 flex-1 justify-center p-6"
-      icon={FileQuestion}
-      title="Page not found"
-      description="That route does not exist in the studio."
-      action={
-        <Button asChild variant="outline" size="sm">
-          <Link to="/">Back to the cluster overview</Link>
-        </Button>
-      }
-    />
+    <Suspense fallback={null}>
+      <NotFoundPage />
+    </Suspense>
   );
 }
 

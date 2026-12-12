@@ -1,4 +1,4 @@
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { findFreePort } from '../testing/free-port';
@@ -17,6 +17,15 @@ async function withServer<T>(
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+}
+
+/** A fallback that answers every request with an HTML page, as the SPA fallback does. */
+function htmlFallback() {
+  return vi.fn((_req: IncomingMessage, res: ServerResponse) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<html></html>');
+    return true;
+  });
 }
 
 describe('createStudioServer', () => {
@@ -69,17 +78,26 @@ describe('createStudioServer', () => {
   });
 
   it('falls through to the fallback handler when the router does not match', async () => {
-    const fallback = vi.fn((_req, res: ServerResponse) => {
-      res.writeHead(200, { 'content-type': 'text/html' });
-      res.end('<html></html>');
-      return true;
-    });
+    const fallback = htmlFallback();
     const server = createStudioServer({ router, fallback });
 
     await withServer(server, async (baseUrl) => {
       const res = await fetch(`${baseUrl}/some/spa/route`);
       expect(res.status).toBe(200);
       expect(fallback).toHaveBeenCalledOnce();
+    });
+  });
+
+  it.each(['/api/nope', '/api/topics.json'])('never hands an unmatched %s to the fallback', async (apiPath) => {
+    const fallback = htmlFallback();
+    const server = createStudioServer({ router, fallback });
+
+    await withServer(server, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}${apiPath}`);
+      expect(res.status).toBe(404);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe('not_found');
+      expect(fallback).not.toHaveBeenCalled();
     });
   });
 
@@ -167,11 +185,7 @@ describe('createStudioServer', () => {
   });
 
   it('never applies the auth policy to non-API routes', async () => {
-    const fallback = vi.fn((_req, res: ServerResponse) => {
-      res.writeHead(200, { 'content-type': 'text/html' });
-      res.end('<html></html>');
-      return true;
-    });
+    const fallback = htmlFallback();
     const server = createStudioServer({ router, fallback, auth: { host: '127.0.0.1', port: 0, token: 'secret' } });
 
     await withServer(server, async (baseUrl) => {

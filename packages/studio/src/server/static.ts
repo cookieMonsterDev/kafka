@@ -54,16 +54,16 @@ function etagFor(size: number, mtimeMs: number): string {
     .digest('hex')}"`;
 }
 
+/** `build.assetsDir` in `vite.web.config.ts`, where every content-hashed chunk, stylesheet, and source map lands. */
+const ASSETS_PREFIX = '/assets/';
+
 /**
- * Whether a miss should 404 instead of falling back to the SPA.
- *
- * Only extensions the web build actually emits count. Treating *any* dot as an extension breaks
- * client-side routes that carry a dot in a path segment — and Kafka topic names conventionally do
- * (`/topics/orders.created`), so that heuristic made every such topic un-deep-linkable.
+ * Whether a miss should 404 instead of falling back to the SPA: only inside the build's asset
+ * directory, where a miss means a stale chunk URL. Judging by extension instead breaks deep links,
+ * because a topic name can end in one (`/topics/orders.json`).
  */
-function looksLikeAssetPath(pathname: string): boolean {
-  const extension = path.extname(pathname).toLowerCase();
-  return extension !== '' && extension in CONTENT_TYPES;
+function isBuildAssetPath(pathname: string): boolean {
+  return pathname.startsWith(ASSETS_PREFIX);
 }
 
 async function statPrecompressedVariant(
@@ -118,8 +118,8 @@ async function serveFile(filePath: string, res: ServerResponse, req: IncomingMes
 /**
  * Serves the built SPA from `webRoot`. Returns a handler compatible with
  * {@link import('./create-server').CreateServerOptions.fallback}: `true` once it has written a
- * response, `false` to let the caller produce its own 404 (a missing asset with a real extension,
- * e.g. a stale chunk URL — SPA-falling-back to `index.html` there would hide the real problem).
+ * response, `false` to let the caller produce its own 404 (a missing file under `/assets/`, e.g. a
+ * stale chunk URL — SPA-falling-back to `index.html` there would hide the real problem).
  */
 export function createStaticHandler(
   webRoot: string,
@@ -141,7 +141,7 @@ export function createStaticHandler(
       // Not a file (or doesn't exist) — fall through to the SPA-fallback logic below.
     }
 
-    if (looksLikeAssetPath(url.pathname)) return false;
+    if (isBuildAssetPath(url.pathname)) return false;
 
     try {
       await serveFile(path.join(webRoot, 'index.html'), res, req);

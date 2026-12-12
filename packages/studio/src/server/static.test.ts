@@ -67,7 +67,19 @@ describe('createStaticHandler', () => {
     });
   });
 
-  it('returns 404 for a missing asset with a known extension, without falling back', async () => {
+  it.each(['/topics/orders.json', '/topics/app.js', '/topics/theme.css', '/groups/billing.svg', '/missing.js'])(
+    'falls back to index.html for %s, a route whose last segment ends in a file extension',
+    async (routePath) => {
+      await withServer(webRoot, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}${routePath}`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get('content-type')).toContain('text/html');
+        await expect(res.text()).resolves.toContain('index');
+      });
+    },
+  );
+
+  it('returns 404 for a missing file under /assets/, without falling back', async () => {
     await withServer(webRoot, async (baseUrl) => {
       const res = await fetch(`${baseUrl}/assets/missing.js`);
       expect(res.status).toBe(404);

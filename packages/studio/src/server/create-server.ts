@@ -27,8 +27,8 @@ export function sendError(res: ServerResponse, status: number, code: string, mes
 export interface CreateServerOptions {
   readonly router: Router;
   /**
-   * Fallback for anything the router didn't match — serves the built SPA (or, in dev mode, proxies
-   * through Vite). Returning `false` means "I didn't handle this either", which becomes a 404.
+   * Fallback for any non-`/api/*` path the router didn't match — serves the built SPA (or, in dev
+   * mode, proxies through Vite). Returning `false` means "I didn't handle this either", which becomes a 404.
    */
   readonly fallback?: (req: IncomingMessage, res: ServerResponse, url: URL) => boolean | Promise<boolean>;
   /** Session-token + origin/host allowlist policy. Omitted entirely by route-level unit tests that talk to the router directly. */
@@ -59,14 +59,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, options:
       return;
     }
 
-    if (options.fallback && (await options.fallback(req, res, url))) return;
-
+    // Never handed to the fallback, which would answer it with the SPA shell.
     if (url.pathname.startsWith('/api/')) {
       sendError(res, 404, 'not_found', `no route for ${req.method ?? 'GET'} ${url.pathname}`);
-    } else {
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('not found');
+      return;
     }
+
+    if (options.fallback && (await options.fallback(req, res, url))) return;
+
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('not found');
   } catch (error) {
     if (res.headersSent) {
       res.end();

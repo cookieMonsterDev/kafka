@@ -65,6 +65,9 @@ export default defineConfig({
   plugins: [...spaPlugins(), precompressAssets()],
   build: {
     outDir: '../../dist/web',
+    // `src/server/static.ts` answers a miss under `/assets/` with a 404 instead of the SPA, so a
+    // stale chunk URL fails loudly. Keep the two in step.
+    assetsDir: 'assets',
     emptyOutDir: true,
     sourcemap: true,
     target: 'es2022',

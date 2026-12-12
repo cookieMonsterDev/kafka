@@ -1,15 +1,20 @@
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { createStudioServer } from '../create-server';
+import { openStreamChannel } from '../create-stream-channel-client';
 import { AdminPool } from '../kafka/admin-pool';
 import { ProducerPool } from '../kafka/produce';
 import { StudioEventBus } from '../kafka/events';
 import { Router } from '../router';
+import { StreamHub } from '../stream-hub';
+import { registerStreamRoutes } from './streams';
 import { registerTerminalRoutes } from './terminal';
 
 async function withTerminal(run: (url: string, changeProfile: () => void) => Promise<void>) {
   let profile: string | null = null;
   const router = new Router();
+  const streams = new StreamHub();
+  registerStreamRoutes(router, streams);
   const terminal = registerTerminalRoutes(router, {
     connection: { path: null, fileConfig: null, env: {}, profiles: {} },
     readOnly: true,
@@ -23,6 +28,7 @@ async function withTerminal(run: (url: string, changeProfile: () => void) => Pro
       throw new Error('No consumer expected');
     },
     events: new StudioEventBus(),
+    streams,
     getActiveProfile: () => profile,
   });
   const server = createStudioServer({ router, readOnly: true });
@@ -87,6 +93,50 @@ describe('terminal session HTTP routes', () => {
       }
       changeProfile();
       expect((await post(`${url}/api/terminal/sessions/${id}/input`, { data: 'topic list\r' })).status).toBe(409);
+    });
+  });
+
+  it('serves terminal output on a stream channel and ends the subscription when the session exits', async () => {
+    await withTerminal(async (url) => {
+      const { id } = (await (await post(`${url}/api/terminal/sessions`)).json()) as { id: string };
+      const channel = await openStreamChannel(url);
+      expect((await channel.subscribe('term', `/api/terminal/sessions/${id}/events`)).status).toBe(201);
+
+      const replay = await channel.events.next();
+      expect(replay).toMatchObject({ event: 'frame', data: { id: 'term', event: 'output' } });
+
+      await fetch(`${url}/api/terminal/sessions/${id}`, { method: 'DELETE' });
+      const rest = [];
+      for (let event = await channel.events.next(); event !== undefined; event = await channel.events.next()) {
+        rest.push(event);
+        if (event.event === 'end') break;
+      }
+      // The banner and prompt can still arrive as output after the replay on a busy machine.
+      const closing = rest.slice(-3);
+      for (const earlier of rest.slice(0, -3)) {
+        expect(earlier).toMatchObject({ event: 'frame', data: { id: 'term', event: 'output' } });
+      }
+      expect(closing).toEqual([
+        { event: 'frame', data: { id: 'term', event: 'output', data: { data: '\r\nSession closed.\r\n' } } },
+        { event: 'frame', data: { id: 'term', event: 'exit', data: {} } },
+        { event: 'end', data: { id: 'term' } },
+      ]);
+      channel.disconnect();
+    });
+  });
+
+  it('rejects a stream channel subscription to an ended session like the direct route', async () => {
+    await withTerminal(async (url) => {
+      const direct = await fetch(`${url}/api/terminal/sessions/missing/events`);
+      const channel = await openStreamChannel(url);
+      const subscribed = await channel.subscribe('term', '/api/terminal/sessions/missing/events');
+
+      const body = { error: { code: 'session_closed', message: 'Terminal session has ended.' } };
+      expect(direct.status).toBe(404);
+      expect(subscribed.status).toBe(404);
+      expect(await direct.json()).toEqual(body);
+      expect(await subscribed.json()).toEqual(body);
+      channel.disconnect();
     });
   });
 });

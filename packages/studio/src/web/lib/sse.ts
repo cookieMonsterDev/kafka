@@ -1,22 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { StudioEvent } from '../../shared/contracts/event';
 import type { MessageRecord } from '../../shared/contracts/message';
-import { withAuthQuery } from './auth';
-import { fetchHealth } from './api';
 import type { RingBuffer } from './ring-buffer';
-
-/** EventSource hides HTTP status codes; a health read distinguishes expired auth from a reconnect blip. */
-function checkStreamSession(): void {
-  void fetchHealth().catch(() => {
-    // A network failure leaves reconnection to EventSource; HTTP 401 is handled by the shared API client.
-  });
-}
+import { subscribeStream } from './streams';
 
 /**
- * Subscribes to a named SSE event on `url` and keeps the most recently received payload. Pass
- * `null` to stay disconnected (e.g. no job started yet) — the effect tears the connection down
- * whenever `url` changes or the component unmounts, and `EventSource`'s own automatic-reconnect
- * behavior covers a dropped connection while `url` stays the same.
+ * Subscribes to a named event of the live stream at `url` and keeps the most recently received
+ * payload. Pass `null` to stay disconnected (e.g. no job started yet) — the effect stops the stream
+ * whenever `url` changes or the component unmounts, and a dropped connection resubscribes by itself
+ * while `url` stays the same.
  */
 export function useEventSource<T>(url: string | null, eventName = 'message'): { data: T | null } {
   const [data, setData] = useState<T | null>(null);
@@ -24,25 +16,11 @@ export function useEventSource<T>(url: string | null, eventName = 'message'): { 
   useEffect(() => {
     setData(null);
     if (url === null) return;
-
-    // `EventSource` cannot set custom headers, so the session token rides along as a query param.
-    const source = new EventSource(withAuthQuery(url));
-    source.addEventListener('error', checkStreamSession);
-    const handleMessage = (event: MessageEvent<string>): void => {
-      try {
-        setData(JSON.parse(event.data) as T);
-      } catch {
-        // A malformed frame is skipped rather than surfaced — the next one (or the connection's
-        // own retry) is what recovers, not an error state over one bad payload.
-      }
-    };
-    source.addEventListener(eventName, handleMessage);
-
-    return () => {
-      source.removeEventListener('error', checkStreamSession);
-      source.removeEventListener(eventName, handleMessage);
-      source.close();
-    };
+    return subscribeStream(url, {
+      onFrame(event, payload) {
+        if (event === eventName) setData(payload as T);
+      },
+    });
   }, [url, eventName]);
 
   return { data };
@@ -57,7 +35,7 @@ export interface UseMessageTailOptions {
 
 export interface UseMessageTailResult {
   readonly messages: readonly MessageRecord[];
-  /** Total messages the server's buffer had to drop because this connection fell behind. */
+  /** Total messages the server's buffer had to drop because this tail fell behind. */
   readonly droppedCount: number;
   readonly error: string | null;
   clear(): void;
@@ -76,52 +54,31 @@ export function useMessageTail(url: string | null, options: UseMessageTailOption
     setError(null);
     if (url === null) return;
 
-    const source = new EventSource(withAuthQuery(url));
-    source.addEventListener('error', checkStreamSession);
-
-    const handleMessage = (event: MessageEvent<string>): void => {
-      try {
-        const record = JSON.parse(event.data) as MessageRecord;
-        setMessages((current) => {
-          const next = [...current, record];
-          return next.length > maxMessages ? next.slice(next.length - maxMessages) : next;
-        });
-      } catch {
-        // malformed frame, skip it
-      }
-    };
-    const handleGap = (event: MessageEvent<string>): void => {
-      try {
-        const { dropped } = JSON.parse(event.data) as { dropped: number };
-        setDroppedCount((count) => count + dropped);
-      } catch {
-        // malformed frame, skip it
-      }
-    };
-    // `tail-error`, not `error` — `EventSource`'s own native `error` fires on every reconnect blip.
-    // The server ends the stream right after it, so close here or `EventSource` would reconnect
-    // into the same failure forever.
-    const handleServerError = (event: MessageEvent<string>): void => {
-      source.close();
-      try {
-        const { message } = JSON.parse(event.data) as { message: string };
-        setError(message);
-      } catch {
-        setError('the tail stream failed');
-      }
-    };
-
-    source.addEventListener('message', handleMessage);
-    source.addEventListener('gap', handleGap);
-    source.addEventListener('tail-error', handleServerError);
-
-    return () => {
-      source.removeEventListener('error', checkStreamSession);
-      source.removeEventListener('message', handleMessage);
-      source.removeEventListener('gap', handleGap);
-      source.removeEventListener('tail-error', handleServerError);
-      source.close();
-    };
+    let failed = false;
+    return subscribeStream(url, {
+      onFrame(event, data) {
+        if (event === 'message') {
+          setMessages((current) => {
+            const next = [...current, data as MessageRecord];
+            return next.length > maxMessages ? next.slice(next.length - maxMessages) : next;
+          });
+        } else if (event === 'gap') {
+          const dropped = (data as { dropped?: unknown } | null)?.dropped;
+          if (typeof dropped === 'number') setDroppedCount((count) => count + dropped);
+        } else if (event === 'tail-error') {
+          // The server ends the stream right after it.
+          failed = true;
+          const message = (data as { message?: unknown } | null)?.message;
+          setError(typeof message === 'string' ? message : 'the tail stream failed');
+        }
+      },
+      onEnd() {
+        if (!failed) setError('the tail stream ended');
+      },
+      onError(rejection) {
+        setError(rejection.message);
+      },
+    });
   }, [url, maxMessages]);
 
   return { messages, droppedCount, error, clear: () => setMessages([]) };
@@ -131,7 +88,7 @@ export function useMessageTail(url: string | null, options: UseMessageTailOption
  * Feeds `/api/events` straight into a {@link RingBuffer} — deliberately not `useState`: the board
  * can receive many events per second, and re-rendering every subscriber on every single one is
  * exactly what the ring buffer (read via `useSyncExternalStore`, or directly by the board's particle
- * loop) exists to avoid. Mounted once for the board route; the connection is dropped on unmount.
+ * loop) exists to avoid. Mounted once for the board route; the stream stops on unmount.
  * The returned `connected` flag is the one piece of this that's small enough to be `useState` — it
  * only flips on an actual open/close, not per event.
  */
@@ -140,24 +97,15 @@ export function useActivityFeed(buffer: RingBuffer<StudioEvent>): { readonly con
 
   useEffect(() => {
     setConnected(false);
-    const source = new EventSource(withAuthQuery('/api/events'));
-    source.addEventListener('error', checkStreamSession);
-    const handleActivity = (event: MessageEvent<string>): void => {
-      try {
-        buffer.push(JSON.parse(event.data) as StudioEvent);
-      } catch {
-        // malformed frame, skip it
-      }
-    };
-    source.addEventListener('activity', handleActivity);
-    source.addEventListener('open', () => setConnected(true));
-    source.addEventListener('error', () => setConnected(false));
-
-    return () => {
-      source.removeEventListener('error', checkStreamSession);
-      source.removeEventListener('activity', handleActivity);
-      source.close();
-    };
+    return subscribeStream('/api/events', {
+      onFrame(event, data) {
+        if (event === 'activity') buffer.push(data as StudioEvent);
+      },
+      onOpen: () => setConnected(true),
+      onDisconnect: () => setConnected(false),
+      onEnd: () => setConnected(false),
+      onError: () => setConnected(false),
+    });
   }, [buffer]);
 
   return { connected };

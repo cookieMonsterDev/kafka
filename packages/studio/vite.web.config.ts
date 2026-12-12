@@ -69,4 +69,6 @@ export default defineConfig({
     sourcemap: true,
     target: 'es2022',
   },
+  // The stream SharedWorker is created with `type: 'module'` (src/web/lib/streams/index.ts).
+  worker: { format: 'es' },
 });

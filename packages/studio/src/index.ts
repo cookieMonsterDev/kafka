@@ -18,12 +18,14 @@ import { registerMessageRoutes } from './server/routes/messages';
 import { registerProduceRoutes } from './server/routes/produce';
 import { registerProfileRoutes } from './server/routes/profiles';
 import { registerSettingsRoutes } from './server/routes/settings';
+import { registerStreamRoutes } from './server/routes/streams';
 import { registerTerminalRoutes } from './server/routes/terminal';
 import { registerTopicRoutes } from './server/routes/topics';
 import { registerDebugRoutes } from './server/routes/debug';
 import { StudioSchemaRegistry } from './server/kafka/schema-registry';
 import { Router } from './server/router';
 import { createStaticHandler } from './server/static';
+import { StreamHub } from './server/stream-hub';
 import { readStudioSection } from './server/studio-config';
 import type { Runtime } from './runtime';
 import { readOwnVersion } from './version';
@@ -82,6 +84,7 @@ export async function startStudio(options: StudioOptions, runtime: Runtime): Pro
   });
   let activeProfile: string | null = null;
 
+  const streams = new StreamHub();
   const router = new Router();
   registerDebugRoutes(router, {
     pool,
@@ -103,16 +106,18 @@ export async function startStudio(options: StudioOptions, runtime: Runtime): Pro
     },
   });
   registerTopicRoutes(router, { pool, getActiveProfile: () => activeProfile });
-  registerProduceRoutes(router, { producers, jobs, events, getActiveProfile: () => activeProfile });
+  registerProduceRoutes(router, { producers, jobs, events, streams, getActiveProfile: () => activeProfile });
   registerMessageRoutes(router, {
     pool,
     consumerFactory: messageConsumers,
     maxTail: studioConfig.maxTail ?? DEFAULT_MAX_TAIL,
     events,
+    streams,
     getActiveProfile: () => activeProfile,
   });
   registerGroupRoutes(router, { pool, getActiveProfile: () => activeProfile });
-  registerEventRoutes(router, { events });
+  registerEventRoutes(router, { events, streams });
+  registerStreamRoutes(router, streams);
   registerSettingsRoutes(router, { pool, getActiveProfile: () => activeProfile });
 
   const terminals = registerTerminalRoutes(router, {
@@ -122,6 +127,7 @@ export async function startStudio(options: StudioOptions, runtime: Runtime): Pro
     producers,
     consumerFactory: messageConsumers,
     events,
+    streams,
     getActiveProfile: () => activeProfile,
   });
 
@@ -148,6 +154,7 @@ export async function startStudio(options: StudioOptions, runtime: Runtime): Pro
   void openBrowser(urlWithToken, browser, { env: runtime.env, platform: runtime.platform });
 
   async function stop(): Promise<void> {
+    streams.dispose();
     terminals.dispose();
     jobs.cancelAll();
     const closed = new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));

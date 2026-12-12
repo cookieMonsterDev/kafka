@@ -44,8 +44,27 @@ export function requireParam(params: RouteParams, name: string): string {
   return value;
 }
 
-function splitPath(pathname: string): string[] {
+export function splitPath(pathname: string): string[] {
   return pathname.split('/').filter((segment) => segment.length > 0);
+}
+
+/**
+ * Matches path segments against a pattern's segments (both from {@link splitPath}) positionally;
+ * a leading `:` marks a param. Returns the decoded params, or `undefined` when the path doesn't match.
+ */
+export function matchSegments(pattern: readonly string[], segments: readonly string[]): RouteParams | undefined {
+  if (pattern.length !== segments.length) return undefined;
+
+  const params: Record<string, string> = {};
+  for (const [index, patternSegment] of pattern.entries()) {
+    const actual = segments[index] ?? '';
+    if (patternSegment.startsWith(':')) {
+      params[patternSegment.slice(1)] = decodeURIComponent(actual);
+    } else if (patternSegment !== actual) {
+      return undefined;
+    }
+  }
+  return params;
 }
 
 /**
@@ -87,21 +106,9 @@ export class Router {
 
     for (const route of this.routes) {
       if (route.method !== upperMethod) continue;
-      if (route.segments.length !== segments.length) continue;
 
-      const params: Record<string, string> = {};
-      let matched = true;
-      for (const [index, routeSegment] of route.segments.entries()) {
-        const actual = segments[index] ?? '';
-        if (routeSegment.startsWith(':')) {
-          params[routeSegment.slice(1)] = decodeURIComponent(actual);
-        } else if (routeSegment !== actual) {
-          matched = false;
-          break;
-        }
-      }
-
-      if (matched) {
+      const params = matchSegments(route.segments, segments);
+      if (params !== undefined) {
         return {
           handler: route.handler,
           params,

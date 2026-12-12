@@ -12,16 +12,19 @@ import type { StudioEventBus } from '../kafka/events';
 import type { MessageConsumerFactory } from '../kafka/messages';
 import { readMessagesPage } from '../kafka/messages';
 import { runTail } from '../kafka/tail';
-import { readJsonBody } from '../json';
+import { HttpError, readJsonBody } from '../json';
 import { requireParam, type Router } from '../router';
-import { openSseStream, type SseStream } from '../sse';
+import type { SseStream } from '../sse';
+import { registerStream, type StreamHub } from '../stream-hub';
 
 export interface MessagesRouteContext {
   readonly pool: AdminPool;
   readonly consumerFactory: MessageConsumerFactory;
-  /** Caps how many undelivered tail messages one SSE connection buffers — see `kafka/tail.ts`. */
+  /** Caps how many undelivered messages one tail buffers — see `kafka/tail.ts`. */
   readonly maxTail: number;
   readonly events: StudioEventBus;
+  /** Also serves the tail to stream channel subscriptions. */
+  readonly streams?: StreamHub;
   getActiveProfile(): string | null;
 }
 
@@ -52,52 +55,53 @@ export function registerMessageRoutes(router: Router, context: MessagesRouteCont
     sendJson(res, 200, response);
   });
 
-  router.get('/api/topics/:name/tail', async (req, res, params, url) => {
+  registerStream(router, context.streams, '/api/topics/:name/tail', async (params, url) => {
     const name = requireParam(params, 'name');
     const parsed = tailQuerySchema.safeParse(queryParams(url));
     if (!parsed.success) {
-      sendError(res, 400, 'bad_request', 'invalid tail query', { issues: parsed.error.issues });
-      return;
+      throw new HttpError(400, 'bad_request', 'invalid tail query', { issues: parsed.error.issues });
     }
 
     const profile = context.getActiveProfile();
     const admin = await context.pool.get(profile);
-    const consumer = context.consumerFactory(profile).consumer();
-    const controller = new AbortController();
-    const stream = openSseStream(req, res, () => controller.abort());
-    // Forwards every delivered frame to the activity firehose too — the board's particle layer is
-    // this studio's own tailing, not a separate signal.
-    const observedStream: Pick<SseStream, 'send'> = {
-      send(event, data) {
-        stream.send(event, data);
-        if (event === 'message') {
-          const message = data as MessageRecord;
-          context.events.publish({
-            kind: 'consume',
-            topic: name,
-            partition: message.partition,
-            count: 1,
-            bytes: messageBytes(message),
-          });
-        }
-      },
-    };
 
-    try {
-      await runTail(
-        admin,
-        consumer,
-        observedStream,
-        { topic: name, partition: parsed.data.partition, maxBuffered: context.maxTail },
-        controller.signal,
-      );
-    } catch (error) {
-      // Named `tail-error`, not `error` — `EventSource` fires its own native `error` on every
-      // connection drop, and a same-named custom event would be indistinguishable from that.
-      stream.send('tail-error', { message: error instanceof Error ? error.message : 'tail failed' });
-    } finally {
-      stream.close();
-    }
+    return async (stream, signal) => {
+      // Created here, not above: a subscription cancelled while the admin connects never starts.
+      const consumer = context.consumerFactory(profile).consumer();
+      // Forwards every delivered frame to the activity firehose too — the board's particle layer is
+      // this studio's own tailing, not a separate signal.
+      const observedStream: Pick<SseStream, 'send'> = {
+        send(event, data) {
+          stream.send(event, data);
+          if (event === 'message') {
+            const message = data as MessageRecord;
+            context.events.publish({
+              kind: 'consume',
+              topic: name,
+              partition: message.partition,
+              count: 1,
+              bytes: messageBytes(message),
+            });
+          }
+        },
+      };
+
+      try {
+        await runTail(
+          admin,
+          consumer,
+          observedStream,
+          { topic: name, partition: parsed.data.partition, maxBuffered: context.maxTail },
+          signal,
+        );
+      } catch (error) {
+        // Named `tail-error`, not `error` — `EventSource` fires its own native `error` on every
+        // connection drop, and a same-named custom event would be indistinguishable from that.
+        stream.send('tail-error', { message: error instanceof Error ? error.message : 'tail failed' });
+      } finally {
+        stream.close();
+      }
+    };
   });
 
   // A `POST` only because the query needs a body (a timestamp, optionally a partition) — it reads

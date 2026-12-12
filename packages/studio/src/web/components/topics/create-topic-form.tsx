@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useForm } from '@tanstack/react-form';
+import { useRef, useState } from 'react';
+import { useForm, type AnyFieldApi } from '@tanstack/react-form';
 import { z } from 'zod';
 import { topicNameSchema } from '../../../shared/contracts/topic';
 import { Button } from '../ui/button';
@@ -18,16 +18,33 @@ const optionalPositiveIntegerSchema = z
     message: 'must be a positive whole number',
   });
 
-function fieldErrorMessage(errors: readonly unknown[]): string {
-  return errors
-    .map((error) =>
-      typeof error === 'string'
-        ? error
-        : typeof error === 'object' && error !== null && 'message' in error
-          ? String(error.message)
-          : String(error),
-    )
-    .join(', ');
+/** Form order, so a failed submit can focus the first invalid field. */
+const VALIDATED_FIELD_NAMES = ['topic', 'numPartitions', 'replicationFactor'] as const;
+
+/** First issue only: schemas order their checks most-relevant first. */
+function firstErrorMessage(errors: readonly unknown[]): string | undefined {
+  const [error] = errors;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object' && error !== null && 'message' in error) return String(error.message);
+  return undefined;
+}
+
+function FieldError({ field }: { readonly field: AnyFieldApi }) {
+  const message = firstErrorMessage(field.state.meta.errors);
+  if (message === undefined) return null;
+  return (
+    <p id={`${field.name}-error`} className="text-sm text-destructive">
+      {message}
+    </p>
+  );
+}
+
+function errorAriaProps(field: AnyFieldApi) {
+  const isInvalid = firstErrorMessage(field.state.meta.errors) !== undefined;
+  return {
+    'aria-invalid': isInvalid,
+    'aria-describedby': isInvalid ? `${field.name}-error` : undefined,
+  };
 }
 
 export interface CreateTopicFormValues {
@@ -50,9 +67,14 @@ let nextRowId = 0;
  * {@link topicNameSchema} — the same schema `POST /api/topics` validates the request body with, so
  * a topic name the form accepts is one the server will too. Config entries are plain local state:
  * a dynamic key/value list doesn't need form-library array plumbing to stay correct.
+ *
+ * Fields validate on blur and on submit, then on every change once visited or submitted, so errors
+ * never appear while the user is still typing a first value. Submit stays enabled: an invalid submit
+ * moves focus to the first invalid field, whose error is linked through `aria-describedby`.
  */
 export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateTopicFormProps) {
   const [configRows, setConfigRows] = useState<ConfigEntryRow[]>([]);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const form = useForm({
     defaultValues: { topic: '', numPartitions: '', replicationFactor: '' },
@@ -69,10 +91,33 @@ export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateT
         ...(Object.keys(configEntries).length > 0 ? { configEntries } : {}),
       });
     },
+    onSubmitInvalid: () => {
+      void focusFirstInvalidField();
+    },
   });
+
+  async function focusFirstInvalidField(): Promise<void> {
+    // When a field already shows an error, the first submit stops before validating the rest, so
+    // check them all here before choosing which one to focus.
+    await form.validateAllFields('submit');
+    const firstInvalidName = VALIDATED_FIELD_NAMES.find((name) => (form.getFieldMeta(name)?.errors.length ?? 0) > 0);
+    if (firstInvalidName === undefined) return;
+    const input = formRef.current?.elements.namedItem(firstInvalidName);
+    if (input instanceof HTMLElement) input.focus();
+  }
+
+  // Validators are registered as `onBlur` only, and re-run under that same cause here, so one error
+  // slot per field is always current — a separate `onChange` slot would leave a stale blur error behind.
+  function handleFieldChange(field: AnyFieldApi, value: string): void {
+    field.handleChange(value);
+    const hasBeenVisited = field.state.meta.isBlurred || form.state.submissionAttempts > 0;
+    if (hasBeenVisited) void field.validate('blur');
+  }
 
   return (
     <form
+      ref={formRef}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -80,7 +125,7 @@ export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateT
       }}
       className="flex flex-col gap-4"
     >
-      <form.Field name="topic" validators={{ onChange: topicNameSchema }}>
+      <form.Field name="topic" validators={{ onBlur: topicNameSchema }}>
         {(field) => (
           <div className="flex flex-col gap-1.5">
             <label htmlFor={field.name} className="text-sm font-medium">
@@ -91,22 +136,17 @@ export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateT
               name={field.name}
               value={field.state.value}
               onBlur={field.handleBlur}
-              onChange={(event) => field.handleChange(event.target.value)}
-              aria-invalid={field.state.meta.errors.length > 0}
-              aria-describedby={field.state.meta.errors.length > 0 ? `${field.name}-error` : undefined}
+              onChange={(event) => handleFieldChange(field, event.target.value)}
+              {...errorAriaProps(field)}
               autoFocus
             />
-            {field.state.meta.errors.length > 0 && (
-              <p id={`${field.name}-error`} className="text-sm text-destructive" role="alert">
-                {fieldErrorMessage(field.state.meta.errors)}
-              </p>
-            )}
+            <FieldError field={field} />
           </div>
         )}
       </form.Field>
 
       <div className="grid grid-cols-2 gap-4">
-        <form.Field name="numPartitions" validators={{ onChange: optionalPositiveIntegerSchema }}>
+        <form.Field name="numPartitions" validators={{ onBlur: optionalPositiveIntegerSchema }}>
           {(field) => (
             <div className="flex flex-col gap-1.5">
               <label htmlFor={field.name} className="text-sm font-medium">
@@ -120,21 +160,16 @@ export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateT
                 step={1}
                 value={field.state.value}
                 onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.target.value)}
+                onChange={(event) => handleFieldChange(field, event.target.value)}
                 placeholder="broker default"
-                aria-invalid={field.state.meta.errors.length > 0}
-                aria-describedby={field.state.meta.errors.length > 0 ? `${field.name}-error` : undefined}
+                {...errorAriaProps(field)}
               />
-              {field.state.meta.errors.length > 0 && (
-                <p id={`${field.name}-error`} className="text-sm text-destructive" role="alert">
-                  {fieldErrorMessage(field.state.meta.errors)}
-                </p>
-              )}
+              <FieldError field={field} />
             </div>
           )}
         </form.Field>
 
-        <form.Field name="replicationFactor" validators={{ onChange: optionalPositiveIntegerSchema }}>
+        <form.Field name="replicationFactor" validators={{ onBlur: optionalPositiveIntegerSchema }}>
           {(field) => (
             <div className="flex flex-col gap-1.5">
               <label htmlFor={field.name} className="text-sm font-medium">
@@ -148,16 +183,11 @@ export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateT
                 step={1}
                 value={field.state.value}
                 onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.target.value)}
+                onChange={(event) => handleFieldChange(field, event.target.value)}
                 placeholder="broker default"
-                aria-invalid={field.state.meta.errors.length > 0}
-                aria-describedby={field.state.meta.errors.length > 0 ? `${field.name}-error` : undefined}
+                {...errorAriaProps(field)}
               />
-              {field.state.meta.errors.length > 0 && (
-                <p id={`${field.name}-error`} className="text-sm text-destructive" role="alert">
-                  {fieldErrorMessage(field.state.meta.errors)}
-                </p>
-              )}
+              <FieldError field={field} />
             </div>
           )}
         </form.Field>
@@ -225,13 +255,9 @@ export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateT
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <form.Subscribe selector={(state) => [state.canSubmit] as const}>
-          {([canSubmit]) => (
-            <Button type="submit" disabled={!canSubmit || pending}>
-              {pending ? 'Creating…' : 'Create topic'}
-            </Button>
-          )}
-        </form.Subscribe>
+        <Button type="submit" disabled={pending}>
+          {pending ? 'Creating…' : 'Create topic'}
+        </Button>
       </div>
     </form>
   );

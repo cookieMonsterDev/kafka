@@ -29,9 +29,27 @@ export function formatBytes(value: string | null): string {
   return `${amount.toFixed(precision)} ${BYTE_UNITS[unitIndex]}`;
 }
 
-/** A decimal-string epoch-millisecond timestamp (as the server serializes every `bigint` timestamp) to a locale-formatted date-time, or `'—'` when unparseable. */
-export function formatTimestamp(value: string): string {
+const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  fractionalSecondDigits: 3,
+  hourCycle: 'h23',
+  timeZoneName: 'short',
+});
+
+/** A decimal-string epoch-millisecond timestamp (as the server serializes every `bigint` timestamp), or `undefined` when it is negative or out of range. */
+export function parseTimestamp(value: string): Date | undefined {
   const ms = Number(value);
-  if (!Number.isFinite(ms) || ms < 0) return '—';
-  return new Date(ms).toLocaleString();
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+/** A local date-time with milliseconds and the time zone, so records within one second stay distinguishable. */
+export function formatTimestamp(date: Date): string {
+  return TIMESTAMP_FORMAT.format(date);
 }

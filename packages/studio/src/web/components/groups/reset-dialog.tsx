@@ -5,6 +5,7 @@ import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { browserTimeZone, localDateTimeToEpochMs } from '../../lib/local-date-time';
 
 type ResetKind = GroupOffsetResetTarget['to'];
 
@@ -38,19 +39,26 @@ export function ResetOffsetsDialog({ open, onOpenChange, partitionLag, pending, 
   const [timestamp, setTimestamp] = useState('');
 
   const rows = topic === null ? [] : partitionLag.filter((entry) => entry.topic === topic);
-  const timestampMs = Date.parse(timestamp);
+  const timestampMs = localDateTimeToEpochMs(timestamp);
   const canConfirm =
     topic !== null &&
     rows.length > 0 &&
     (kind !== 'offset' || /^\d+$/.test(offset.trim())) &&
-    (kind !== 'timestamp' || !Number.isNaN(timestampMs));
+    (kind !== 'timestamp' || timestampMs !== undefined);
 
   function handleConfirm(): void {
     if (!canConfirm || topic === null) return;
-    const partitions: GroupOffsetResetTarget[] = rows.map((row) => {
-      if (kind === 'offset') return { partition: row.partition, to: 'offset', offset: offset.trim() };
-      if (kind === 'timestamp') return { partition: row.partition, to: 'timestamp', timestamp: timestampMs };
-      return { partition: row.partition, to: kind };
+    if (kind === 'timestamp') {
+      if (timestampMs === undefined) return;
+      onConfirm(
+        topic,
+        rows.map(({ partition }) => ({ partition, to: 'timestamp', timestamp: timestampMs })),
+      );
+      return;
+    }
+    const partitions = rows.map(({ partition }): GroupOffsetResetTarget => {
+      if (kind === 'offset') return { partition, to: 'offset', offset: offset.trim() };
+      return { partition, to: kind };
     });
     onConfirm(topic, partitions);
   }
@@ -124,6 +132,10 @@ export function ResetOffsetsDialog({ open, onOpenChange, partitionLag, pending, 
                 value={timestamp}
                 onChange={setTimestamp}
               />
+              <p className="text-xs text-muted-foreground">
+                {`Local time in ${browserTimeZone()}.`}
+                {timestampMs !== undefined && ` Resets to the offset as of ${new Date(timestampMs).toISOString()}.`}
+              </p>
             </div>
           )}
 

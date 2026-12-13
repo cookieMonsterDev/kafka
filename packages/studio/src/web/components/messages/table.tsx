@@ -3,7 +3,7 @@ import { Inbox } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MessageRecord } from '../../../shared/contracts/message';
 import { decodeMessageField } from '../../lib/decode';
-import { formatTimestamp } from '../../lib/utils';
+import { MessageTimestamp } from './message-timestamp';
 import { EmptyState } from '../ui/empty-state';
 import type { MessageFiltersValue } from './filters';
 
@@ -69,7 +69,7 @@ export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKe
                 <th role="columnheader" scope="col" className="w-24 shrink-0 px-3 py-2">
                   Offset
                 </th>
-                <th role="columnheader" scope="col" className="w-44 shrink-0 px-3 py-2">
+                <th role="columnheader" scope="col" className="w-60 shrink-0 px-3 py-2">
                   Timestamp
                 </th>
                 <th role="columnheader" scope="col" className="w-1/4 shrink-0 px-3 py-2">
@@ -126,8 +126,8 @@ export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKe
                         {message.offset}
                       </button>
                     </td>
-                    <td role="cell" className="w-44 shrink-0 px-3 py-1.5 text-muted-foreground">
-                      {formatTimestamp(message.timestamp)}
+                    <td role="cell" className="w-60 shrink-0 px-3 py-1.5 text-muted-foreground tabular-nums">
+                      <MessageTimestamp value={message.timestamp} />
                     </td>
                     <td role="cell" className="w-1/4 shrink-0 min-w-0 truncate px-3 py-1.5 font-mono text-xs">
                       {decodedKey}

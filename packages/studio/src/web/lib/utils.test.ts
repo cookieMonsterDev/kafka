@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatTimestamp } from './utils';
+import { formatBytes, formatTimestamp, parseTimestamp } from './utils';
 
 describe('formatBytes', () => {
   it('formats null as an em dash', () => {
@@ -28,16 +28,26 @@ describe('formatBytes', () => {
   });
 });
 
+describe('parseTimestamp', () => {
+  it('reads a valid epoch-millisecond string', () => {
+    expect(parseTimestamp('1767225600123')?.toISOString()).toBe('2026-01-01T00:00:00.123Z');
+  });
+
+  it('treats a negative, unparseable, or out-of-range value as unavailable', () => {
+    for (const value of ['-1', 'not-a-number', '9999999999999999999']) {
+      expect(parseTimestamp(value)).toBeUndefined();
+    }
+  });
+});
+
 describe('formatTimestamp', () => {
-  it('formats a valid epoch-millisecond string as a locale date-time', () => {
-    expect(formatTimestamp('0')).toBe(new Date(0).toLocaleString());
-  });
-
-  it('treats a negative value as unavailable', () => {
-    expect(formatTimestamp('-1')).toBe('—');
-  });
-
-  it('treats an unparseable value as unavailable', () => {
-    expect(formatTimestamp('not-a-number')).toBe('—');
+  it('keeps milliseconds and names the time zone', () => {
+    const text = formatTimestamp(new Date(Date.UTC(2026, 0, 1, 0, 0, 0, 123)));
+    expect(text).toMatch(/\.123\b/);
+    expect(text).not.toBe(formatTimestamp(new Date(Date.UTC(2026, 0, 1, 0, 0, 0, 124))));
+    const zoneName = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+      .formatToParts(new Date(Date.UTC(2026, 0, 1)))
+      .find((part) => part.type === 'timeZoneName')?.value;
+    expect(text).toContain(zoneName);
   });
 });

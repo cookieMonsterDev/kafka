@@ -267,6 +267,18 @@ describe('StreamChannel', () => {
     expect(sources).toHaveLength(2);
   });
 
+  it('keeps the reopen delay when a stream subscribes while a reopen is scheduled', async () => {
+    const { channel, sources, source } = setup();
+    channel.subscribe('/api/events', listener());
+    source().readyState = 2;
+    source().emit('error');
+    channel.subscribe('/api/topics/orders/tail', listener());
+
+    expect(sources).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sources).toHaveLength(2);
+  });
+
   it('deletes a stopped subscription, also when its POST answers after the stop', async () => {
     const { channel, source, posts, calls } = setup();
     const stopOpen = channel.subscribe('/api/events', listener());

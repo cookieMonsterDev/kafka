@@ -57,6 +57,45 @@ describe('runTail', () => {
     await runTail(admin, consumer, stream, { topic: 'orders', maxBuffered: 10 }, new AbortController().signal);
 
     expect(seek).toHaveBeenCalledWith({ topic: 'orders', partition: 0, offset: 7n });
+    expect(stream.send).toHaveBeenCalledWith('start', { positions: [{ partition: 0, offset: '7' }] });
+  });
+
+  it('resumes each partition from the given offset, clamped to the records it still holds', async () => {
+    const admin = createFakeAdmin({
+      fetchTopicOffsets: async () => [offset(0, 0n, 30n), offset(1, 12n, 30n), offset(2, 0n, 30n), offset(3, 0n, 30n)],
+    });
+    const seek = vi.fn();
+    const consumer = createFakeMessageConsumer({
+      connect: async () => {},
+      disconnect: async () => {},
+      assign: async () => {},
+      seek,
+      stream: async function* () {},
+    });
+    const stream = { send: vi.fn() };
+    const resume = new Map([
+      [0, 9n],
+      [1, 5n],
+      [2, 31n],
+      [7, 1n],
+    ]);
+
+    await runTail(admin, consumer, stream, { topic: 'orders', maxBuffered: 10, resume }, new AbortController().signal);
+
+    expect(seek.mock.calls.map(([target]) => target as { partition: number; offset: bigint })).toEqual([
+      { topic: 'orders', partition: 0, offset: 9n },
+      { topic: 'orders', partition: 1, offset: 12n },
+      { topic: 'orders', partition: 2, offset: 30n },
+      { topic: 'orders', partition: 3, offset: 30n },
+    ]);
+    expect(stream.send).toHaveBeenCalledWith('start', {
+      positions: [
+        { partition: 0, offset: '9' },
+        { partition: 1, offset: '12' },
+        { partition: 2, offset: '30' },
+        { partition: 3, offset: '30' },
+      ],
+    });
   });
 
   it('sends each new message as a "message" frame, in order', async () => {
@@ -129,12 +168,14 @@ describe('runTail', () => {
       },
     });
     const stream = {
-      send: vi.fn(() => controller.abort()),
+      send: vi.fn((event: string) => {
+        if (event === 'message') controller.abort();
+      }),
     };
 
     await runTail(admin, consumer, stream, { topic: 'orders', maxBuffered: 10 }, controller.signal);
 
-    expect(stream.send).toHaveBeenCalledTimes(1);
+    expect(stream.send.mock.calls.filter(([event]) => event === 'message')).toHaveLength(1);
   });
 
   it('always disconnects the consumer, even when assigning partitions fails', async () => {

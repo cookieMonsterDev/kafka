@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { StudioEvent } from '../../shared/contracts/event';
 import type { MessageRecord } from '../../shared/contracts/message';
+import { startMessageTail, type MissedOffsetRange } from './message-tail';
 import type { RingBuffer } from './ring-buffer';
 import { subscribeStream } from './streams';
 
@@ -37,6 +38,8 @@ export interface UseMessageTailResult {
   readonly messages: readonly MessageRecord[];
   /** Total messages the server's buffer had to drop because this tail fell behind. */
   readonly droppedCount: number;
+  /** Offsets a reconnected tail could not resume from, so they were never shown. */
+  readonly missedRanges: readonly MissedOffsetRange[];
   readonly error: string | null;
   clear(): void;
 }
@@ -46,42 +49,34 @@ export function useMessageTail(url: string | null, options: UseMessageTailOption
   const maxMessages = options.maxMessages ?? DEFAULT_MAX_TAILED_MESSAGES;
   const [messages, setMessages] = useState<readonly MessageRecord[]>([]);
   const [droppedCount, setDroppedCount] = useState(0);
+  const [missedRanges, setMissedRanges] = useState<readonly MissedOffsetRange[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setMessages([]);
     setDroppedCount(0);
+    setMissedRanges([]);
     setError(null);
     if (url === null) return;
 
-    let failed = false;
-    return subscribeStream(url, {
-      onFrame(event, data) {
-        if (event === 'message') {
-          setMessages((current) => {
-            const next = [...current, data as MessageRecord];
-            return next.length > maxMessages ? next.slice(next.length - maxMessages) : next;
-          });
-        } else if (event === 'gap') {
-          const dropped = (data as { dropped?: unknown } | null)?.dropped;
-          if (typeof dropped === 'number') setDroppedCount((count) => count + dropped);
-        } else if (event === 'tail-error') {
-          // The server ends the stream right after it.
-          failed = true;
-          const message = (data as { message?: unknown } | null)?.message;
-          setError(typeof message === 'string' ? message : 'the tail stream failed');
-        }
+    return startMessageTail(url, {
+      onMessage(message) {
+        setMessages((current) => {
+          const next = [...current, message];
+          return next.length > maxMessages ? next.slice(next.length - maxMessages) : next;
+        });
       },
-      onEnd() {
-        if (!failed) setError('the tail stream ended');
+      onDropped(count) {
+        setDroppedCount((total) => total + count);
       },
-      onError(rejection) {
-        setError(rejection.message);
+      onMissed(range) {
+        setMissedRanges((current) => [...current, range]);
       },
+      onError: setError,
     });
   }, [url, maxMessages]);
 
-  return { messages, droppedCount, error, clear: () => setMessages([]) };
+  return { messages, droppedCount, missedRanges, error, clear: () => setMessages([]) };
 }
 
 /**

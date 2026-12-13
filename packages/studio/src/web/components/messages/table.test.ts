@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { MessageRecord } from '../../../shared/contracts/message';
+import type { MissedOffsetRange } from '../../lib/message-tail';
 import { MessagesTable } from './table';
 
 vi.mock('@tanstack/react-virtual', () => ({
@@ -22,15 +23,25 @@ const message: MessageRecord = {
   size: 0,
 };
 
-function render(selectedKey: string | null, messages: readonly MessageRecord[] = [message]): string {
+interface RenderOptions {
+  readonly mode?: 'history' | 'live';
+  readonly missedRanges?: readonly MissedOffsetRange[];
+}
+
+function render(
+  selectedKey: string | null,
+  messages: readonly MessageRecord[] = [message],
+  { mode = 'history', missedRanges = [] }: RenderOptions = {},
+): string {
   return renderToStaticMarkup(
     createElement(MessagesTable, {
-      mode: 'history',
+      mode,
       filtered: messages,
       decoder: 'utf8',
       selectedKey,
       onSelectKey: () => undefined,
       droppedCount: 0,
+      missedRanges,
     }),
   );
 }
@@ -59,5 +70,19 @@ describe('MessagesTable accessibility', () => {
     expect(html).toContain('No messages found');
     expect(html).toContain('aria-rowcount="1"');
     expect(html).not.toContain('aria-pressed');
+  });
+});
+
+describe('MessagesTable live notices', () => {
+  it('names every offset range the live tail could not resume', () => {
+    const html = render(null, [message], {
+      mode: 'live',
+      missedRanges: [
+        { partition: 0, from: '9', to: '17' },
+        { partition: 1, from: '4', to: '4' },
+      ],
+    });
+    expect(html).toMatch(/<div aria-live="polite"><p[^>]*>Records may be missing on partition 0 \(offsets 9–17\)/);
+    expect(html).toContain('Records may be missing on partition 1 (offset 4)');
   });
 });

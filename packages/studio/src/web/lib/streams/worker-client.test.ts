@@ -145,11 +145,13 @@ describe('WorkerStreamClient', () => {
 
   it('says goodbye on pagehide and re-registers its subscriptions on a back/forward cache restore', () => {
     const { client, workers, worker, page } = setup();
-    client.subscribe('/api/events', listener());
+    const events = listener();
+    client.subscribe('/api/events', events);
     page.emit('pagehide', true);
 
     expect(worker(0).port.sent.at(-1)).toEqual({ type: 'goodbye' });
     expect(worker(0).port.closed).toBe(true);
+    expect(events.onDisconnect).toHaveBeenCalledOnce();
 
     page.emit('pageshow', false);
     expect(workers).toHaveLength(1);

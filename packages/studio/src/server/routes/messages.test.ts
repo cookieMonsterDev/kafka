@@ -275,7 +275,7 @@ describe('registerMessageRoutes', () => {
 
   it('serves a tail on a stream channel, still publishing consume activity, and ends it when the tail finishes', async () => {
     const context = buildContext(
-      { fetchTopicOffsets: async () => [{ partition: 1, offset: 0n, high: 0n, low: 0n }] },
+      { fetchTopicOffsets: async () => [{ partition: 1, offset: 5n, high: 5n, low: 0n }] },
       () => ({
         consumer: () =>
           createFakeMessageConsumer({
@@ -300,8 +300,12 @@ describe('registerMessageRoutes', () => {
 
     await withServer(context, async (baseUrl) => {
       const channel = await openStreamChannel(baseUrl);
-      expect((await channel.subscribe('tail', '/api/topics/orders/tail?partition=1')).status).toBe(201);
+      expect((await channel.subscribe('tail', '/api/topics/orders/tail?partition=1&resume=1:0')).status).toBe(201);
 
+      expect(await channel.events.next()).toEqual({
+        event: 'frame',
+        data: { id: 'tail', event: 'start', data: { positions: [{ partition: 1, offset: '0' }] } },
+      });
       expect(await channel.events.next()).toMatchObject({
         event: 'frame',
         data: { id: 'tail', event: 'message', data: { partition: 1, value: Buffer.from('hi').toString('base64') } },

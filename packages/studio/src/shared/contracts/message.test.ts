@@ -4,6 +4,7 @@ import {
   deleteRecordsRequestSchema,
   messagesQuerySchema,
   seekByTimeRequestSchema,
+  formatTailResume,
   tailQuerySchema,
 } from './message';
 
@@ -52,6 +53,29 @@ describe('tailQuerySchema', () => {
 
   it('rejects a negative partition', () => {
     expect(tailQuerySchema.safeParse({ partition: '-1' }).success).toBe(false);
+  });
+
+  it('parses resume offsets per partition', () => {
+    const result = tailQuerySchema.safeParse({ resume: '0:9,2:18446744073709551615' });
+    expect(result.success && result.data.resume).toEqual(
+      new Map([
+        [0, 9n],
+        [2, 18446744073709551615n],
+      ]),
+    );
+  });
+
+  it.each(['', '0', '0:', ':1', '0:1,', '0:-1', '0:1;1:2'])('rejects the resume value %j', (resume) => {
+    expect(tailQuerySchema.safeParse({ resume }).success).toBe(false);
+  });
+
+  it('reads back what formatTailResume writes', () => {
+    const positions = new Map([
+      [1, 20n],
+      [0, 9n],
+    ]);
+    const result = tailQuerySchema.safeParse({ resume: formatTailResume(positions) });
+    expect(result.success && result.data.resume).toEqual(positions);
   });
 });
 

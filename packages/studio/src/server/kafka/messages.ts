@@ -49,7 +49,7 @@ function toRange(partition: number, low: bigint, high: bigint): PartitionRange {
   return { partition, low: low.toString(), high: high.toString() };
 }
 
-function clampOffset(value: bigint, low: bigint, high: bigint): bigint {
+export function clampOffset(value: bigint, low: bigint, high: bigint): bigint {
   if (value < low) return low;
   if (value > high) return high;
   return value;

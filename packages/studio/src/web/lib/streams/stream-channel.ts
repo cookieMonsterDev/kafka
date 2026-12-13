@@ -92,7 +92,8 @@ export class StreamChannel implements StreamTransport {
     };
     this.subscriptions.set(subscription.id, subscription);
     this.cancelIdleClose();
-    if (this.source === null) this.connect();
+    // A scheduled reopen connects it too, after the delay that spares a failing server.
+    if (this.source === null && this.reopenTimer === null) this.connect();
     else if (this.channelId !== null) void this.post(subscription, this.channelId);
     return () => this.unsubscribe(subscription);
   }

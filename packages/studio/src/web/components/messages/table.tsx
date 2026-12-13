@@ -3,6 +3,7 @@ import { Inbox } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MessageRecord } from '../../../shared/contracts/message';
 import { decodeMessageField } from '../../lib/decode';
+import type { MissedOffsetRange } from '../../lib/message-tail';
 import { formatTimestamp } from '../../lib/utils';
 import { EmptyState } from '../ui/empty-state';
 import type { MessageFiltersValue } from './filters';
@@ -20,10 +21,23 @@ export interface MessagesTableProps {
   readonly selectedKey: string | null;
   readonly onSelectKey: (key: string | null) => void;
   readonly droppedCount: number;
+  readonly missedRanges: readonly MissedOffsetRange[];
+}
+
+function formatOffsetRange({ from, to }: MissedOffsetRange): string {
+  return from === to ? `offset ${from}` : `offsets ${from}–${to}`;
 }
 
 /** The virtualized message list — its own component so `MessagesPage` isn't also the thing owning a `useVirtualizer` instance and 100+ lines of row markup. */
-export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKey, droppedCount }: MessagesTableProps) {
+export function MessagesTable({
+  mode,
+  filtered,
+  decoder,
+  selectedKey,
+  onSelectKey,
+  droppedCount,
+  missedRanges,
+}: MessagesTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const virtualizer = useVirtualizer({
@@ -43,11 +57,25 @@ export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKe
 
   return (
     <div className="overflow-hidden rounded-xl border border-border">
-      {mode === 'live' && droppedCount > 0 && (
-        <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-          {droppedCount} message{droppedCount === 1 ? '' : 's'} arrived too fast to keep up with and were dropped from
-          this view.
-        </p>
+      {mode === 'live' && (
+        // Always rendered while live, so screen readers announce notices that appear mid-stream.
+        <div aria-live="polite">
+          {droppedCount > 0 && (
+            <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+              {droppedCount} message{droppedCount === 1 ? '' : 's'} arrived too fast to keep up with and were dropped
+              from this view.
+            </p>
+          )}
+          {missedRanges.map((range) => (
+            <p
+              key={`${String(range.partition)}:${range.from}`}
+              className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+            >
+              Records may be missing on partition {range.partition} ({formatOffsetRange(range)}): the live tail could
+              not resume there after reconnecting.
+            </p>
+          ))}
+        </div>
       )}
       <div
         ref={scrollRef}

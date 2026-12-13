@@ -187,6 +187,7 @@ function MessagesPage() {
             selectedKey={selectedKey}
             onSelectKey={setSelectedKey}
             droppedCount={tail.droppedCount}
+            missedRanges={tail.missedRanges}
           />
         )}
       </section>

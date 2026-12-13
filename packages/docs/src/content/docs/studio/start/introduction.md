@@ -35,7 +35,9 @@ edits. Non-negative millisecond settings show a readable duration below the raw 
 sentinel values stay unchanged because their meaning depends on the setting.
 
 In Messages, **History** reads stored records and **Live** selects a stream of new records. Live is
-a mode selector, not a pause button; switch to History to stop tailing.
+a mode selector, not a pause button; switch to History to stop tailing. After a dropped connection,
+Live continues from the last record it showed on each partition, and names any offsets it could not
+recover.
 
 ## Debugging event flows
 

@@ -57,7 +57,11 @@ export class WorkerStreamClient implements StreamTransport {
   private releaseLock: (() => void) | null = null;
   private closed = false;
 
-  private readonly handlePageHide = (): void => this.detach();
+  private readonly handlePageHide = (): void => {
+    this.detach();
+    // The worker drops this tab's streams on goodbye; listeners hear of it so they can restart from where they stopped.
+    for (const { listener } of [...this.subscriptions.values()]) listener.onDisconnect?.();
+  };
   private readonly handlePageShow = (event: PageTransitionEvent): void => {
     if (event.persisted && this.port === null && !this.closed) this.attachOrFail();
   };

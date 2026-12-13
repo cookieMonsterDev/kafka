@@ -5,6 +5,7 @@ import { chmodSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, stat
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { findFreePort } from '../../src/testing/free-port';
 import { buildProduction } from '../helpers/production-build';
@@ -146,13 +147,14 @@ describe('npm tarball', () => {
 
   it('allows only same-origin scripts and the two inline scripts in the shipped SPA', async () => {
     const studio = await startInstalledStudio();
+    const window = new Window();
     try {
       const shell = await fetch(studio.url);
       expect(shell.status).toBe(200);
       expect(shell.headers.get('content-type')).toContain('text/html');
-      const html = await shell.text();
-      const hashes = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), ([, script = '']) => {
-        const hash = createHash('sha256').update(script.replaceAll(/\r\n?/g, '\n')).digest('base64');
+      const document = new window.DOMParser().parseFromString(await shell.text(), 'text/html');
+      const hashes = Array.from(document.querySelectorAll('script:not([src])'), (script) => {
+        const hash = createHash('sha256').update(script.textContent.replaceAll(/\r\n?/g, '\n')).digest('base64');
         return `'sha256-${hash}'`;
       });
       expect(hashes).toHaveLength(2);
@@ -160,6 +162,7 @@ describe('npm tarball', () => {
         `script-src 'self' ${hashes.join(' ')}`,
       );
     } finally {
+      await window.happyDOM.close();
       await studio.stop();
     }
   });

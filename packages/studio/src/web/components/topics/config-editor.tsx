@@ -7,7 +7,8 @@ import { Input } from '../ui/input';
 
 export interface ConfigEditorProps {
   readonly configs: readonly TopicConfigEntry[];
-  readonly onSave: (input: AlterTopicConfigsRequest) => void;
+  /** Call `options.onSuccess` once the broker applies the change; the editor keeps its pending edits until then. */
+  readonly onSave: (input: AlterTopicConfigsRequest, options: { readonly onSuccess: () => void }) => void;
   readonly pending?: boolean;
 }
 
@@ -17,7 +18,8 @@ type PendingEdits = Record<string, string | null>;
 /**
  * Every entry starts at its current broker value; typing in one queues a `set`, "Reset" on a
  * non-default entry queues an `unset` — nothing reaches the server until Save, so a config page
- * left open with unsaved edits can't drift out from under the operator.
+ * left open with unsaved edits can't drift out from under the operator. A rejected save applies
+ * nothing, so the operator can fix the rejected value and retry.
  */
 export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorProps) {
   const durationId = useId();
@@ -67,14 +69,23 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
   }
 
   function save(): void {
+    const submitted = edits;
     const set: Record<string, string> = {};
     const unset: string[] = [];
-    for (const [name, value] of Object.entries(edits)) {
+    for (const [name, value] of Object.entries(submitted)) {
       if (value === null) unset.push(name);
       else set[name] = value;
     }
-    onSave({ ...(Object.keys(set).length > 0 ? { set } : {}), ...(unset.length > 0 ? { unset } : {}) });
-    setEdits({});
+    onSave(
+      { ...(Object.keys(set).length > 0 ? { set } : {}), ...(unset.length > 0 ? { unset } : {}) },
+      {
+        // Keep any row edited again while the request was in flight: the broker has not seen that value.
+        onSuccess: () =>
+          setEdits((current) =>
+            Object.fromEntries(Object.entries(current).filter(([name, value]) => submitted[name] !== value)),
+          ),
+      },
+    );
   }
 
   return (

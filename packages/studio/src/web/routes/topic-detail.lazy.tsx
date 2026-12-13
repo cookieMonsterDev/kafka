@@ -207,7 +207,7 @@ function TopicDetailPage() {
                 <ConfigEditor
                   configs={data.configs}
                   pending={configMutation.isPending}
-                  onSave={(input) => configMutation.mutate(input)}
+                  onSave={(input, options) => configMutation.mutate(input, options)}
                 />
               </div>
               {configMutation.isError && (

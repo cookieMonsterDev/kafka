@@ -80,6 +80,7 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
 
 - From a topic, use **Browse messages** or **Produce** to preselect it on the next page.
 - Filter configuration by key or choose **Overrides only**; pending edits survive filter changes.
+- A rejected configuration save applies nothing and keeps the pending edits; fix the value and save again.
 - **Live** selects the new-message stream; switch to **History** to stop it. After a dropped
   connection it resumes from the last record shown on each partition and names any offsets it
   could not recover.

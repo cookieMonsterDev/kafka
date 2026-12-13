@@ -78,6 +78,7 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
 
 ### Browse and recover a session
 
+- Open Studio in its own tab. The server blocks embedding in an iframe, including on the same origin.
 - From a topic, use **Browse messages** or **Produce** to preselect it on the next page.
 - Filter configuration by key or choose **Overrides only**; pending edits survive filter changes.
 - A rejected configuration save applies nothing and keeps the pending edits; fix the value and save again.

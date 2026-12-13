@@ -12,13 +12,15 @@ vi.mock('vite', () => ({ createServer }));
 describe('createDevMiddleware', () => {
   it('starts a middleware-mode vite server rooted at webRoot', async () => {
     const { createDevMiddleware } = await import('./dev');
-    await createDevMiddleware('/some/web/root');
+    const { liveReloadOrigin } = await createDevMiddleware('/some/web/root');
 
     expect(createServer).toHaveBeenCalledWith({
       root: '/some/web/root',
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, ws: { port: 24678 } },
       appType: 'spa',
     });
+    expect(liveReloadOrigin('studio.local:5757')).toBe('ws://studio.local:24678');
+    expect(liveReloadOrigin('localhost; example.com')).toBeUndefined();
   });
 
   it('resolves true once vite calls next() with no error', async () => {

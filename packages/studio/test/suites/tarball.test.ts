@@ -1,10 +1,12 @@
 import type * as StudioModule from '../../src/index';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { findFreePort } from '../../src/testing/free-port';
 import { buildProduction } from '../helpers/production-build';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../');
@@ -116,21 +118,16 @@ describe('npm tarball', () => {
     }
   });
 
-  it('ships the built web spa alongside the server bundle', () => {
-    const webIndex = join(installDir, INSTALLED_PACKAGE_DIR, 'dist/web/index.html');
-    expect(statSync(webIndex).isFile()).toBe(true);
-  });
-
   it('runs kafka-studio --version from the installed bin', () => {
     const output = execFileSync('node', [binPath, '--version'], { encoding: 'utf8' });
     expect(output.trim()).toMatch(/^\d+\.\d+\.\d+/);
   });
 
-  it('runs the embedded shell and packaged line-editor worker without a CLI install', async () => {
+  async function startInstalledStudio() {
     const moduleUrl = pathToFileURL(join(installDir, INSTALLED_PACKAGE_DIR, 'dist/index.js')).href;
     const { startStudio } = (await import(moduleUrl)) as typeof StudioModule;
-    const studio = await startStudio(
-      { browser: 'none', readOnly: true },
+    return startStudio(
+      { browser: 'none', readOnly: true, port: await findFreePort() },
       {
         argv: [],
         env: {},
@@ -145,6 +142,30 @@ describe('npm tarball', () => {
         signal: new AbortController().signal,
       },
     );
+  }
+
+  it('allows only same-origin scripts and the two inline scripts in the shipped SPA', async () => {
+    const studio = await startInstalledStudio();
+    try {
+      const shell = await fetch(studio.url);
+      expect(shell.status).toBe(200);
+      expect(shell.headers.get('content-type')).toContain('text/html');
+      const html = await shell.text();
+      const hashes = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), ([, script = '']) => {
+        const hash = createHash('sha256').update(script.replaceAll(/\r\n?/g, '\n')).digest('base64');
+        return `'sha256-${hash}'`;
+      });
+      expect(hashes).toHaveLength(2);
+      expect(shell.headers.get('content-security-policy')?.split('; ')).toContain(
+        `script-src 'self' ${hashes.join(' ')}`,
+      );
+    } finally {
+      await studio.stop();
+    }
+  });
+
+  it('runs the embedded shell and packaged line-editor worker without a CLI install', async () => {
+    const studio = await startInstalledStudio();
     const headers = { 'x-kafka-studio-token': studio.token, 'content-type': 'application/json' };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
@@ -156,6 +177,7 @@ describe('npm tarball', () => {
         headers,
         signal: controller.signal,
       });
+      expect(events.headers.get('content-security-policy')?.split('; ')).toContain("connect-src 'self'");
       const reader = events.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
       if (reader === undefined) throw new Error('Missing terminal stream');
       await fetch(`${studio.url}api/terminal/sessions/${id}/input`, {

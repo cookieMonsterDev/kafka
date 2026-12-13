@@ -38,7 +38,7 @@ function queryParams(url: URL): Record<string, string> {
   return params;
 }
 
-/** `GET .../messages` is a bounded snapshot read; `GET .../tail` streams new messages over SSE from the moment it opens. Neither replays into the other. */
+/** `GET .../messages` is a bounded snapshot read; `GET .../tail` streams new messages over SSE from the moment it opens, or from `resume` after a reconnect. Neither replays into the other. */
 export function registerMessageRoutes(router: Router, context: MessagesRouteContext): void {
   router.get('/api/topics/:name/messages', async (_req, res, params, url) => {
     const name = requireParam(params, 'name');
@@ -91,7 +91,12 @@ export function registerMessageRoutes(router: Router, context: MessagesRouteCont
           admin,
           consumer,
           observedStream,
-          { topic: name, partition: parsed.data.partition, maxBuffered: context.maxTail },
+          {
+            topic: name,
+            partition: parsed.data.partition,
+            maxBuffered: context.maxTail,
+            resume: parsed.data.resume,
+          },
           signal,
         );
       } catch (error) {

@@ -67,6 +67,23 @@ web UI decodes them per the viewer's chosen decoder. Sending a message accepts p
 `key`/`value` directly — `value: null` is Kafka's tombstone, an explicit delete marker rather than
 "no value".
 
+## Message tail
+
+`GET /api/topics/:name/tail` streams records produced after it opens, on every partition or on
+the one named by `partition`. Its events:
+
+- `start` comes first, with `{ positions: [{ partition, offset }] }`: the offset where the stream
+  starts reading on each partition.
+- `message` carries one record.
+- `gap` with `{ dropped }` counts records the server dropped because the client fell behind.
+- `tail-error` with `{ message }` reports a failure; the stream ends right after it.
+
+To continue after a dropped connection, pass `resume` with the next offset to read per partition
+as `partition:offset` pairs, such as `?resume=0:9,1:20`. A listed partition starts at that offset,
+or at its earliest remaining record if retention has deleted older ones. A partition not listed
+starts at its high watermark. When `start` names an offset past the one requested, the records in
+between are gone; the UI reports them as missing instead of skipping them silently.
+
 ## Stream channel
 
 Browsers open at most about six HTTP/1.1 connections per origin, shared by every tab. One

@@ -1,8 +1,8 @@
 import { readAssignedMessages } from './assigned-consumer';
-import type { MessageRecord } from '../../shared/contracts/message';
+import type { MessageRecord, TailStart } from '../../shared/contracts/message';
 import type { SseStream } from '../sse';
 import type { PooledAdmin } from './admin-pool';
-import { SeenOffsetTracker, toMessageRecord, type PooledMessageConsumer } from './messages';
+import { clampOffset, SeenOffsetTracker, toMessageRecord, type PooledMessageConsumer } from './messages';
 
 export interface TailFrame {
   readonly message: MessageRecord;
@@ -60,11 +60,18 @@ export interface TailOptions {
   readonly maxBuffered: number;
   /** Caps how many `message` frames are written per second, so a burst of production is smoothed rather than flooding the browser in one tick. */
   readonly ratePerSecond?: number;
+  /** The position per partition, from a client reconnecting. A partition missing here starts at its high watermark. */
+  readonly resume?: ReadonlyMap<number, bigint>;
 }
 
 const DEFAULT_RATE_PER_SECOND = 200;
 
-/** Streams newly-produced messages on `topic` (optionally one partition) to `stream` from "now" onward — a tail never replays history, that's the bounded page read (`./messages`). Runs until `signal` aborts or the stream ends; rejects when there is nothing to tail. */
+/**
+ * Streams newly-produced messages on `topic` (optionally one partition) to `stream` from "now" onward,
+ * or from `resume` for a client reconnecting — a tail never replays older history, that's the bounded
+ * page read (`./messages`). The first event, `start`, names where each partition starts so the client
+ * can resume from there. Runs until `signal` aborts or the stream ends; rejects when there is nothing to tail.
+ */
 export async function runTail(
   admin: PooledAdmin,
   consumer: PooledMessageConsumer,
@@ -91,7 +98,16 @@ export async function runTail(
   const queue = new BoundedTailQueue(maxBuffered);
   const seen = new SeenOffsetTracker();
 
-  const assigned = targets.map((offset) => ({ partition: offset.partition, offset: offset.high }));
+  const assigned = targets.map((offset) => {
+    const resume = options.resume?.get(offset.partition);
+    // Records below the low watermark are deleted; past the high watermark the partition was truncated or recreated.
+    const startOffset = resume === undefined ? offset.high : clampOffset(resume, offset.low, offset.high);
+    return { partition: offset.partition, offset: startOffset };
+  });
+  const start: TailStart = {
+    positions: assigned.map((cursor) => ({ partition: cursor.partition, offset: cursor.offset.toString() })),
+  };
+  stream.send('start', start);
 
   for await (const batch of readAssignedMessages(consumer, topic, assigned, { signal })) {
     for (const message of batch.messages) {

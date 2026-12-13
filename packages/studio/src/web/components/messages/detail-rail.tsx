@@ -5,7 +5,7 @@ import type { MessageRecord } from '../../../shared/contracts/message';
 import { decodeMessageField } from '../../lib/decode';
 import { errorMessage } from '../../lib/error-message';
 import { deleteRecords, messagesQueryKeys } from '../../lib/messages-api';
-import { formatTimestamp } from '../../lib/utils';
+import { MessageTimestamp } from './message-timestamp';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -77,7 +77,9 @@ export function MessageDetailRail({ topic, message, decoder }: MessageDetailRail
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Timestamp</dt>
-        <dd>{formatTimestamp(message.timestamp)}</dd>
+        <dd>
+          <MessageTimestamp value={message.timestamp} />
+        </dd>
         <dt className="text-muted-foreground">Size</dt>
         <dd>{message.size} B</dd>
       </dl>

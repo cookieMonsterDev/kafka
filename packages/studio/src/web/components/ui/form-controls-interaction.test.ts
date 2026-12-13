@@ -2,13 +2,14 @@
 import { createElement, useState } from 'react';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DateTimePicker } from './date-time-picker';
 import { SelectInput } from './base-select';
 import { ResetOffsetsDialog } from '../groups/reset-dialog';
+import { browserTimeZone } from '../../lib/local-date-time';
 
-function DateField() {
-  const [value, setValue] = useState('2026-11-07T23:45');
+function DateField({ initial = '2026-11-07T23:45' }: { readonly initial?: string }) {
+  const [value, setValue] = useState(initial);
   return createElement(DateTimePicker, { value, onChange: setValue, label: 'From time (local)' });
 }
 function SelectField() {
@@ -85,5 +86,85 @@ describe('picker keyboard and popup interactions', () => {
     expect(screen.getByRole('dialog', { name: 'Reset offsets' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Reset offsets' }));
     expect(confirm).toHaveBeenCalledWith('orders', [{ partition: 0, to: 'timestamp', timestamp: expect.any(Number) }]);
+  });
+});
+
+// Europe/Kyiv: clocks skip 03:00 -> 04:00 on 2026-03-29 and repeat 03:00-03:59 on 2026-10-25.
+describe('picker around DST changes', () => {
+  beforeAll(() => {
+    vi.stubEnv('TZ', 'Europe/Kyiv');
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('shows the UTC offset and time zone', async () => {
+    const user = userEvent.setup();
+    render(createElement(DateField, { initial: '2026-11-07T23:45+02:00' }));
+    const trigger = screen.getByRole('button', { name: 'From time (local)', description: /23:45 UTC\+02:00/ });
+    await user.click(trigger);
+    expect(screen.getByText(`Time zone: ${browserTimeZone()}`)).toBeTruthy();
+  });
+  it('keeps a skipped hour and says it does not exist instead of moving it forward', async () => {
+    const user = userEvent.setup();
+    render(createElement(DateField, { initial: '2026-03-29T02:00+02:00' }));
+    await user.click(screen.getByRole('button', { name: 'From time (local)' }));
+    await user.click(screen.getByRole('combobox', { name: 'From time (local): hour' }));
+    await user.click(screen.getByRole('option', { name: '03' }));
+    expect(screen.getByRole('combobox', { name: 'From time (local): hour' }).textContent).toBe('03');
+    expect(screen.getByText(/03:00 does not exist on this day/)).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'From time (local)', description: /03:00 not a valid local time/ }),
+    ).toBeTruthy();
+  });
+  it('lets the operator choose which occurrence of a repeated hour to use', async () => {
+    const user = userEvent.setup();
+    render(createElement(DateField, { initial: '2026-10-25T02:30+03:00' }));
+    await user.click(screen.getByRole('button', { name: 'From time (local)' }));
+    await user.click(screen.getByRole('combobox', { name: 'From time (local): hour' }));
+    await user.click(screen.getByRole('option', { name: '03' }));
+    const occurrence = screen.getByRole('combobox', { name: 'From time (local): occurrence' });
+    expect(occurrence.textContent).toContain('First (UTC+03:00)');
+    await user.click(occurrence);
+    await user.click(screen.getByRole('option', { name: 'Second (UTC+02:00)' }));
+    expect(screen.getByRole('button', { name: 'From time (local)', description: /03:30 UTC\+02:00/ })).toBeTruthy();
+  });
+  it('blocks Reset offsets on a skipped time and shows the instant it will send', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-29T00:00:00Z'));
+    try {
+      const user = userEvent.setup();
+      const confirm = vi.fn();
+      render(
+        createElement(ResetOffsetsDialog, {
+          open: true,
+          onOpenChange: () => {},
+          onConfirm: confirm,
+          partitionLag: [{ topic: 'orders', partition: 0, committedOffset: '0', logEndOffset: '10', lag: '10' }],
+        }),
+      );
+      await user.click(screen.getByRole('combobox', { name: 'Reset to' }));
+      await user.click(screen.getByRole('option', { name: 'The offset as of a timestamp' }));
+      expect(screen.getByText(`Local time in ${browserTimeZone()}.`)).toBeTruthy();
+      await user.click(screen.getByRole('button', { name: 'Reset offset timestamp' }));
+      await user.click(screen.getByRole('button', { name: 'Now' }));
+      await user.click(screen.getByRole('combobox', { name: 'Reset offset timestamp: hour' }));
+      await user.click(screen.getByRole('option', { name: '03' }));
+      await user.click(screen.getByRole('button', { name: 'Done' }));
+      const resetButton = screen.getByRole('button', { name: 'Reset offsets' });
+      expect(resetButton).toHaveProperty('disabled', true);
+
+      await user.click(screen.getByRole('button', { name: 'Reset offset timestamp' }));
+      await user.click(screen.getByRole('combobox', { name: 'Reset offset timestamp: hour' }));
+      await user.click(screen.getByRole('option', { name: '04' }));
+      await user.click(screen.getByRole('button', { name: 'Done' }));
+      expect(screen.getByText(/Resets to the offset as of 2026-03-29T01:00:00\.000Z\./)).toBeTruthy();
+      await user.click(resetButton);
+      expect(confirm).toHaveBeenCalledWith('orders', [
+        { partition: 0, to: 'timestamp', timestamp: Date.parse('2026-03-29T01:00:00Z') },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

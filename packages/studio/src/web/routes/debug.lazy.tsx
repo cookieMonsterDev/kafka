@@ -1,5 +1,6 @@
-import { formatLocalDateTime } from '../lib/local-date-time';
+import { formatLocalDateTime, localDateTimeToEpochMs } from '../lib/local-date-time';
 import { DateTimePicker } from '../components/ui/date-time-picker';
+import { MessageTimestamp } from '../components/messages/message-timestamp';
 import { SelectInput } from '../components/ui/base-select';
 import { Field, Output } from '../components/debug/fields';
 import { ComparePanel } from '../components/debug/compare-panel';
@@ -30,6 +31,12 @@ const MODES = ['Search', 'Correlate', 'Replay', 'State', 'Partitions', 'Schemas'
 type Mode = (typeof MODES)[number];
 const text = (value: string | null) => (value === null ? 'null' : decodeMessageField(value, 'utf8').text);
 const recordId = (record: DebugRecord) => JSON.stringify([record.topic, record.partition, record.offset]);
+
+function pickedTime(value: string, label: string): number {
+  const time = localDateTimeToEpochMs(value);
+  if (time === undefined) throw new Error(`${label} is not a valid local time`);
+  return time;
+}
 
 function DebugPage() {
   const { data: profiles } = useQuery({ queryKey: profilesQueryKey, queryFn: fetchProfiles });
@@ -114,8 +121,8 @@ function DebugWorkspace({
       predicates,
       maxRecords: Number(limit),
       maxResults: 1000,
-      ...(startTime ? { startTime: new Date(startTime).getTime() } : {}),
-      ...(endTime ? { endTime: new Date(endTime).getTime() } : {}),
+      ...(startTime ? { startTime: pickedTime(startTime, 'From time') } : {}),
+      ...(endTime ? { endTime: pickedTime(endTime, 'Through time') } : {}),
     });
   }
   async function scan() {
@@ -380,7 +387,9 @@ function DebugWorkspace({
                       <td className="p-2">
                         {record.topic} / {record.partition} / {record.offset}
                       </td>
-                      <td className="p-2">{new Date(Number(record.timestamp)).toLocaleString()}</td>
+                      <td className="p-2">
+                        <MessageTimestamp value={record.timestamp} />
+                      </td>
                       <td className="max-w-48 truncate p-2">{text(record.key)}</td>
                       <td className="max-w-96 p-2">
                         <details>

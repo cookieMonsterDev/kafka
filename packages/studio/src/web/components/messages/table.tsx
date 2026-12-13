@@ -4,7 +4,6 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MessageRecord } from '../../../shared/contracts/message';
 import { decodeMessageField } from '../../lib/decode';
 import type { MissedOffsetRange } from '../../lib/message-tail';
-import { formatTimestamp } from '../../lib/utils';
 import { MessageTimestamp } from './message-timestamp';
 import { EmptyState } from '../ui/empty-state';
 import type { MessageFiltersValue } from './filters';

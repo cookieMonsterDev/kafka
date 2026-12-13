@@ -10,7 +10,7 @@ catalog:
   vite: ^8.4.2
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
-  '@types/node': ^26.6.11
+  '@types/node': ^26.6.12
   oxlint: ^1.97.0
 
 # Astro's current checker requires TypeScript 6; runtime packages retain the main catalog.

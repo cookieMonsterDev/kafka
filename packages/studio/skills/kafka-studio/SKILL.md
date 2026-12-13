@@ -102,7 +102,8 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
 ### Debug event flows
 
 - Date-time fields use a calendar popover with hour/minute selectors; **Now**, **Clear**, and **Done**
-  keep values in local time.
+  keep values in the browser's time zone, shown with its UTC offset. A local time skipped by DST is
+  rejected; a repeated one needs **Repeated time** to pick the occurrence.
 - Open **Debugger** for bounded field/header searches and cross-topic correlation. Check scan
   coverage before treating no matches or compacted state as complete. Search predicates use
   JSON literals joined by `AND`; offsets/timestamps are quoted decimal strings.

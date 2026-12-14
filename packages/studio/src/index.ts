@@ -135,7 +135,13 @@ export async function startStudio(options: StudioOptions, runtime: Runtime): Pro
   const dev = runtime.env.KAFKA_STUDIO_DEV === '1' ? await createDevMiddleware(webRoot) : undefined;
   const fallback = dev?.middleware ?? createStaticHandler(webRoot);
 
-  const server = createStudioServer({ router, fallback, readOnly, auth: { host, port, token } });
+  const server = createStudioServer({
+    router,
+    fallback,
+    liveReloadOrigin: dev?.liveReloadOrigin,
+    readOnly,
+    auth: { host, port, token },
+  });
   // Bun can leave SSE sockets open after closeAllConnections(); own them explicitly on both runtimes.
   const sockets = new Set<Socket>();
   server.on('connection', (socket) => {

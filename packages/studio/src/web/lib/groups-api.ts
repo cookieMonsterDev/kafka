@@ -14,6 +14,7 @@ import type {
 } from '../../shared/contracts/group';
 import { withAuthHeaders } from './auth';
 import { assertOk } from './api';
+import { apiUrl } from './base-path';
 
 export const groupQueryKeys = {
   all: ['groups'] as const,
@@ -39,12 +40,12 @@ async function parseJsonOrThrow<T>(res: Response, what: string): Promise<T> {
 }
 
 export async function listGroups(): Promise<GroupListResponse> {
-  const res = await fetch('/api/groups', { headers: withAuthHeaders() });
+  const res = await fetch(apiUrl('/api/groups'), { headers: withAuthHeaders() });
   return parseJsonOrThrow(res, 'GET /api/groups');
 }
 
 export async function getGroup(groupId: string): Promise<GroupDetailResponse> {
-  const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, { headers: withAuthHeaders() });
+  const res = await fetch(apiUrl(`/api/groups/${encodeURIComponent(groupId)}`), { headers: withAuthHeaders() });
   return parseJsonOrThrow(res, 'GET /api/groups/:id');
 }
 
@@ -52,7 +53,7 @@ export async function resetGroupOffsets(
   groupId: string,
   input: ResetGroupOffsetsRequest,
 ): Promise<ResetGroupOffsetsResponse> {
-  const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/offsets/reset`, {
+  const res = await fetch(apiUrl(`/api/groups/${encodeURIComponent(groupId)}/offsets/reset`), {
     method: 'POST',
     headers: withAuthHeaders({ 'content-type': 'application/json' }),
     body: JSON.stringify(input),
@@ -64,7 +65,7 @@ export async function deleteGroupOffsets(
   groupId: string,
   input: DeleteGroupOffsetsRequest,
 ): Promise<DeleteGroupOffsetsResponse> {
-  const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/offsets`, {
+  const res = await fetch(apiUrl(`/api/groups/${encodeURIComponent(groupId)}/offsets`), {
     method: 'DELETE',
     headers: withAuthHeaders({ 'content-type': 'application/json' }),
     body: JSON.stringify(input),
@@ -76,7 +77,7 @@ export async function removeGroupMembers(
   groupId: string,
   input: RemoveGroupMembersRequest,
 ): Promise<RemoveGroupMembersResponse> {
-  const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/members/remove`, {
+  const res = await fetch(apiUrl(`/api/groups/${encodeURIComponent(groupId)}/members/remove`), {
     method: 'POST',
     headers: withAuthHeaders({ 'content-type': 'application/json' }),
     body: JSON.stringify(input),
@@ -85,7 +86,7 @@ export async function removeGroupMembers(
 }
 
 export async function deleteGroup(groupId: string): Promise<void> {
-  const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+  const res = await fetch(apiUrl(`/api/groups/${encodeURIComponent(groupId)}`), {
     method: 'DELETE',
     headers: withAuthHeaders(),
   });
@@ -93,21 +94,21 @@ export async function deleteGroup(groupId: string): Promise<void> {
 }
 
 export async function listShareGroups(): Promise<ShareGroupListResponse> {
-  const res = await fetch('/api/share-groups', { headers: withAuthHeaders() });
+  const res = await fetch(apiUrl('/api/share-groups'), { headers: withAuthHeaders() });
   return parseJsonOrThrow(res, 'GET /api/share-groups');
 }
 
 export async function getShareGroup(groupId: string): Promise<ShareGroupDetailResponse> {
-  const res = await fetch(`/api/share-groups/${encodeURIComponent(groupId)}`, { headers: withAuthHeaders() });
+  const res = await fetch(apiUrl(`/api/share-groups/${encodeURIComponent(groupId)}`), { headers: withAuthHeaders() });
   return parseJsonOrThrow(res, 'GET /api/share-groups/:id');
 }
 
 export async function listStreamsGroups(): Promise<StreamsGroupListResponse> {
-  const res = await fetch('/api/streams-groups', { headers: withAuthHeaders() });
+  const res = await fetch(apiUrl('/api/streams-groups'), { headers: withAuthHeaders() });
   return parseJsonOrThrow(res, 'GET /api/streams-groups');
 }
 
 export async function getStreamsGroup(groupId: string): Promise<StreamsGroupDetailResponse> {
-  const res = await fetch(`/api/streams-groups/${encodeURIComponent(groupId)}`, { headers: withAuthHeaders() });
+  const res = await fetch(apiUrl(`/api/streams-groups/${encodeURIComponent(groupId)}`), { headers: withAuthHeaders() });
   return parseJsonOrThrow(res, 'GET /api/streams-groups/:id');
 }

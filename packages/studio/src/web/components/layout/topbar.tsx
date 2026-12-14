@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
-import { Menu, PanelLeft, RefreshCw, Terminal } from 'lucide-react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { Menu, PanelLeft, RefreshCw, Terminal, User } from 'lucide-react';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from '@tanstack/react-router';
+import { getSessionSnapshot, subscribeToSession } from '../../lib/auth';
 import { Button } from '../ui/button';
 import { Separator } from '../ui/separator';
 import { cn } from '../../lib/utils';
@@ -70,6 +71,7 @@ export function Topbar() {
   const { toggle: toggleTerminal, mode: terminalMode } = useTerminal();
   const { isMobile, collapsed, toggleCollapsed, openMobileNav } = useAppShell();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const session = useSyncExternalStore(subscribeToSession, getSessionSnapshot);
   const queryClient = useQueryClient();
   const fetching = useIsFetching();
   const { title, crumbs } = getPageInfo(pathname);
@@ -138,6 +140,13 @@ export function Topbar() {
         </nav>
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        {session.user !== null && (
+          <span className="inline-flex max-w-28 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground sm:max-w-44">
+            <User className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Signed in as </span>
+            <span className="truncate">{session.user}</span>
+          </span>
+        )}
         <Button
           type="button"
           variant="outline"

@@ -22,4 +22,6 @@ export interface StreamListener {
 export interface StreamTransport {
   /** Starts the stream route at `path` (with its query). The returned function stops it. */
   subscribe(path: string, listener: StreamListener): () => void;
+  /** Clears a latched unauthorized state after in-app re-authentication. */
+  resetSession?(): void;
 }

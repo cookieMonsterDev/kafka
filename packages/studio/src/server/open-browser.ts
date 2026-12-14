@@ -26,8 +26,20 @@ function commandFor(
 ): { command: string; args: string[] } {
   if (override) return { command: override, args: [url] };
   if (platform === 'darwin') return { command: 'open', args: [url] };
-  if (platform === 'win32') return { command: 'cmd', args: ['/c', 'start', '""', url] };
+  // Invoke the URL handler directly instead of `cmd /c start`, which runs a shell that interprets
+  // metacharacters in the URL argument.
+  if (platform === 'win32') return { command: 'rundll32', args: ['url.dll,FileProtocolHandler', url] };
   return { command: 'xdg-open', args: [url] };
+}
+
+function normalizeBrowserUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -44,7 +56,10 @@ export async function openBrowser(
   const choice = override ?? options.env.BROWSER;
   if (choice === 'none') return false;
 
-  const { command, args } = commandFor(url, choice, options.platform);
+  const safeUrl = normalizeBrowserUrl(url);
+  if (safeUrl === null) return false;
+
+  const { command, args } = commandFor(safeUrl, choice, options.platform);
   try {
     await spawnAndForget(command, args, options.spawn ?? spawn);
     return true;
@@ -56,11 +71,23 @@ export async function openBrowser(
 export interface BannerOptions {
   readonly url: string;
   readonly readOnly: boolean;
+  readonly authMode?: 'token' | 'proxy';
+  readonly userHeader?: string;
+  readonly tokenConfigured?: boolean;
 }
 
-/** The startup banner — always prints the address actually bound, never a hardcoded `localhost`. */
+/** The startup banner — prints the public URL when configured, otherwise the bound address. */
 export function formatBanner(options: BannerOptions): string {
   const lines = [`kafka-studio listening on ${options.url}`];
+  if (options.authMode === 'proxy') {
+    lines.push(
+      options.userHeader === undefined
+        ? 'auth mode: proxy (token disabled; relying on upstream reverse proxy)'
+        : `auth mode: proxy (token disabled; user header: ${options.userHeader})`,
+    );
+  } else if (options.tokenConfigured === true) {
+    lines.push('session token: configured (not printed)');
+  }
   if (options.readOnly) lines.push('read-only mode: mutating requests will be rejected');
   return lines.join('\n');
 }

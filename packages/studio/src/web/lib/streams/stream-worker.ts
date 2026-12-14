@@ -16,7 +16,7 @@ interface SharedWorkerScope {
 const locks = (navigator as Partial<Navigator>).locks;
 
 const hub = new StreamWorkerHub({
-  createChannel: (token, onUnauthorized) => new StreamChannel({ token, onUnauthorized }),
+  createChannel: (token, onUnauthorized, basePath) => new StreamChannel({ token, onUnauthorized, basePath }),
   supported: typeof EventSource !== 'undefined',
   ...(locks === undefined
     ? {}

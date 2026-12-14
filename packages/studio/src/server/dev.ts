@@ -8,7 +8,10 @@ const LIVE_RELOAD_PORT = 24678;
  * `devDependency`, and the published package must load fine without it (see {@link createStaticHandler}
  * for the production equivalent).
  */
-export async function createDevMiddleware(webRoot: string): Promise<{
+export async function createDevMiddleware(
+  webRoot: string,
+  options: { readonly basePath?: string } = {},
+): Promise<{
   readonly liveReloadOrigin: (host: string | undefined) => string | undefined;
   readonly middleware: (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>;
   close(): Promise<void>;
@@ -16,6 +19,7 @@ export async function createDevMiddleware(webRoot: string): Promise<{
   const { createServer } = await import('vite');
   const vite = await createServer({
     root: webRoot,
+    ...(options.basePath ? { base: `${options.basePath}/` } : {}),
     server: { middlewareMode: true, ws: { port: LIVE_RELOAD_PORT } },
     appType: 'spa',
   });

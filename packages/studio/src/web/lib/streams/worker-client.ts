@@ -25,6 +25,7 @@ export interface PageLifecycle {
 
 export interface WorkerStreamClientOptions {
   readonly token: string | null;
+  readonly basePath?: string;
   /** Connects to the shared stream worker; may throw. */
   readonly connect: () => SharedWorkerLike;
   readonly onUnauthorized: () => void;
@@ -84,6 +85,11 @@ export class WorkerStreamClient implements StreamTransport {
     };
   }
 
+  /** Notifies the shared worker that the browser has re-authenticated so it can reconnect its channel. */
+  resetSession(): void {
+    if (!this.closed) this.port?.postMessage({ type: 'reset' });
+  }
+
   /** Stops using the worker. Active subscriptions are forgotten without notice. */
   close(): void {
     if (this.closed) return;
@@ -105,7 +111,11 @@ export class WorkerStreamClient implements StreamTransport {
       if (this.port === port) this.receive(event.data);
     });
     port.start();
-    port.postMessage({ type: 'hello', token: this.options.token });
+    port.postMessage({
+      type: 'hello',
+      token: this.options.token,
+      ...(this.options.basePath ? { basePath: this.options.basePath } : {}),
+    });
     this.holdLock(port);
     for (const [id, { path }] of this.subscriptions) port.postMessage({ type: 'subscribe', id, path });
   }

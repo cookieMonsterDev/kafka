@@ -1,6 +1,6 @@
 import { StudioUsageError, parseStudioArgs, usageText } from './args';
 import { EXIT_CODES, exitCodeForSignal } from './exit-codes';
-import { startStudio } from './index';
+import { startStudio, type StudioHandle } from './index';
 import type { Runtime } from './runtime';
 import { runScenarioFile } from './scenario-cli';
 import { readOwnVersion } from './version';
@@ -48,7 +48,33 @@ export async function main(runtime: Runtime): Promise<number> {
       return runtime.signal.aborted ? exitCodeForSignal(runtime.signal.reason) : 1;
     }
   }
-  const studio = await startStudio(options, runtime);
+
+  let studio: StudioHandle;
+  try {
+    studio = await startStudio(
+      {
+        ...(options.port !== undefined ? { port: options.port } : {}),
+        ...(options.host !== undefined ? { host: options.host } : {}),
+        ...(options.browser !== undefined ? { browser: options.browser } : {}),
+        // Only pass readOnly when explicitly flagged on the CLI so KAFKA_STUDIO_READ_ONLY and
+        // studio.readOnly in kafka.config.* can take effect when --read-only is omitted.
+        ...(options.readOnly ? { readOnly: true } : {}),
+        ...(options.publicUrls !== undefined ? { publicUrls: options.publicUrls } : {}),
+        ...(options.basePath !== undefined ? { basePath: options.basePath } : {}),
+        ...(options.auth !== undefined ? { auth: options.auth } : {}),
+        ...(options.userHeader !== undefined ? { userHeader: options.userHeader } : {}),
+        ...(options.tokenFile !== undefined ? { tokenFile: options.tokenFile } : {}),
+      },
+      runtime,
+    );
+  } catch (error) {
+    if (error instanceof StudioUsageError) {
+      runtime.stderr.write(`kafka-studio: ${error.message}\n`);
+      return EXIT_CODES.usage;
+    }
+    throw error;
+  }
+
   await waitForAbort(runtime.signal);
   await studio.stop();
 

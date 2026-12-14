@@ -5,12 +5,14 @@ import type { StreamError } from './types';
  * ids are the tab's own and only need to be unique on that port.
  */
 export type TabMessage =
-  /** The tab's session token; the worker shares one channel among the tabs that send the same one. */
-  | { readonly type: 'hello'; readonly token: string | null }
+  /** The tab's session token and base path; the worker shares one channel among tabs with the same pair. */
+  | { readonly type: 'hello'; readonly token: string | null; readonly basePath?: string }
   /** The tab holds the Web Lock `name` until it goes away; the worker then drops its subscriptions. */
   | { readonly type: 'lock'; readonly name: string }
   | { readonly type: 'subscribe'; readonly id: number; readonly path: string }
   | { readonly type: 'unsubscribe'; readonly id: number }
+  /** The tab re-authenticated after a 401; clear any latched rejection and reconnect the channel. */
+  | { readonly type: 'reset' }
   /** The tab is leaving (or entering the back/forward cache): drop all of its subscriptions. */
   | { readonly type: 'goodbye' };
 

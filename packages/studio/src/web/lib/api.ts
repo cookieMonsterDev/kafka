@@ -6,6 +6,7 @@
 
 import type { ApiVersionsResponse, LogDirListResponse } from '../../shared/contracts/cluster';
 import { rejectSession, withAuthHeaders } from './auth';
+import { apiUrl } from './base-path';
 
 interface ErrorEnvelope {
   readonly error?: { readonly message?: string };
@@ -19,7 +20,7 @@ export async function assertOk(res: Response, what: string): Promise<void> {
 }
 
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { headers: withAuthHeaders(), signal });
+  const res = await fetch(apiUrl(path), { headers: withAuthHeaders(), signal });
   await assertOk(res, `GET ${path}`);
   return (await res.json()) as T;
 }
@@ -31,7 +32,7 @@ export async function apiSend<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const headers = withAuthHeaders(body === undefined ? undefined : { 'content-type': 'application/json' });
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     method,
     headers,
     signal,

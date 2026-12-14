@@ -12,7 +12,7 @@ metadata:
     browse topics, tail and produce messages, and inspect groups without writing code.
   type: lifecycle
   library: '@cookiemonsterdev/kafka-studio'
-  library_version: '1.3.0'
+  library_version: '1.5.1'
 sources:
   - 'cookieMonsterDev/kafka:packages/docs/src/content/docs/studio/guides/debugger.md'
   - 'cookieMonsterDev/kafka:packages/docs/src/content/docs/studio/reference/api.md'
@@ -86,8 +86,10 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
   connection it resumes from the last record shown on each partition and names any offsets it
   could not recover.
 - **Studio uptime** describes the local process, not broker uptime.
-- If the session recovery screen appears after a reload or restart, open the full URL printed
-  in the launching terminal in a new tab. Retry cannot recover an in-memory token.
+- Opening the `#token=…` URL exchanges it once for an `HttpOnly; SameSite=Strict` session cookie,
+  so reloads and new tabs keep working without keeping the token in Web Storage. If the sign-in
+  screen appears after a restart with a new random token, open the newly printed URL or paste the
+  configured session token.
 
 ### Use the docked terminal
 
@@ -137,8 +139,10 @@ otherwise runs it on Node.js.
 - **CRITICAL — Pointing a writable studio at production.** It can delete groups, reset offsets,
   and produce messages. Use `--read-only` for any shared or production cluster; it is enforced by
   the server, not just hidden in the UI.
-- **HIGH — Binding to `0.0.0.0` or sharing the URL.** The session token in the URL grants access.
-  Keep the default `127.0.0.1` bind and use SSH port forwarding for remote access.
+- **HIGH — Binding to `0.0.0.0` or sharing the URL.** The session token grants access. Keep the
+  default `127.0.0.1` bind for local use. For SSH tunnels on a different port, Docker, Kubernetes,
+  cloud dev environments, reverse proxies (`--public-url`, `--base-path`, `--token-file`,
+  `--auth proxy`), read the `kafka-studio-hosting` skill instead of exposing a bare `0.0.0.0` bind.
 - **MEDIUM — `kafka studio` prints an install hint.** The CLI does not depend on the studio; install
   `@cookiemonsterdev/kafka-studio` next to it.
 - **MEDIUM — Looking for `docker-compose.dev.yml` in `node_modules`.** It exists only in the

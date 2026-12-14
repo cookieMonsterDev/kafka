@@ -30,8 +30,10 @@ kafka-studio
 ```
 
 Either path prints a `localhost` URL (with a per-session token in the hash) and opens it in a
-browser. Run `kafka-studio --help` (or `kafka studio --help`) for the flag list — port, host,
-browser, and read-only mode.
+browser. Run `kafka-studio --help` (or `kafka studio --help`) for the flag and environment-variable
+list — port, host, public URL, path prefix, auth mode, token file, browser, and read-only mode. For
+tunnels, containers, Kubernetes, and reverse proxies, see
+[Run Studio on a server](../../guides/running-on-a-server/).
 
 ## Bun
 

@@ -166,23 +166,26 @@ retains up to 512 KiB of recent output per session for stream reconnection.
 
 ## Security
 
-A local server that can speak to a possibly-production Kafka cluster is a real attack surface,
+A server that can speak to a possibly-production Kafka cluster is a real attack surface,
 so none of this is optional:
 
-- **Localhost by default.** The server binds `127.0.0.1` unless you pass an explicit `--host`.
-  Doing so prints a loud warning to stderr — it means this machine's network can now reach a
-  server that can read and mutate the connected cluster.
-- **A session token per process.** On startup the server generates a random token and opens the
-  browser to a URL carrying it in the hash (`#token=…`), never in a query string or header the
-  server itself would log. The page reads it once, keeps it in memory only (not `sessionStorage`
-  or any other Web Storage, which stays readable by an XSS payload for as long as the tab is
-  open) for the tab's lifetime, and strips it from the visible URL. Every `/api/*` request after
-  that carries it as `x-kafka-studio-token` (or, for the SSE streams `EventSource` can't attach
-  headers to, a `token` query param instead). A request with a missing or wrong token gets `401`.
-  A hard reload loses access from the tab — the recovery screen directs you to reopen the studio from the terminal's own printed URL.
-- **An Origin/Host allowlist.** The standard defense against DNS rebinding against a local dev
-  server: a request naming a `Host` (or, when present, `Origin`) other than the address the
-  server was actually told to bind is rejected with `403`, before the token is even checked.
+- **Localhost by default.** The server binds `127.0.0.1` unless you pass an explicit `--host` (or
+  `KAFKA_STUDIO_HOST`). Binding a non-loopback address without `--public-url` prints a loud warning
+  to stderr.
+- **Session cookies and configurable tokens.** On startup the server generates a random token (or
+  reads a persistent token from `--token-file`, `KAFKA_STUDIO_TOKEN_FILE`, or `KAFKA_STUDIO_TOKEN`
+  without printing it to stdout). The browser exchanges `#token=…` or a submitted token once over
+  `POST /api/auth/session` for an `HttpOnly; SameSite=Strict` cookie (`Secure` on `https:` public
+  URLs, scoped to `--base-path`) so reloads, new tabs, and SSE streams work without Web Storage or
+  `?token=` in proxy access logs. Programmatic callers can still pass `x-kafka-studio-token`.
+- **Optional `--auth proxy` mode.** Turns off token auth behind an authenticating reverse proxy
+  (oauth2-proxy, Pomerium, Cloudflare Access). Requires `--public-url` and optionally reads
+  `--user-header` for UI display and stderr audit logs on mutating API calls.
+- **An Origin/Host allowlist.** Rejects protected requests whose `Host`, `Origin`, or
+  `Sec-Fetch-Site` does not match the bound address — or the configured `--public-url` list (scheme,
+  host, and port) — before checking authentication.
+- **Unauthenticated `/healthz`.** Returns only `{"status":"ok"}` with `no-store` and skips token
+  and `Host` checks for Docker and Kubernetes probes.
 - **`--read-only` is enforced by the server**, not by hiding buttons in the UI — a mutating
   request is rejected with `403` regardless of what the client sent.
 

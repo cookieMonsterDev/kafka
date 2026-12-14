@@ -62,6 +62,9 @@ export function spaPlugins(): PluginOption[] {
 // core/config, while this one targets browsers and bundles everything it needs.
 export default defineConfig({
   root: 'src/web',
+  // Relative base lets one build serve under any `--base-path`; `src/server/static.ts` rewrites
+  // `./` references in `index.html` to `${basePath}/` at serve time so deep links resolve too.
+  base: './',
   plugins: [...spaPlugins(), precompressAssets()],
   build: {
     outDir: '../../dist/web',

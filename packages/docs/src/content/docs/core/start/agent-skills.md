@@ -43,6 +43,7 @@ You can also point your agent at a skill file directly, for example
 | `@cookiemonsterdev/kafka-core`   | `kafka-core-migrate-from-kafkajs` | Replacing kafkajs                                          |
 | `@cookiemonsterdev/kafka-cli`    | `kafka-cli`                       | Terminal and script administration with the `kafka` binary |
 | `@cookiemonsterdev/kafka-studio` | `kafka-studio`                    | Launching the local web UI safely                          |
+| `@cookiemonsterdev/kafka-studio` | `kafka-studio-hosting`            | Hosting Studio via tunnels, Docker, Kubernetes, or proxies |
 | `@cookiemonsterdev/kafka-config` | `kafka-config`                    | Loading your own config files; config files that fail      |
 
 Skills are written from this documentation and checked in CI. If a skill gives wrong guidance, please
@@ -62,5 +63,6 @@ use its installed npm skill files. Supporting reference files are published alon
 - [CLI](../../../../agent-skills/cli/skills/kafka-cli/SKILL.md)
 - [Config](../../../../agent-skills/config/skills/kafka-config/SKILL.md)
 - [Studio](../../../../agent-skills/studio/skills/kafka-studio/SKILL.md)
+- [Studio hosting](../../../../agent-skills/studio/skills/kafka-studio-hosting/SKILL.md)
 
 See [Documentation access](../documentation-access/) for machine indexes and historical sources.

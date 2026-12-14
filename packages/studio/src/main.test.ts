@@ -56,6 +56,13 @@ describe('main', () => {
     await expect(main(runtime)).resolves.toBe(143);
   });
 
+  it('prints a usage error and exits 2 when startStudio rejects invalid hosting options', async () => {
+    const { runtime, stderr } = fakeRuntime({ argv: ['--auth', 'proxy'] });
+    const code = await main(runtime);
+    expect(code).toBe(2);
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('--auth proxy requires --public-url'));
+  });
+
   it('starts the server, then shuts down cleanly on abort', async () => {
     const controller = new AbortController();
     const { runtime, stdout } = fakeRuntime({

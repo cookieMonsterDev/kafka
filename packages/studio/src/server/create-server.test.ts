@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { findFreePort } from '../testing/free-port';
+import { rawHttpRequest } from '../testing/http-request';
 import { createStudioServer, sendError, sendJson } from './create-server';
 import { Router } from './router';
 
@@ -221,6 +222,82 @@ describe('createStudioServer', () => {
     await withServer(server, async (baseUrl) => {
       const res = await fetch(`${baseUrl}/`);
       expect(res.status).toBe(200);
+    });
+  });
+
+  it('strips basePath, redirects the bare prefix, and keeps /healthz reachable at root and under basePath', async () => {
+    router.get('/healthz', (_req, res) => sendJson(res, 200, { status: 'ok' }));
+    router.get('/api/health', (_req, res) => sendJson(res, 200, { status: 'ok' }));
+    const fallback = htmlFallback();
+    const server = createStudioServer({ router, fallback, basePath: '/kafka' });
+
+    await withServer(server, async (baseUrl) => {
+      const rootProbe = await fetch(`${baseUrl}/healthz`);
+      expect(rootProbe.status).toBe(200);
+      await expect(rootProbe.json()).resolves.toEqual({ status: 'ok' });
+
+      const prefixedProbe = await fetch(`${baseUrl}/kafka/healthz`);
+      expect(prefixedProbe.status).toBe(200);
+
+      const redirect = await fetch(`${baseUrl}/kafka?tab=topics`, { redirect: 'manual' });
+      expect(redirect.status).toBe(302);
+      expect(redirect.headers.get('location')).toBe('/kafka/?tab=topics');
+
+      const api = await fetch(`${baseUrl}/kafka/api/health`);
+      expect(api.status).toBe(200);
+
+      const outside = await fetch(`${baseUrl}/other`);
+      expect(outside.status).toBe(404);
+    });
+  });
+
+  it('audits mutating routes including handler errors and read-only rejections with the sanitized proxy user header', async () => {
+    const audited: unknown[] = [];
+    router.post('/api/topics', (_req, res) => sendJson(res, 201, { topic: 'orders' }));
+    router.delete('/api/topics/:name', () => {
+      throw new Error('broker down');
+    });
+    router.get('/api/topics', (_req, res) => sendJson(res, 200, { topics: [] }));
+    const server = createStudioServer({
+      router,
+      auth: { host: '0.0.0.0', port: 5757, mode: 'proxy', token: '', userHeader: 'X-Forwarded-User' },
+      onAudit: (entry) => audited.push(entry),
+    });
+
+    await withServer(server, async (baseUrl) => {
+      await rawHttpRequest(baseUrl, '/api/topics', { headers: { host: '127.0.0.1:5757' } });
+      const created = await rawHttpRequest(baseUrl, '/api/topics', {
+        method: 'POST',
+        headers: { host: '127.0.0.1:5757', 'x-forwarded-user': 'alice@example.com' },
+      });
+      expect(created.status).toBe(201);
+      const failed = await rawHttpRequest(baseUrl, '/api/topics/orders', {
+        method: 'DELETE',
+        headers: { host: '127.0.0.1:5757', 'x-forwarded-user': 'bob@example.com' },
+      });
+      expect(failed.status).toBe(500);
+      expect(audited).toEqual([
+        { method: 'POST', path: '/api/topics', status: 201, user: 'alice@example.com' },
+        { method: 'DELETE', path: '/api/topics/orders', status: 500, user: 'bob@example.com' },
+      ]);
+    });
+
+    const readOnlyAudited: unknown[] = [];
+    const readOnlyServer = createStudioServer({
+      router,
+      readOnly: true,
+      auth: { host: '0.0.0.0', port: 5757, mode: 'proxy', token: '', userHeader: 'X-Forwarded-User' },
+      onAudit: (entry) => readOnlyAudited.push(entry),
+    });
+    await withServer(readOnlyServer, async (baseUrl) => {
+      const blocked = await rawHttpRequest(baseUrl, '/api/topics', {
+        method: 'POST',
+        headers: { host: '127.0.0.1:5757', 'x-forwarded-user': 'carol@example.com' },
+      });
+      expect(blocked.status).toBe(403);
+      expect(readOnlyAudited).toEqual([
+        { method: 'POST', path: '/api/topics', status: 403, user: 'carol@example.com' },
+      ]);
     });
   });
 });

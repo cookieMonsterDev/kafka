@@ -1,5 +1,6 @@
 import { assertOk } from './api';
 import { withAuthHeaders } from './auth';
+import { apiUrl } from './base-path';
 
 /** Fetch-based SSE supports POST bodies, auth headers, and explicit cancellation. */
 export async function streamDebug(
@@ -8,7 +9,7 @@ export async function streamDebug(
   signal: AbortSignal,
   onEvent: (event: string, value: unknown) => void,
 ): Promise<void> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method: 'POST',
     headers: withAuthHeaders({ 'content-type': 'application/json' }),
     body: JSON.stringify(body),

@@ -35,6 +35,35 @@ describe('createStudioServer', () => {
     router = new Router();
   });
 
+  it('sends the browser security policy on the shell, API responses and errors', async () => {
+    router.get('/api/health', (_req, res) => sendJson(res, 200, { status: 'ok' }));
+    const server = createStudioServer({ router, fallback: htmlFallback() });
+
+    await withServer(server, async (baseUrl) => {
+      for (const path of ['/', '/api/health', '/api/missing']) {
+        const response = await fetch(new URL(path, baseUrl));
+        const directives = response.headers.get('content-security-policy')?.split('; ');
+        expect(directives).toEqual(
+          expect.arrayContaining([
+            "default-src 'self'",
+            "style-src 'self' 'unsafe-inline'",
+            "connect-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "frame-ancestors 'none'",
+          ]),
+        );
+        expect(directives).not.toContain("require-trusted-types-for 'script'");
+        expect(response.headers.get('content-security-policy-report-only')?.split('; ')).toContain(
+          "require-trusted-types-for 'script'",
+        );
+        expect(response.headers.get('x-frame-options')).toBe('DENY');
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+      }
+    });
+  });
+
   it('dispatches a matched route', async () => {
     router.get('/api/health', (_req, res) => sendJson(res, 200, { status: 'ok' }));
     const server = createStudioServer({ router });
@@ -173,6 +202,7 @@ describe('createStudioServer', () => {
     try {
       const unauthenticated = await fetch(`http://127.0.0.1:${String(port)}/api/health`);
       expect(unauthenticated.status).toBe(401);
+      expect(unauthenticated.headers.get('x-frame-options')).toBe('DENY');
 
       const authenticated = await fetch(`http://127.0.0.1:${String(port)}/api/health`, {
         headers: { 'x-kafka-studio-token': 'secret' },

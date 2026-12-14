@@ -144,6 +144,11 @@ none of this is optional:
 - **An Origin/Host allowlist**, rejecting a request naming a `Host` (or `Origin`) other than the
   address the server was told to bind — the standard defense against DNS rebinding against a local
   dev server.
+- **Browser protections.** Open Studio in its own tab. Every response disallows framing,
+  MIME sniffing and sending a referrer. The packaged app's Content Security Policy allows
+  same-origin scripts and connections, including event streams. Only two inline scripts can
+  run, identified by their SHA-256 hashes. Inline styles remain available for the splash,
+  overlays and terminal. Trusted Types violations appear in the browser without blocking the app.
 - **`--read-only`, enforced server-side.** Mutating REST operations are rejected with `403`.
   Terminal session controls remain available, but command execution checks actual Admin calls
   and message production on the server. Neither path relies on hiding UI controls.

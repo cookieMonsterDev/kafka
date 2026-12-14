@@ -177,6 +177,7 @@ describe('startStudio', () => {
     try {
       const res = await fetch(new URL('/', studio.url));
       expect(middlewares).toHaveBeenCalled();
+      expect(res.headers.get('content-security-policy')).toContain("connect-src 'self' ws://127.0.0.1:24678");
       await expect(res.text()).resolves.toBe('<html>dev</html>');
     } finally {
       await studio.stop();

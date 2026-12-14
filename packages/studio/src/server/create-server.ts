@@ -26,6 +26,8 @@ export function sendError(res: ServerResponse, status: number, code: string, mes
 
 export interface CreateServerOptions {
   readonly router: Router;
+  /** Vite's middleware uses a separate WebSocket for live reload. */
+  readonly liveReloadOrigin?: (host: string | undefined) => string | undefined;
   /**
    * Fallback for any non-`/api/*` path the router didn't match — serves the built SPA (or, in dev
    * mode, proxies through Vite). Returning `false` means "I didn't handle this either", which becomes a 404.
@@ -80,7 +82,26 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, options:
 }
 
 export function createStudioServer(options: CreateServerOptions): http.Server {
+  const policy = [
+    "default-src 'self'",
+    // Pin the splash and scrollbar scripts. The tarball test checks their hashes after Vite builds the HTML.
+    "script-src 'self' 'sha256-Tofre0gM6a2qNEOkFtUpIxXYAMQMrnVYbk293hz3+uo=' 'sha256-lL7aWpABO6xUMruR2LmGNizOCHeIQBqhriEgwOSTH4s='",
+    // The splash, Radix overlays and xterm renderer all use inline styles.
+    "style-src 'self' 'unsafe-inline'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+
   return http.createServer((req, res) => {
+    const liveReload = options.liveReloadOrigin?.(req.headers.host);
+    const connections = liveReload === undefined ? "connect-src 'self'" : `connect-src 'self' ${liveReload}`;
+    res.setHeader('content-security-policy', `${policy}; ${connections}`);
+    // WebKit expects a report group. Leave it without an endpoint so violations stay in the browser.
+    res.setHeader('content-security-policy-report-only', "require-trusted-types-for 'script'; report-to studio");
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'no-referrer');
     void handleRequest(req, res, options);
   });
 }

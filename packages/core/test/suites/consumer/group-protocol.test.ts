@@ -194,4 +194,99 @@ describe('consumer.groupProtocol', () => {
     await producer!.send({ acks: 1, topic: topicName, messages: generateMessages({ number: 2 }) });
     await waitForMessages(consumed, { number: 2 });
   });
+
+  testIfKafkaAtLeast_4_0(
+    'manual commitOffsets() succeeds across KIP-848 rebalances when a third member joins and leaves',
+    async () => {
+      const rebalanceTopic = `test-topic-rebalance-commit-${secureRandom()}`;
+      await createTopic({ topic: rebalanceTopic, partitions: 6 });
+
+      const createMember = () =>
+        createConsumer({
+          cluster: createCluster(),
+          groupId,
+          groupProtocol: 'consumer',
+          maxWaitTimeInMs: 100,
+          rebalanceTimeout: 15_000,
+          logger: newLogger(),
+        });
+
+      first = createMember();
+      second = createMember();
+      const third = createMember();
+
+      const commitErrors: unknown[] = [];
+      const crashes: Error[] = [];
+      const seenKeys = new Set<string>();
+
+      const runMember = async (member: ReturnType<typeof createConsumer>, label: string) => {
+        member.on(member.events.CRASH, (event) => {
+          crashes.push((event.payload as { error: Error }).error);
+        });
+        await member.connect();
+        await member.subscribe({ topic: rebalanceTopic, fromBeginning: true });
+        const joined = waitForAssignedPartitions(member, { label, maxWait: 20_000 });
+        await member.run({
+          autoCommit: false,
+          partitionsConsumedConcurrently: 3,
+          eachMessage: async ({ topic, partition, message }) => {
+            seenKeys.add(`${partition}:${message.offset.toString()}`);
+            try {
+              await member.commitOffsets([{ topic, partition, offset: message.offset + 1n }]);
+            } catch (error) {
+              commitErrors.push(error);
+            }
+          },
+        });
+        await joined;
+      };
+
+      const BATCH_COUNT = 4;
+      const BATCH_SIZE = 60;
+      const TOTAL_MESSAGES = BATCH_COUNT * BATCH_SIZE;
+      let thirdDisconnected = false;
+      const disconnectThird = async () => {
+        if (thirdDisconnected) return;
+        thirdDisconnected = true;
+        await third.disconnect();
+      };
+
+      try {
+        await runMember(first, 'first');
+        await runMember(second, 'second');
+
+        await producer!.connect();
+        const sendBatch = () =>
+          producer!.send({
+            acks: 1,
+            topic: rebalanceTopic,
+            messages: generateMessages({ number: BATCH_SIZE }),
+          });
+
+        // Produce while joining and then stopping a third member so member epochs advance
+        // while manual commits are in flight.
+        await sendBatch();
+        const thirdJoin = runMember(third, 'third');
+        await sendBatch();
+        await thirdJoin;
+
+        await sendBatch();
+        const thirdStop = disconnectThird();
+        await sendBatch();
+        await thirdStop;
+
+        const deadline = Date.now() + 30_000;
+        while (seenKeys.size < TOTAL_MESSAGES && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+
+        expect(seenKeys.size).toBe(TOTAL_MESSAGES);
+        expect(commitErrors).toEqual([]);
+        expect(crashes).toEqual([]);
+      } finally {
+        await disconnectThird();
+      }
+    },
+    60_000,
+  );
 });

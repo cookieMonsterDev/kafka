@@ -38,11 +38,19 @@ export interface CommitTarget {
   commitIdentity(): CommitIdentity;
   /** Read when each OffsetFetch is sent, so it carries the member's current member epoch. */
   fetchIdentity(): FetchIdentity;
+  /**
+   * Ensures the member has an epoch newer than `staleIdentity.groupGenerationId` (KIP-848), using
+   * the epoch already known if it has moved or waiting for the next heartbeat response otherwise.
+   * Returns `true` when a newer epoch is ready for a retry.
+   */
+  refreshMemberEpoch(staleIdentity: CommitIdentity): Promise<boolean>;
   coordinator(): Promise<Broker>;
   committedOffset(topic: string, partition: number): bigint | undefined;
   setCommittedOffset(topic: string, partition: number, offset: bigint): void;
   deleteCommittedOffset(topic: string, partition: number): void;
 }
+
+type CommitMembership = Pick<GroupMembership, 'coordinator' | 'memberId' | 'generationId' | 'refreshMemberEpoch'>;
 
 /**
  * A consumer group member. Its identity and coordinator come from the group membership, and its
@@ -53,15 +61,10 @@ export class GroupMemberCommitTarget implements CommitTarget {
   readonly isGroupMember = true;
   readonly groupId: string;
   readonly #cluster: Cluster;
-  readonly #membership: Pick<GroupMembership, 'coordinator' | 'memberId' | 'generationId'>;
+  readonly #membership: CommitMembership;
   readonly #groupProtocol: GroupProtocol;
 
-  constructor(
-    cluster: Cluster,
-    groupId: string,
-    membership: Pick<GroupMembership, 'coordinator' | 'memberId' | 'generationId'>,
-    groupProtocol: GroupProtocol,
-  ) {
+  constructor(cluster: Cluster, groupId: string, membership: CommitMembership, groupProtocol: GroupProtocol) {
     this.#cluster = cluster;
     this.groupId = groupId;
     this.#membership = membership;
@@ -87,6 +90,11 @@ export class GroupMemberCommitTarget implements CommitTarget {
       return NO_FETCH_IDENTITY;
     }
     return { memberId, memberEpoch };
+  }
+
+  async refreshMemberEpoch({ memberId, groupGenerationId }: CommitIdentity): Promise<boolean> {
+    if (this.#groupProtocol !== 'consumer') return false;
+    return this.#membership.refreshMemberEpoch(memberId, groupGenerationId);
   }
 
   async coordinator(): Promise<Broker> {
@@ -141,6 +149,10 @@ export class AssignModeCommitTarget implements CommitTarget {
 
   fetchIdentity(): FetchIdentity {
     return NO_FETCH_IDENTITY;
+  }
+
+  async refreshMemberEpoch(): Promise<boolean> {
+    return false;
   }
 
   async coordinator(): Promise<Broker> {

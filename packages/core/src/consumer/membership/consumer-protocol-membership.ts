@@ -18,6 +18,14 @@ import { ConsumerGroupHeartbeat } from '../../protocol/requests/consumer-group-h
 /** Upper bound on the back-to-back heartbeats one join or one assignment acknowledgement sends. */
 const MAX_IMMEDIATE_HEARTBEATS = 8;
 
+interface EpochWaiter {
+  memberId: string;
+  staleEpoch: number;
+  generation: number;
+  resolve: (refreshed: boolean) => void;
+  reject: (error: unknown) => void;
+}
+
 export interface ConsumerProtocolMembershipOptions {
   rebalanceTimeout: number;
   groupInstanceId: string | null;
@@ -46,6 +54,11 @@ export class ConsumerProtocolMembership implements GroupMembership {
   #ownedTopicPartitions: ConsumerGroupHeartbeatTopicPartitions[] = [];
   /** The owned partitions changed since the last heartbeat, which has to report them. */
   #hasUnreportedPartitions = false;
+  #inFlightHeartbeat: Promise<void> | null = null;
+  #reconciling = false;
+  /** Incremented on join/leave/reset so stale in-flight heartbeats cannot mutate newer state. */
+  #generation = 0;
+  readonly #epochWaiters = new Set<EpochWaiter>();
 
   constructor(host: MembershipHost, options: ConsumerProtocolMembershipOptions) {
     this.#host = host;
@@ -70,33 +83,38 @@ export class ConsumerProtocolMembership implements GroupMembership {
     if (!groupId) {
       throw new KafkaNonRetriableError('Consumer groupId is required to join a consumer group');
     }
+    this.#advanceGeneration();
+    if (this.#inFlightHeartbeat) {
+      await this.#inFlightHeartbeat.catch(() => undefined);
+    }
     this.coordinator = await cluster.findGroupCoordinator({ groupId });
     this.#member.startJoin();
     this.#hasUnreportedPartitions = false;
     this.#ownedTopicPartitions = [];
     await cluster.refreshMetadata();
 
-    await this.#heartbeat();
+    await this.#sendHeartbeat();
 
     let attempts = 0;
     while (!this.#member.isJoined && !this.#host.shuttingDown && attempts < MAX_IMMEDIATE_HEARTBEATS) {
       attempts += 1;
-      await this.#heartbeat();
+      await this.#sendHeartbeat();
     }
 
     attempts = 0;
     while (this.#hasUnreportedPartitions && !this.#host.shuttingDown && attempts < MAX_IMMEDIATE_HEARTBEATS) {
       attempts += 1;
-      await this.#heartbeat();
+      await this.#sendHeartbeat();
     }
   }
 
   async heartbeat(): Promise<void> {
     if (Date.now() < this.nextHeartbeatAt) return;
-    await this.#heartbeat();
+    await this.#sendHeartbeat();
   }
 
   async leave(): Promise<void> {
+    this.#advanceGeneration();
     const { groupId } = this.#host;
     const { coordinator, memberId } = this;
     if (!memberId || !coordinator || !groupId) return;
@@ -119,11 +137,91 @@ export class ConsumerProtocolMembership implements GroupMembership {
   }
 
   resetRejectedMember({ forgetMemberId }: { forgetMemberId: boolean }): void {
+    this.#advanceGeneration();
     // A member with an unknown id joins as a new member; a fenced one rejoins under its own id.
     this.#member.reset({ forgetMemberId });
   }
 
-  async #heartbeat(ackDepth = 0): Promise<void> {
+  async refreshMemberEpoch(memberId: string, staleEpoch: number): Promise<boolean> {
+    if (this.#hasNewerEpoch(memberId, staleEpoch)) return true;
+    // Avoid deadlocking or acking revocation early if a commit is retried from a rebalance callback.
+    if (this.#reconciling) return false;
+
+    const generation = this.#generation;
+    const needsHeartbeat = !this.#inFlightHeartbeat;
+    if (needsHeartbeat && (!this.#member.isJoined || !this.coordinator || this.#host.shuttingDown)) {
+      return false;
+    }
+
+    const waitForEpoch = new Promise<boolean>((resolve, reject) => {
+      this.#epochWaiters.add({ memberId, staleEpoch, generation, resolve, reject });
+    });
+
+    if (needsHeartbeat) {
+      // Errors reach `waitForEpoch` via `#settleEpochWaiters`; catch here so a later ack failure
+      // after the waiter already woke up on an earlier response never becomes unhandled.
+      void this.#sendHeartbeat().catch(() => undefined);
+    }
+
+    return waitForEpoch;
+  }
+
+  #hasNewerEpoch(memberId: string, staleEpoch: number): boolean {
+    return this.#member.isJoined && this.#member.memberId === memberId && this.#member.memberEpoch > staleEpoch;
+  }
+
+  #advanceGeneration(): void {
+    this.#generation += 1;
+    this.#wakeEpochWaiters();
+  }
+
+  #wakeEpochWaiters(): void {
+    for (const waiter of this.#epochWaiters) {
+      if (waiter.generation !== this.#generation) {
+        this.#epochWaiters.delete(waiter);
+        waiter.resolve(false);
+      } else if (this.#hasNewerEpoch(waiter.memberId, waiter.staleEpoch)) {
+        this.#epochWaiters.delete(waiter);
+        waiter.resolve(true);
+      }
+    }
+  }
+
+  #settleEpochWaiters(generation: number, error: unknown): void {
+    for (const waiter of this.#epochWaiters) {
+      if (waiter.generation !== generation) continue;
+      this.#epochWaiters.delete(waiter);
+      if (error !== null) {
+        waiter.reject(error);
+      } else {
+        waiter.resolve(this.#generation === generation && this.#hasNewerEpoch(waiter.memberId, waiter.staleEpoch));
+      }
+    }
+  }
+
+  #sendHeartbeat(): Promise<void> {
+    if (this.#inFlightHeartbeat) return this.#inFlightHeartbeat;
+    const generation = this.#generation;
+    const promise = this.#heartbeat(0, generation).then(
+      () => {
+        if (this.#inFlightHeartbeat === promise) {
+          this.#inFlightHeartbeat = null;
+        }
+        this.#settleEpochWaiters(generation, null);
+      },
+      (error: unknown) => {
+        if (this.#inFlightHeartbeat === promise) {
+          this.#inFlightHeartbeat = null;
+        }
+        this.#settleEpochWaiters(generation, error);
+        throw error;
+      },
+    );
+    this.#inFlightHeartbeat = promise;
+    return promise;
+  }
+
+  async #heartbeat(ackDepth = 0, generation = this.#generation): Promise<void> {
     const { groupId, instrumentationEmitter } = this.#host;
     const { coordinator } = this;
     if (!coordinator || !groupId) {
@@ -152,9 +250,12 @@ export class ConsumerProtocolMembership implements GroupMembership {
       topicPartitions: this.#reportedPartitions(isJoining),
     });
 
+    if (generation !== this.#generation) return;
+
     this.#hasUnreportedPartitions = false;
     member.applyResponse(response);
     this.nextHeartbeatAt = member.nextHeartbeatAt(this.#options.heartbeatInterval);
+    this.#wakeEpochWaiters();
     instrumentationEmitter.emit(HEARTBEAT, {
       groupId,
       memberId,
@@ -162,12 +263,19 @@ export class ConsumerProtocolMembership implements GroupMembership {
       groupInstanceId,
     });
 
-    await this.#applyHeartbeatResponse(response, wasJoined);
+    this.#reconciling = true;
+    try {
+      await this.#applyHeartbeatResponse(response, wasJoined);
+    } finally {
+      this.#reconciling = false;
+    }
+
+    if (generation !== this.#generation) return;
 
     // Ack the new assignment on the next heartbeat immediately. The broker will not give
     // revoked partitions to other members until this member reports the updated owned set.
     if (this.#hasUnreportedPartitions && ackDepth < MAX_IMMEDIATE_HEARTBEATS) {
-      await this.#heartbeat(ackDepth + 1);
+      await this.#heartbeat(ackDepth + 1, generation);
     }
   }
 

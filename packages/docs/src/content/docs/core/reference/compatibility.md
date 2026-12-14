@@ -179,8 +179,10 @@ committed offsets, so the coordinator rejects a stale member. On Kafka 4.2+ (v10
 both) commits and fetches address each topic by its topic id when the client's
 metadata has one; a request with a topic that has none, or an offset fetch for every
 topic of a group, stays on v9. `UNKNOWN_TOPIC_ID` refreshes the metadata before the
-retry. `STALE_MEMBER_EPOCH` is retriable here, unlike in the Java client: the commit
-or fetch is sent again with the epoch the member's next heartbeat brought.
+retry. `STALE_MEMBER_EPOCH` is retriable here, unlike in the Java client: an offset commit
+waits for the next heartbeat response (or reuses a newer epoch already known) and resends
+once for the partitions the member still continuously owns, while an offset fetch retries
+with the updated epoch on the next attempt.
 
 **Consumer.** Range, RoundRobin, Sticky, and CooperativeSticky are built in
 (`PartitionAssigners`). The default assigner is still round-robin. Classic JoinGroup/SyncGroup remains the default membership protocol. With `groupInstanceId`

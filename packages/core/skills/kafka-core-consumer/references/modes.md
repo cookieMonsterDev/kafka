@@ -47,6 +47,14 @@ Inspect KIP-848 groups with `admin.describeConsumerGroups`, classic groups with
 assigners revoke the whole assignment on every rebalance; cooperative-sticky (KIP-429) revokes
 only partitions that move.
 
+## Static membership (`groupInstanceId`)
+
+Set `groupInstanceId` for a static member (KIP-345). On `disconnect()`, classic static members skip
+`LeaveGroup` and KIP-848 static members send a temporary leave (member epoch `-2`), keeping the
+member's assignment reserved until the session timeout (`sessionTimeout` in classic mode; broker's
+`group.consumer.session.timeout.ms` in KIP-848) so rolling restarts avoid a rebalance. Use
+`admin.removeMembersFromConsumerGroup` to remove a static member immediately.
+
 ## Isolation
 
 `readUncommitted` defaults to `false` (`read_committed`): records from aborted or open

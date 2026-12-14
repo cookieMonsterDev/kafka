@@ -183,8 +183,10 @@ retry. `STALE_MEMBER_EPOCH` is retriable here, unlike in the Java client: the co
 or fetch is sent again with the epoch the member's next heartbeat brought.
 
 **Consumer.** Range, RoundRobin, Sticky, and CooperativeSticky are built in
-(`PartitionAssigners`). The default assigner is still round-robin. Classic
-JoinGroup/SyncGroup remains the default membership protocol. Fetch uses
+(`PartitionAssigners`). The default assigner is still round-robin. Classic JoinGroup/SyncGroup remains the default membership protocol. With `groupInstanceId`
+(static membership, KIP-345, Kafka 2.3+), `disconnect()` skips `LeaveGroup` under the classic
+protocol and leaves with member epoch `-2` under `groupProtocol: 'consumer'` so restarts within
+the session timeout avoid a rebalance. Fetch uses
 incremental **fetch sessions** (KIP-227) on Kafka 2.3+; older brokers stay
 sessionless (`sessionId = 0`). Set
 `groupProtocol: 'consumer'` (broker property `group.protocol`) to opt into KIP-848

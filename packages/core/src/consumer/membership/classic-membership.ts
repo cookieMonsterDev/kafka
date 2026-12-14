@@ -75,7 +75,17 @@ export class ClassicMembership implements GroupMembership {
     const { memberId, coordinator } = this;
     if (!memberId || !coordinator || !groupId) return;
 
-    await coordinator.send(LeaveGroup, { groupId, memberId, groupInstanceId: this.#options.groupInstanceId });
+    // Static members (KIP-345) skip LeaveGroup on disconnect so a restart within sessionTimeout
+    // keeps their assignment without triggering a rebalance (matching Java's AbstractCoordinator).
+    if (this.#options.groupInstanceId) {
+      this.#host.logger.debug('Skipping LeaveGroup for static member', {
+        groupId,
+        memberId,
+        groupInstanceId: this.#options.groupInstanceId,
+      });
+    } else {
+      await coordinator.send(LeaveGroup, { groupId, memberId, groupInstanceId: null });
+    }
     this.memberId = null;
     this.#updateNextHeartbeatAt();
   }

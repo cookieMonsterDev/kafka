@@ -337,12 +337,14 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     }
     this.subscribedTopicRegex = useConsumerProtocol ? (subscribedTopicRegex ?? null) : null;
 
+    const normalizedGroupInstanceId = groupInstanceId || null;
+
     if (assignedPartitions != null) {
       this.#membership = new AssignModeMembership(this, assignedPartitions);
     } else if (useConsumerProtocol) {
       this.#membership = new ConsumerProtocolMembership(this, {
         rebalanceTimeout,
-        groupInstanceId: groupInstanceId ?? null,
+        groupInstanceId: normalizedGroupInstanceId,
         rackId,
         serverAssignor: this.groupRemoteAssignor,
         subscribedTopicRegex: this.subscribedTopicRegex,
@@ -353,7 +355,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       this.#membership = new ClassicMembership(this, {
         sessionTimeout,
         rebalanceTimeout,
-        groupInstanceId: groupInstanceId ?? null,
+        groupInstanceId: normalizedGroupInstanceId,
         heartbeatInterval,
       });
     }

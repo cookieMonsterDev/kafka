@@ -1,6 +1,9 @@
 import type { Broker } from '../../broker/index';
 import { KafkaNonRetriableError } from '../../errors';
-import { CONSUMER_GROUP_LEAVE_EPOCH } from '../../protocol/requests/consumer-group-heartbeat/index';
+import {
+  CONSUMER_GROUP_LEAVE_EPOCH,
+  CONSUMER_GROUP_STATIC_LEAVE_EPOCH,
+} from '../../protocol/requests/consumer-group-heartbeat/index';
 import type { ConsumerGroupHeartbeatTopicPartitions } from '../../protocol/requests/consumer-group-heartbeat/index';
 import type { ConsumerGroupHeartbeatResponseV1Body } from '../../protocol/requests/consumer-group-heartbeat/v1/response';
 import { HEARTBEAT } from '../instrumentation-events';
@@ -117,11 +120,14 @@ export class ConsumerProtocolMembership implements GroupMembership {
     if (!memberId || !coordinator || !groupId) return;
 
     if (this.#member.isJoined) {
+      const { groupInstanceId } = this.#options;
       await coordinator.send(ConsumerGroupHeartbeat, {
         groupId,
         memberId,
-        memberEpoch: CONSUMER_GROUP_LEAVE_EPOCH,
-        instanceId: this.#options.groupInstanceId,
+        // Static members leave with epoch -2 (temporary leave, KIP-848) so their assignment
+        // stays reserved until the session timeout rather than rebalancing immediately.
+        memberEpoch: groupInstanceId ? CONSUMER_GROUP_STATIC_LEAVE_EPOCH : CONSUMER_GROUP_LEAVE_EPOCH,
+        instanceId: groupInstanceId || null,
       });
     }
     this.#member.reset();

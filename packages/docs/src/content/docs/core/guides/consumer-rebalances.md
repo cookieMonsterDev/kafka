@@ -59,6 +59,31 @@ but diverge on lookaround, backreferences, and some escapes). Only one
 different pattern throws. Server-side regex requires ConsumerGroupHeartbeat
 v1 (Kafka 4.1+).
 
+## Static membership (`groupInstanceId`)
+
+Set `groupInstanceId` to join as a **static member** (KIP-345; requires Kafka
+2.3+ for the classic protocol, Kafka 4.0+ for `groupProtocol: 'consumer'`):
+
+```ts
+const consumer = kafka.consumer({
+  groupId: 'my-group',
+  groupInstanceId: 'worker-1',
+  sessionTimeout: 30_000,
+});
+```
+
+On `disconnect()` (or `stop()`), a classic static member does not send
+`LeaveGroup`, and a KIP-848 (`groupProtocol: 'consumer'`) static member leaves
+with member epoch `-2` (temporary leave) rather than `-1`. The group
+coordinator keeps the member's assignment reserved until its session timeout
+expires (`sessionTimeout` under the classic protocol; the broker's
+`group.consumer.session.timeout.ms`, default 45 s, under
+`groupProtocol: 'consumer'`), so a restart within that window regains the same
+partitions without triggering a rebalance for the rest of the consumer group.
+Dynamic members (without `groupInstanceId`) continue to leave the group
+immediately on `disconnect()`. To remove a static member permanently before its
+session timeout, call `admin.removeMembersFromConsumerGroup`.
+
 ## Rebalance callbacks
 
 `run()` accepts three optional callbacks for observing group membership

@@ -429,7 +429,211 @@ describe('consumer/consumer-group', () => {
     );
 
     await consumerGroup.leave();
-    expect(leaveGroup).toHaveBeenCalled();
+    expect(leaveGroup).toHaveBeenCalledExactlyOnceWith({
+      groupId: 'group',
+      memberId: 'member-1',
+      groupInstanceId: null,
+    });
+    expect(consumerGroup.memberId).toBeNull();
+    expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+  });
+
+  it('skips LeaveGroup on leave() for a classic static member while still clearing local state and closing fetch sessions', async () => {
+    const leaveGroup = vi.fn(async () => undefined);
+    const brokerFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ responses: [], sessionId: 42 })
+      .mockResolvedValueOnce({ responses: [], sessionId: 42 });
+    const coordinator = withSend({
+      joinGroup: vi.fn(async () => ({
+        generationId: 1,
+        leaderId: 'other-member',
+        memberId: 'static-member-1',
+        members: [],
+        groupProtocol: 'eager',
+      })),
+      syncGroup: vi.fn(async () => ({
+        memberAssignment: MemberAssignment.encode({ version: 0, assignment: { topic1: [0] } }),
+      })),
+      offsetFetch: vi.fn(async () => ({
+        groups: [{ groupId: 'group', topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 0n }] }] }],
+      })),
+      isConnected: () => true,
+      leaveGroup,
+    });
+    const consumerGroup = createGroup({
+      groupInstanceId: 'worker-1',
+      cluster: withSend({
+        findGroupCoordinator: vi.fn(async () => coordinator),
+        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+        findTopicId: vi.fn(() => undefined),
+        findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
+        refreshMetadataIfNecessary: vi.fn(async () => undefined),
+        fetchTopicsOffset: vi.fn(async () => [{ topic: 'topic1', partitions: [{ partition: 0, offset: 0n }] }]),
+        defaultOffset: vi.fn(() => 0n),
+        ...committedOffsetCalls(),
+      }) as unknown as Cluster,
+      assigners: [
+        {
+          name: 'eager',
+          version: 0,
+          protocolType: 'eager',
+          assign: vi.fn(async () => []),
+          protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+        },
+      ],
+    });
+
+    await consumerGroup.joinAndSync();
+    await consumerGroup.fetch('1');
+    expect(consumerGroup.memberId).toBe('static-member-1');
+    expect(consumerGroup.nextHeartbeatAt).not.toBe(Infinity);
+
+    await consumerGroup.leave();
+
+    expect(leaveGroup).not.toHaveBeenCalled();
+    expect(consumerGroup.memberId).toBeNull();
+    expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+    expect(brokerFetch).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ sessionId: 42, sessionEpoch: -1, topics: [], forgottenTopics: [] }),
+    );
+  });
+
+  it('sends ConsumerGroupHeartbeat with memberEpoch -1 on leave() for a dynamic consumer-protocol member', async () => {
+    const consumerGroupHeartbeat = vi
+      .fn()
+      .mockResolvedValueOnce({
+        memberId: 'dynamic-member',
+        memberEpoch: 1,
+        heartbeatIntervalMs: 5_000,
+        assignment: null,
+      })
+      .mockResolvedValueOnce({
+        memberId: 'dynamic-member',
+        memberEpoch: -1,
+        heartbeatIntervalMs: 0,
+        assignment: null,
+      });
+    const cluster = withSend({
+      findGroupCoordinator: vi.fn(async () => withSend({ consumerGroupHeartbeat })),
+      findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+      ...committedOffsetCalls(),
+      refreshMetadata: vi.fn(async () => undefined),
+      refreshStaleMetadata: vi.fn(async () => undefined),
+    }) as unknown as Cluster;
+    const consumerGroup = createGroup({ cluster, groupProtocol: 'consumer' });
+
+    await consumerGroup.joinAndSync();
+    await consumerGroup.leave();
+
+    expect(consumerGroupHeartbeat).toHaveBeenLastCalledWith({
+      groupId: 'group',
+      memberId: 'dynamic-member',
+      memberEpoch: -1,
+      instanceId: null,
+    });
+    expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+  });
+
+  it('sends ConsumerGroupHeartbeat with memberEpoch -2 (temporary leave) on leave() for a static consumer-protocol member', async () => {
+    const consumerGroupHeartbeat = vi
+      .fn()
+      .mockResolvedValueOnce({
+        memberId: 'static-member',
+        memberEpoch: 1,
+        heartbeatIntervalMs: 5_000,
+        assignment: null,
+      })
+      .mockResolvedValueOnce({
+        memberId: 'static-member',
+        memberEpoch: -2,
+        heartbeatIntervalMs: 0,
+        assignment: null,
+      });
+    const cluster = withSend({
+      findGroupCoordinator: vi.fn(async () => withSend({ consumerGroupHeartbeat })),
+      findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+      ...committedOffsetCalls(),
+      refreshMetadata: vi.fn(async () => undefined),
+      refreshStaleMetadata: vi.fn(async () => undefined),
+    }) as unknown as Cluster;
+    const consumerGroup = createGroup({ cluster, groupProtocol: 'consumer', groupInstanceId: 'worker-1' });
+
+    await consumerGroup.joinAndSync();
+    await consumerGroup.leave();
+
+    expect(consumerGroupHeartbeat).toHaveBeenLastCalledWith({
+      groupId: 'group',
+      memberId: 'static-member',
+      memberEpoch: -2,
+      instanceId: 'worker-1',
+    });
+    expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+  });
+
+  it('treats an empty groupInstanceId as dynamic consistently across JoinGroup and LeaveGroup', async () => {
+    const joinGroup = vi.fn(async () => ({
+      generationId: 1,
+      leaderId: 'other-member',
+      memberId: 'member-1',
+      members: [],
+      groupProtocol: 'eager',
+    }));
+    const syncGroup = vi.fn(async () => ({
+      memberAssignment: MemberAssignment.encode({ version: 0, assignment: { topic1: [0] } }),
+    }));
+    const leaveGroup = vi.fn(async () => undefined);
+    const coordinator = withSend({ joinGroup, syncGroup, leaveGroup });
+    const consumerGroup = createGroup({
+      groupInstanceId: '',
+      cluster: withSend({
+        findGroupCoordinator: vi.fn(async () => coordinator),
+        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+        ...committedOffsetCalls(),
+      }) as unknown as Cluster,
+      assigners: [
+        {
+          name: 'eager',
+          version: 0,
+          protocolType: 'eager',
+          assign: vi.fn(async () => []),
+          protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+        },
+      ],
+    });
+
+    await consumerGroup.joinAndSync();
+    await consumerGroup.leave();
+
+    expect(joinGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ groupInstanceId: null }));
+    expect(leaveGroup).toHaveBeenCalledExactlyOnceWith({
+      groupId: 'group',
+      memberId: 'member-1',
+      groupInstanceId: null,
+    });
+  });
+
+  it('does not send ConsumerGroupHeartbeat on leave() for a static consumer-protocol member that never joined', async () => {
+    const consumerGroupHeartbeat = vi.fn().mockRejectedValueOnce(new Error('UNRELEASED_INSTANCE_ID'));
+    const cluster = withSend({
+      findGroupCoordinator: vi.fn(async () => withSend({ consumerGroupHeartbeat })),
+      findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+      ...committedOffsetCalls(),
+      refreshMetadata: vi.fn(async () => undefined),
+      refreshStaleMetadata: vi.fn(async () => undefined),
+    }) as unknown as Cluster;
+    const consumerGroup = createGroup({
+      cluster,
+      groupProtocol: 'consumer',
+      groupInstanceId: 'worker-1',
+      retry: { retries: 0 },
+    });
+
+    await expect(consumerGroup.joinAndSync()).rejects.toThrow('UNRELEASED_INSTANCE_ID');
+    await consumerGroup.leave();
+
+    expect(consumerGroupHeartbeat).toHaveBeenCalledTimes(1);
     expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
   });
 

@@ -15,7 +15,9 @@ import {
   hasTargetMoved,
   isGroupIdNotFound,
   isRebalancing,
+  isRejectedMember,
   isRetriableFor,
+  isStaleMemberEpoch,
   isStaleMetadata,
   RECOVERY_ACTIONS,
   recoveryAction,
@@ -67,7 +69,20 @@ describe('cluster/error-classifier', () => {
 
     it('is false for any other type or a missing type', () => {
       expect(isRebalancing({ type: 'UNKNOWN_MEMBER_ID' })).toBe(false);
+      expect(isRebalancing({ type: 'STALE_MEMBER_EPOCH' })).toBe(false);
       expect(isRebalancing({})).toBe(false);
+    });
+  });
+
+  describe('isStaleMemberEpoch', () => {
+    it('is true only for STALE_MEMBER_EPOCH, which is neither a rebalance nor a rejected member', () => {
+      const stale = errorOfType('STALE_MEMBER_EPOCH');
+      expect(isStaleMemberEpoch(stale)).toBe(true);
+      expect(isRebalancing(stale)).toBe(false);
+      expect(isRejectedMember(stale)).toBe(false);
+      expect(isStaleMemberEpoch(errorOfType('FENCED_MEMBER_EPOCH'))).toBe(false);
+      expect(isStaleMemberEpoch(errorOfType('UNKNOWN_MEMBER_ID'))).toBe(false);
+      expect(isStaleMemberEpoch(undefined)).toBe(false);
     });
   });
 

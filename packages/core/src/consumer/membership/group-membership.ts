@@ -35,6 +35,13 @@ export interface GroupMembership {
    * member id, which the coordinator no longer knows after `UNKNOWN_MEMBER_ID`.
    */
   resetRejectedMember(options: { forgetMemberId: boolean }): void;
+  /**
+   * Ensures the member has a newer epoch than `staleEpoch` for `memberId` (KIP-848), using the
+   * epoch already known if it has moved or waiting for the next heartbeat response otherwise.
+   * Returns `true` when a newer epoch is ready for a retry, `false` when the protocol does not
+   * use member epochs or the epoch did not advance.
+   */
+  refreshMemberEpoch(memberId: string, staleEpoch: number): Promise<boolean>;
 }
 
 /** One change of the member's assignment, with the partitions it revokes and gains. */

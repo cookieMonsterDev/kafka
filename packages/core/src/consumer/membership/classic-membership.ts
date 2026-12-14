@@ -85,6 +85,10 @@ export class ClassicMembership implements GroupMembership {
     this.#updateNextHeartbeatAt();
   }
 
+  async refreshMemberEpoch(): Promise<boolean> {
+    return false;
+  }
+
   #isLeader(): boolean {
     return this.leaderId != null && this.memberId === this.leaderId;
   }

@@ -14,6 +14,8 @@ import { withSend } from '../../broker/test-send';
 
 const NOT_COORDINATOR_FOR_GROUP_CODE = 16;
 const UNKNOWN_TOPIC_ID_CODE = 100;
+const FENCED_MEMBER_EPOCH_CODE = 110;
+const STALE_MEMBER_EPOCH_CODE = 113;
 const silentLogger = createLogger({ level: LOG_LEVELS.NOTHING, logCreator: () => () => {} });
 
 type TargetKind = 'group member' | 'assign mode';
@@ -32,13 +34,20 @@ interface TrackerOptions {
   hooks?: ConsumerHooks;
   /** Group member only. */
   groupProtocol?: GroupProtocol;
+  refreshMemberEpoch?: (memberId: string, staleEpoch: number) => Promise<boolean>;
 }
 
 interface Harness {
   tracker: OffsetTracker;
   target: CommitTarget;
   cluster: Cluster;
-  membership: { coordinator: Broker | null; memberId: string | null; generationId: number | null };
+  instrumentationEmitter: InstrumentationEventEmitter;
+  membership: {
+    coordinator: Broker | null;
+    memberId: string | null;
+    generationId: number | null;
+    refreshMemberEpoch: (memberId: string, staleEpoch: number) => Promise<boolean>;
+  };
   offsetCommit: ReturnType<typeof vi.fn>;
   offsetFetch: ReturnType<typeof vi.fn>;
 }
@@ -79,17 +88,26 @@ function createTracker(options: TrackerOptions = {}): Harness {
     findTopicId: vi.fn(() => undefined),
     ...options.cluster,
   }) as unknown as Cluster;
-  const membership: Harness['membership'] = { coordinator, memberId: 'memberId', generationId: 1 };
+  const membership: Harness['membership'] = {
+    coordinator,
+    memberId: 'memberId',
+    generationId: 1,
+    refreshMemberEpoch:
+      options.refreshMemberEpoch ??
+      (async (memberId, staleEpoch) =>
+        membership.memberId === memberId && membership.generationId != null && membership.generationId > staleEpoch),
+  };
   const target =
     options.target === 'assign mode'
       ? new AssignModeCommitTarget(cluster, options.groupId === undefined ? 'groupId' : options.groupId)
       : new GroupMemberCommitTarget(cluster, 'groupId', membership, options.groupProtocol ?? 'classic');
+  const instrumentationEmitter = new InstrumentationEventEmitter();
 
   const tracker = new OffsetTracker({
     cluster,
     target,
     topicConfigurations: options.topicConfigurations ?? {},
-    instrumentationEmitter: new InstrumentationEventEmitter(),
+    instrumentationEmitter,
     autoCommit: options.autoCommit ?? true,
     autoCommitInterval: options.autoCommitInterval ?? null,
     autoCommitThreshold: options.autoCommitThreshold ?? null,
@@ -102,6 +120,7 @@ function createTracker(options: TrackerOptions = {}): Harness {
     tracker,
     target,
     cluster,
+    instrumentationEmitter,
     membership,
     offsetCommit: offsetCommit,
     offsetFetch: offsetFetch,
@@ -790,6 +809,275 @@ describe('consumer/offset-manager/offset-tracker', () => {
       expect(tracker.nextOffset('events', 0)).toBe(5n);
       expect(tracker.uncommittedOffsets()).toEqual({
         topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }],
+      });
+    });
+
+    describe('STALE_MEMBER_EPOCH recovery (KIP-848)', () => {
+      it('resends once with the newer epoch already known while the commit was in flight', async () => {
+        const onCommit = vi.fn();
+        const offsetCommit = vi.fn();
+        const { tracker, target, membership } = createTracker({
+          assignment: { events: [0] },
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+          hooks: { onCommit: [onCommit] },
+        });
+        offsetCommit
+          .mockImplementationOnce(async () => {
+            membership.generationId = 2;
+            throw createErrorFromCode(STALE_MEMBER_EPOCH_CODE);
+          })
+          .mockResolvedValueOnce(undefined);
+
+        await tracker.commitOffsets({ topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 12n }] }] });
+
+        expect(offsetCommit).toHaveBeenCalledTimes(2);
+        expect(offsetCommit).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({ memberId: 'memberId', groupGenerationId: 1 }),
+        );
+        expect(offsetCommit).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({
+            memberId: 'memberId',
+            groupGenerationId: 2,
+            topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 12n }] }],
+          }),
+        );
+        expect(target.committedOffset('events', 0)).toBe(12n);
+        expect(onCommit).toHaveBeenCalledExactlyOnceWith({
+          groupId: 'groupId',
+          memberId: 'memberId',
+          groupGenerationId: 2,
+          topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 12n }] }],
+        });
+      });
+
+      it('waits for refreshMemberEpoch and resends only partitions the member still owns', async () => {
+        const onCommit = vi.fn();
+        const offsetCommit = vi
+          .fn()
+          .mockRejectedValueOnce(createErrorFromCode(STALE_MEMBER_EPOCH_CODE))
+          .mockResolvedValueOnce(undefined);
+        const harness = createTracker({
+          assignment: { events: [0, 1] },
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+          hooks: { onCommit: [onCommit] },
+        });
+        const refreshMemberEpoch = vi.fn(async () => {
+          harness.membership.generationId = 3;
+          harness.tracker.updateAssignment({ events: [0] });
+          return true;
+        });
+        harness.membership.refreshMemberEpoch = refreshMemberEpoch;
+
+        await harness.tracker.commitOffsets({
+          topics: [
+            {
+              topic: 'events',
+              partitions: [
+                { partition: 0, offset: 5n },
+                { partition: 1, offset: 9n },
+              ],
+            },
+          ],
+        });
+
+        expect(refreshMemberEpoch).toHaveBeenCalledExactlyOnceWith('memberId', 1);
+        expect(offsetCommit).toHaveBeenCalledTimes(2);
+        expect(offsetCommit).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({
+            memberId: 'memberId',
+            groupGenerationId: 3,
+            topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }],
+          }),
+        );
+        expect(harness.target.committedOffset('events', 0)).toBe(5n);
+        expect(harness.target.committedOffset('events', 1)).toBeUndefined();
+        expect(onCommit).toHaveBeenCalledExactlyOnceWith({
+          groupId: 'groupId',
+          memberId: 'memberId',
+          groupGenerationId: 3,
+          topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }],
+        });
+      });
+
+      it('skips resending without rejecting when every partition in the commit was revoked', async () => {
+        const onCommit = vi.fn();
+        const offsetCommit = vi.fn().mockRejectedValueOnce(createErrorFromCode(STALE_MEMBER_EPOCH_CODE));
+        const harness = createTracker({
+          assignment: { events: [0, 1] },
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+          hooks: { onCommit: [onCommit] },
+        });
+        harness.membership.refreshMemberEpoch = vi.fn(async () => {
+          harness.membership.generationId = 2;
+          harness.tracker.updateAssignment({ events: [0] });
+          return true;
+        });
+
+        await expect(
+          harness.tracker.commitOffsets({
+            topics: [{ topic: 'events', partitions: [{ partition: 1, offset: 9n }] }],
+          }),
+        ).resolves.toBeUndefined();
+
+        expect(offsetCommit).toHaveBeenCalledTimes(1);
+        expect(harness.target.committedOffset('events', 1)).toBeUndefined();
+        expect(onCommit).not.toHaveBeenCalled();
+      });
+
+      it('drops a partition that was revoked or lost and later re-assigned before retrying', async () => {
+        const offsetCommit = vi
+          .fn()
+          .mockRejectedValueOnce(createErrorFromCode(STALE_MEMBER_EPOCH_CODE))
+          .mockResolvedValueOnce(undefined);
+        const harness = createTracker({
+          assignment: { events: [0, 1] },
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+        });
+        harness.membership.refreshMemberEpoch = vi.fn(async () => {
+          harness.membership.generationId = 3;
+          // Partition 1 is revoked and then assigned again while the commit waits; partition 0 stays owned.
+          harness.tracker.updateAssignment({ events: [0] });
+          harness.tracker.updateAssignment({ events: [0, 1] });
+          return true;
+        });
+
+        await harness.tracker.commitOffsets({
+          topics: [
+            {
+              topic: 'events',
+              partitions: [
+                { partition: 0, offset: 5n },
+                { partition: 1, offset: 9n },
+              ],
+            },
+          ],
+        });
+
+        expect(offsetCommit).toHaveBeenCalledTimes(2);
+        expect(offsetCommit).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({
+            groupGenerationId: 3,
+            topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }],
+          }),
+        );
+      });
+
+      it('resends at most once when the retry also rejects with STALE_MEMBER_EPOCH', async () => {
+        const onCommit = vi.fn();
+        const secondStale = createErrorFromCode(STALE_MEMBER_EPOCH_CODE);
+        const offsetCommit = vi
+          .fn()
+          .mockRejectedValueOnce(createErrorFromCode(STALE_MEMBER_EPOCH_CODE))
+          .mockRejectedValueOnce(secondStale);
+        const harness = createTracker({
+          assignment: { events: [0] },
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+          hooks: { onCommit: [onCommit] },
+        });
+        harness.membership.refreshMemberEpoch = vi.fn(async () => {
+          harness.membership.generationId = 2;
+          return true;
+        });
+
+        await expect(
+          harness.tracker.commitOffsets({ topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }] }),
+        ).rejects.toBe(secondStale);
+
+        expect(offsetCommit).toHaveBeenCalledTimes(2);
+        expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ groupGenerationId: 2, error: secondStale }),
+        );
+      });
+
+      it('rethrows STALE_MEMBER_EPOCH without resending when the epoch did not advance', async () => {
+        const stale = createErrorFromCode(STALE_MEMBER_EPOCH_CODE);
+        const offsetCommit = vi.fn().mockRejectedValueOnce(stale);
+        const refreshMemberEpoch = vi.fn(async () => false);
+        const { tracker } = createTracker({
+          assignment: { events: [0] },
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+          refreshMemberEpoch,
+        });
+
+        await expect(
+          tracker.commitOffsets({ topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }] }),
+        ).rejects.toBe(stale);
+
+        expect(offsetCommit).toHaveBeenCalledTimes(1);
+      });
+
+      it('propagates FENCED_MEMBER_EPOCH from refreshMemberEpoch instead of masking it', async () => {
+        const fenced = createErrorFromCode(FENCED_MEMBER_EPOCH_CODE);
+        const onCommit = vi.fn();
+        const offsetCommit = vi.fn().mockRejectedValueOnce(createErrorFromCode(STALE_MEMBER_EPOCH_CODE));
+        const refreshMemberEpoch = vi.fn(async () => {
+          throw fenced;
+        });
+        const { tracker } = createTracker({
+          assignment: { events: [0] },
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+          hooks: { onCommit: [onCommit] },
+          refreshMemberEpoch,
+        });
+
+        await expect(
+          tracker.commitOffsets({ topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }] }),
+        ).rejects.toBe(fenced);
+
+        expect(offsetCommit).toHaveBeenCalledTimes(1);
+        expect(onCommit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ error: fenced }));
+      });
+
+      it('does not refresh or resend STALE_MEMBER_EPOCH under the classic group protocol', async () => {
+        const stale = createErrorFromCode(STALE_MEMBER_EPOCH_CODE);
+        const offsetCommit = vi.fn().mockRejectedValueOnce(stale);
+        const refreshMemberEpoch = vi.fn(async () => true);
+        const { tracker } = createTracker({
+          assignment: { events: [0] },
+          groupProtocol: 'classic',
+          coordinator: withSend({ offsetCommit }),
+          refreshMemberEpoch,
+        });
+
+        await expect(
+          tracker.commitOffsets({ topics: [{ topic: 'events', partitions: [{ partition: 0, offset: 5n }] }] }),
+        ).rejects.toBe(stale);
+
+        expect(refreshMemberEpoch).not.toHaveBeenCalled();
+        expect(offsetCommit).toHaveBeenCalledTimes(1);
+      });
+
+      it('retries seek commits once on STALE_MEMBER_EPOCH with the refreshed epoch', async () => {
+        const offsetCommit = vi
+          .fn()
+          .mockRejectedValueOnce(createErrorFromCode(STALE_MEMBER_EPOCH_CODE))
+          .mockResolvedValueOnce(undefined);
+        const harness = createTracker({
+          assignment: { events: [0] },
+          autoCommit: true,
+          groupProtocol: 'consumer',
+          coordinator: withSend({ offsetCommit }),
+        });
+        harness.membership.refreshMemberEpoch = vi.fn(async () => {
+          harness.membership.generationId = 4;
+          return true;
+        });
+
+        await harness.tracker.seek({ topic: 'events', partition: 0, offset: 5n });
+
+        expect(offsetCommit).toHaveBeenCalledTimes(2);
+        expect(offsetCommit).toHaveBeenNthCalledWith(2, expect.objectContaining({ groupGenerationId: 4 }));
       });
     });
   });

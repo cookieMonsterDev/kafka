@@ -1,4 +1,6 @@
+import { getBasePath } from './lib/base-path';
 import { mountStudio } from './mount';
 import { createStudioRouter } from './router';
 
-mountStudio(createStudioRouter());
+const basePath = getBasePath();
+mountStudio(createStudioRouter(undefined, basePath || undefined));

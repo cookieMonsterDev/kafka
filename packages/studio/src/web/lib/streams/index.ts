@@ -1,4 +1,5 @@
-import { getSessionToken, rejectSession } from '../auth';
+import { getSessionSnapshot, getSessionToken, rejectSession, subscribeToSession } from '../auth';
+import { getBasePath } from '../base-path';
 import { StreamChannel } from './stream-channel';
 import type { StreamListener, StreamTransport } from './types';
 import { WorkerStreamClient } from './worker-client';
@@ -14,20 +15,36 @@ interface ActiveStream {
 const active = new Set<ActiveStream>();
 let transport: StreamTransport | null = null;
 let inTabOnly = false;
+let sessionSubscribed = false;
+
+function ensureSessionResetListener(): void {
+  if (sessionSubscribed) return;
+  sessionSubscribed = true;
+  let wasAuthenticated = getSessionSnapshot().status === 'authenticated';
+  subscribeToSession(() => {
+    const isAuthenticated = getSessionSnapshot().status === 'authenticated';
+    if (isAuthenticated && !wasAuthenticated) {
+      transport?.resetSession?.();
+    }
+    wasAuthenticated = isAuthenticated;
+  });
+}
 
 function createInTabTransport(): StreamTransport {
-  return new StreamChannel({ token: getSessionToken(), onUnauthorized: rejectSession });
+  return new StreamChannel({ token: getSessionToken(), basePath: getBasePath(), onUnauthorized: rejectSession });
 }
 
 function createWorkerTransport(): StreamTransport | null {
   if (typeof SharedWorker === 'undefined') return null;
+  const basePath = getBasePath();
   try {
     return new WorkerStreamClient({
       token: getSessionToken(),
+      basePath,
       connect: () =>
         new SharedWorker(new URL('./stream-worker.ts', import.meta.url), {
           type: 'module',
-          name: 'kafka-studio-streams',
+          name: basePath === '' ? 'kafka-studio-streams' : `kafka-studio-streams:${basePath}`,
         }),
       onUnauthorized: rejectSession,
       onFailure: fallBackToInTab,
@@ -40,6 +57,7 @@ function createWorkerTransport(): StreamTransport | null {
 }
 
 function currentTransport(): StreamTransport {
+  ensureSessionResetListener();
   if (transport !== null) return transport;
   const workerTransport = inTabOnly ? null : createWorkerTransport();
   transport = workerTransport ?? createInTabTransport();

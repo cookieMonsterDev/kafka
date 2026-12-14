@@ -27,7 +27,11 @@ reason: `404 unknown_group` for an unknown group, `409 group_not_empty` while it
 
 | Method   | Path                                            | What it does                                                 |
 | -------- | ----------------------------------------------- | ------------------------------------------------------------ |
-| `GET`    | `/api/health`                                   | Version, read-only flag, host/port                           |
+| `GET`    | `/healthz`                                      | Unauthenticated liveness/readiness probe (`{"status":"ok"}`) |
+| `GET`    | `/api/auth/session`                             | Report session auth state, mode (`token`/`proxy`), and user  |
+| `POST`   | `/api/auth/session`                             | Exchange a session token for an `HttpOnly` session cookie    |
+| `DELETE` | `/api/auth/session`                             | Clear the session cookie                                     |
+| `GET`    | `/api/health`                                   | Version, read-only flag, uptime                              |
 | `GET`    | `/api/profiles`                                 | Configured `cli.profiles`, credentials redacted              |
 | `POST`   | `/api/profiles/active`                          | Switch the active connection profile                         |
 | `GET`    | `/api/cluster`                                  | Connection status                                            |
@@ -133,27 +137,42 @@ execution, file arguments and connection overrides are unavailable.
 
 ## Security
 
-A local server that can speak to a possibly-production Kafka cluster is a real attack surface, so
+A server that can speak to a possibly-production Kafka cluster is a real attack surface, so
 none of this is optional:
 
-- **Localhost by default.** The server binds `127.0.0.1` unless told otherwise with `--host`, which
-  prints a loud warning when used.
-- **A session token per process.** Delivered once, in the URL's hash (`#token=…`, never a query
-  string or header the server itself would log), and required on every `/api/*` request afterward
-  as `x-kafka-studio-token` (or, for the SSE routes, a `token` query parameter).
-- **An Origin/Host allowlist**, rejecting a request naming a `Host` (or `Origin`) other than the
-  address the server was told to bind — the standard defense against DNS rebinding against a local
-  dev server.
+- **Localhost by default.** The server binds `127.0.0.1` unless told otherwise with `--host`
+  (or `KAFKA_STUDIO_HOST`), which prints a loud warning when used without `--public-url`.
+- **Session cookie and token authentication.** By default, Studio generates a random per-process
+  token and prints `#token=…` in the startup URL; for persistent deployments, supply a stable token
+  via `--token-file`, `KAFKA_STUDIO_TOKEN_FILE`, or `KAFKA_STUDIO_TOKEN` (never printed to stdout).
+  The browser exchanges the token once over `POST /api/auth/session` for an
+  `HttpOnly; SameSite=Strict` cookie (`Secure` on `https:` public URLs, scoped to `--base-path`) so
+  reloads, new tabs, and SSE streams authenticate without storing secrets in Web Storage or leaking
+  `?token=` into proxy access logs. Query-string tokens are not accepted; scripted callers pass
+  `x-kafka-studio-token`.
+- **Delegated proxy auth (`--auth proxy`).** Turns off the token for teams behind oauth2-proxy,
+  Pomerium, Cloudflare Access, or similar. Requires `--public-url`, logs every mutating API request
+  to stderr (including failures and read-only rejections), and optionally reads `--user-header` for
+  top-bar display and audit attribution. Always restrict network access to the Studio port so
+  clients cannot bypass the proxy.
+- **An Origin/Host allowlist**, rejecting any protected request whose `Host`, `Origin`, or
+  `Sec-Fetch-Site` (anything other than `same-origin` or `none`) does not match the bound address
+  (or the configured `--public-url` list, checking scheme, host, and port) — preventing DNS
+  rebinding and cross-origin CSRF.
+- **Unauthenticated `/healthz`.** `GET /healthz` returns only `{"status":"ok"}` with `no-store` and
+  skips token and `Host` checks so container and Kubernetes probes work (including at root when
+  `--base-path` is set).
 - **Browser protections.** Open Studio in its own tab. Every response disallows framing,
   MIME sniffing and sending a referrer. The packaged app's Content Security Policy allows
   same-origin scripts and connections, including event streams. Only two inline scripts can
   run, identified by their SHA-256 hashes. Inline styles remain available for the splash,
   overlays and terminal. Trusted Types violations appear in the browser without blocking the app.
 - **`--read-only`, enforced server-side.** Mutating REST operations are rejected with `403`.
-  Terminal session controls remain available, but command execution checks actual Admin calls
-  and message production on the server. Neither path relies on hiding UI controls.
+  Terminal session controls and session login/logout remain available, while command execution
+  checks actual Admin calls and message production on the server. Neither path relies on hiding UI
+  controls.
 
-Next: [Running it against a broker](../../guides/local-development/).
+Next: [Running it against a broker](../../guides/local-development/) or [Run Studio on a server](../../guides/running-on-a-server/).
 
 ## Debugger operations
 

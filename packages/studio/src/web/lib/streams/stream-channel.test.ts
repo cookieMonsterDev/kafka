@@ -37,7 +37,7 @@ interface FetchCall {
   respond(status: number, body?: unknown): Promise<void>;
 }
 
-function setup(token: string | null = 'secret') {
+function setup(token: string | null = 'secret', basePath = '') {
   const sources: FakeEventSource[] = [];
   const calls: FetchCall[] = [];
   const onUnauthorized = vi.fn();
@@ -58,6 +58,7 @@ function setup(token: string | null = 'secret') {
   });
   const channel = new StreamChannel({
     token,
+    basePath,
     onUnauthorized,
     fetch,
     idleCloseMs: 5_000,
@@ -96,13 +97,13 @@ afterEach(() => {
 });
 
 describe('StreamChannel', () => {
-  it('opens the channel with the token and subscribes once it is ready', async () => {
+  it('opens the channel without putting a token in the query string and subscribes once it is ready', async () => {
     const { channel, sources, source, posts } = setup('a b');
     const tail = listener();
     channel.subscribe('/api/topics/orders/tail?partition=1', tail);
 
     expect(sources).toHaveLength(1);
-    expect(source().url).toBe('/api/streams?token=a%20b');
+    expect(source().url).toBe('/api/streams');
     expect(posts()).toHaveLength(0);
 
     source().emit('ready', { channelId: 'c1' });
@@ -318,5 +319,35 @@ describe('StreamChannel', () => {
     const { channel, source } = setup(null);
     channel.subscribe('/api/events', listener());
     expect(source().url).toBe('/api/streams');
+  });
+
+  it('prefixes stream channel, subscription, and health URLs with basePath', () => {
+    const { channel, source, posts, calls } = setup(null, '/kafka');
+    channel.subscribe('/api/events', listener());
+    expect(source().url).toBe('/kafka/api/streams');
+
+    source().emit('ready', { channelId: 'c1' });
+    expect(posts()[0]?.url).toBe('/kafka/api/streams/c1/subscriptions');
+    expect(posts()[0]?.body).toEqual({ id: '1', path: '/api/events' });
+
+    source().emit('error');
+    expect(calls.some((call) => call.url === '/kafka/api/health')).toBe(true);
+  });
+
+  it('recovers and reconnects active subscriptions after resetSession() following a 401', async () => {
+    const { channel, sources, source, posts, onUnauthorized } = setup(null);
+    channel.subscribe('/api/events', listener());
+    source().emit('ready', { channelId: 'c1' });
+    await posts()[0]?.respond(401, { error: { code: 'unauthorized', message: 'expired' } });
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+
+    // New subscriptions stay paused while unauthorized, then reconnect once resetSession() runs.
+    channel.subscribe('/api/topics/orders/tail', listener());
+    expect(sources).toHaveLength(1);
+
+    channel.resetSession();
+    expect(sources).toHaveLength(2);
+    source().emit('ready', { channelId: 'c2' });
+    expect(posts().at(-1)?.url).toBe('/api/streams/c2/subscriptions');
   });
 });

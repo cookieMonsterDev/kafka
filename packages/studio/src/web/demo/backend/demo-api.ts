@@ -264,6 +264,11 @@ export class DemoApi {
   private registerRequestRoutes(): void {
     const { cluster } = this;
 
+    this.request('GET', '/api/auth/session', () => json(200, { authenticated: true, authMode: 'token', user: null }));
+    this.request('POST', '/api/auth/session', () => json(200, { authenticated: true, authMode: 'token', user: null }));
+    this.request('DELETE', '/api/auth/session', () =>
+      json(200, { authenticated: false, authMode: 'token', user: null }),
+    );
     this.request('GET', '/api/health', () =>
       json(200, {
         status: 'ok',

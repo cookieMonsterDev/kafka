@@ -10,12 +10,17 @@ export interface HealthContext {
 }
 
 /**
- * `GET /api/health` for scripted/monitoring use, and `GET /__studio_runtime.json` for the SPA
- * itself — the same server state, injected into the browser at request time (not baked into the
- * built bundle) so a rebuild isn't needed to pick up a different port or mode. `no-store` because
- * this must never be served from a cache.
+ * `GET /healthz` for unauthenticated container and Kubernetes liveness/readiness probes (no token,
+ * no Host check, no version/cluster metadata), `GET /api/health` for authenticated scripted/UI
+ * monitoring, and `GET /__studio_runtime.json` for the SPA itself. `no-store` because none of
+ * these should ever be served from a cache.
  */
 export function registerHealthRoutes(router: Router, context: HealthContext): void {
+  router.get('/healthz', (_req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    sendJson(res, 200, { status: 'ok' });
+  });
+
   router.get('/api/health', (_req, res) => {
     sendJson(res, 200, {
       status: 'ok',

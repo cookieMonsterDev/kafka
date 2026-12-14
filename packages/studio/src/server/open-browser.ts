@@ -56,11 +56,23 @@ export async function openBrowser(
 export interface BannerOptions {
   readonly url: string;
   readonly readOnly: boolean;
+  readonly authMode?: 'token' | 'proxy';
+  readonly userHeader?: string;
+  readonly tokenConfigured?: boolean;
 }
 
-/** The startup banner — always prints the address actually bound, never a hardcoded `localhost`. */
+/** The startup banner — prints the public URL when configured, otherwise the bound address. */
 export function formatBanner(options: BannerOptions): string {
   const lines = [`kafka-studio listening on ${options.url}`];
+  if (options.authMode === 'proxy') {
+    lines.push(
+      options.userHeader === undefined
+        ? 'auth mode: proxy (token disabled; relying on upstream reverse proxy)'
+        : `auth mode: proxy (token disabled; user header: ${options.userHeader})`,
+    );
+  } else if (options.tokenConfigured === true) {
+    lines.push('session token: configured (not printed)');
+  }
   if (options.readOnly) lines.push('read-only mode: mutating requests will be rejected');
   return lines.join('\n');
 }

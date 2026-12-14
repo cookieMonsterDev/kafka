@@ -9,11 +9,12 @@ export interface HubPort {
 
 export interface HubChannel extends StreamTransport {
   dispose(): void;
+  resetSession?(): void;
 }
 
 export interface StreamWorkerHubOptions {
-  /** Opens the channel shared by every tab with `token`; `onUnauthorized` runs when the server rejects it. */
-  readonly createChannel: (token: string | null, onUnauthorized: () => void) => HubChannel;
+  /** Opens the channel shared by every tab with `token` and `basePath`; `onUnauthorized` runs when the server rejects it. */
+  readonly createChannel: (token: string | null, onUnauthorized: () => void, basePath?: string) => HubChannel;
   /** Calls `onAcquired` once the Web Lock `name` is granted, that is once the tab holding it is gone. */
   readonly requestLock?: (name: string, onAcquired: () => void) => void;
   /** False when the worker cannot open streams itself. */
@@ -21,10 +22,10 @@ export interface StreamWorkerHubOptions {
 }
 
 interface ChannelEntry {
-  readonly token: string | null;
+  readonly key: string;
   readonly channel: HubChannel;
   readonly ports: Set<PortState>;
-  /** The server rejected `token`; tabs that join later are told at once. */
+  /** The server rejected this channel; tabs that join later are told at once. */
   isRejected: boolean;
 }
 
@@ -43,7 +44,7 @@ interface PortState {
  */
 export class StreamWorkerHub {
   private readonly options: StreamWorkerHubOptions;
-  private readonly channels = new Map<string | null, ChannelEntry>();
+  private readonly channels = new Map<string, ChannelEntry>();
 
   constructor(options: StreamWorkerHubOptions) {
     this.options = options;
@@ -59,7 +60,7 @@ export class StreamWorkerHub {
     if (state.closed) return;
     switch (message.type) {
       case 'hello':
-        this.hello(state, message.token);
+        this.hello(state, message.token, message.basePath ?? '');
         return;
       case 'subscribe':
         this.subscribe(state, message.id, message.path);
@@ -67,6 +68,12 @@ export class StreamWorkerHub {
       case 'unsubscribe':
         state.subscriptions.get(message.id)?.();
         state.subscriptions.delete(message.id);
+        return;
+      case 'reset':
+        if (state.entry !== null) {
+          state.entry.isRejected = false;
+          state.entry.channel.resetSession?.();
+        }
         return;
       case 'lock':
         this.watchLock(state, message.name);
@@ -77,26 +84,31 @@ export class StreamWorkerHub {
     }
   }
 
-  private hello(state: PortState, token: string | null): void {
+  private hello(state: PortState, token: string | null, basePath: string): void {
     if (state.entry !== null) return;
     if (this.options.supported === false) {
       state.port.postMessage({ type: 'unsupported' });
       this.disconnect(state);
       return;
     }
-    let entry = this.channels.get(token);
+    const key = `${basePath}\0${token ?? ''}`;
+    let entry = this.channels.get(key);
     if (entry === undefined) {
       const created: ChannelEntry = {
-        token,
+        key,
         ports: new Set(),
         isRejected: false,
-        channel: this.options.createChannel(token, () => {
-          created.isRejected = true;
-          for (const port of created.ports) port.port.postMessage({ type: 'unauthorized' });
-        }),
+        channel: this.options.createChannel(
+          token,
+          () => {
+            created.isRejected = true;
+            for (const port of created.ports) port.port.postMessage({ type: 'unauthorized' });
+          },
+          basePath,
+        ),
       };
       entry = created;
-      this.channels.set(token, entry);
+      this.channels.set(key, entry);
     }
     entry.ports.add(state);
     state.entry = entry;
@@ -143,6 +155,6 @@ export class StreamWorkerHub {
     entry.ports.delete(state);
     if (entry.ports.size > 0) return;
     entry.channel.dispose();
-    this.channels.delete(entry.token);
+    this.channels.delete(entry.key);
   }
 }

@@ -22,9 +22,11 @@ export interface EventSourceLike {
 }
 
 export interface StreamChannelOptions {
-  /** The session token, sent as a query param on the channel and a header on its requests. */
+  /** Optional token header for direct callers; browsers authenticate via the HttpOnly session cookie and never send `?token=` in URLs. */
   readonly token: string | null;
-  /** Called once when the server rejects the token. */
+  /** Optional base path prefix (`''` for root, or `'/kafka'`). */
+  readonly basePath?: string;
+  /** Called once when the server rejects the session. */
   readonly onUnauthorized: () => void;
   /** Defaults to the global `EventSource`, looked up on every call so a page can replace it. */
   readonly createEventSource?: (url: string) => EventSourceLike;
@@ -108,6 +110,20 @@ export class StreamChannel implements StreamTransport {
     this.close();
   }
 
+  /** Clears a latched unauthorized state after in-app re-authentication and reconnects if needed. */
+  resetSession(): void {
+    if (this.disposed) return;
+    const wasUnauthorized = this.unauthorized;
+    this.unauthorized = false;
+    this.checkingSession = false;
+    if (wasUnauthorized) {
+      if (this.reopenTimer !== null) clearTimeout(this.reopenTimer);
+      this.reopenTimer = null;
+      this.close();
+      if (this.subscriptions.size > 0) this.connect();
+    }
+  }
+
   private unsubscribe(subscription: Subscription): void {
     if (subscription.done) return;
     subscription.done = true;
@@ -119,9 +135,8 @@ export class StreamChannel implements StreamTransport {
 
   private connect(): void {
     if (this.disposed || this.unauthorized) return;
-    const query = this.options.token === null ? '' : `?token=${encodeURIComponent(this.options.token)}`;
     const create = this.options.createEventSource ?? ((url: string) => new EventSource(url));
-    const source = create(`${CHANNEL_PATH}${query}`);
+    const source = create(this.apiUrl(CHANNEL_PATH));
     this.source = source;
     source.addEventListener('ready', (event) => {
       if (this.source === source) this.handleReady(event);
@@ -197,7 +212,7 @@ export class StreamChannel implements StreamTransport {
     const body: StreamSubscription = { id: subscription.id, path: subscription.path };
     let response: Response;
     try {
-      response = await this.fetch(`${CHANNEL_PATH}/${encodeURIComponent(channelId)}/subscriptions`, {
+      response = await this.fetch(this.apiUrl(`${CHANNEL_PATH}/${encodeURIComponent(channelId)}/subscriptions`), {
         method: 'POST',
         headers: this.headers({ 'content-type': 'application/json' }),
         body: JSON.stringify(body),
@@ -239,17 +254,20 @@ export class StreamChannel implements StreamTransport {
   }
 
   private remove(channelId: string, id: string): void {
-    void this.fetch(`${CHANNEL_PATH}/${encodeURIComponent(channelId)}/subscriptions/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: this.headers(),
-    }).catch(() => {});
+    void this.fetch(
+      this.apiUrl(`${CHANNEL_PATH}/${encodeURIComponent(channelId)}/subscriptions/${encodeURIComponent(id)}`),
+      {
+        method: 'DELETE',
+        headers: this.headers(),
+      },
+    ).catch(() => {});
   }
 
   /** `EventSource` hides HTTP statuses; a health read tells an expired session from a network blip. */
   private checkSession(): void {
     if (this.checkingSession || this.unauthorized) return;
     this.checkingSession = true;
-    void this.fetch('/api/health', { headers: this.headers() })
+    void this.fetch(this.apiUrl('/api/health'), { headers: this.headers() })
       .then((response) => {
         if (response.status === 401) this.reject();
       })
@@ -284,6 +302,11 @@ export class StreamChannel implements StreamTransport {
   private cancelIdleClose(): void {
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+  }
+
+  private apiUrl(path: string): string {
+    const basePath = this.options.basePath ?? '';
+    return basePath === '' ? path : `${basePath}${path}`;
   }
 
   private fetch(url: string, init: RequestInit): Promise<Response> {

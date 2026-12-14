@@ -12,6 +12,7 @@ interface FakeSubscription {
 class FakeChannel implements HubChannel {
   readonly subscriptions: FakeSubscription[] = [];
   disposed = false;
+  resetCount = 0;
   readonly token: string | null;
   readonly onUnauthorized: () => void;
 
@@ -30,6 +31,10 @@ class FakeChannel implements HubChannel {
 
   dispose(): void {
     this.disposed = true;
+  }
+
+  resetSession(): void {
+    this.resetCount += 1;
   }
 
   active(): FakeSubscription[] {
@@ -107,6 +112,11 @@ describe('StreamWorkerHub', () => {
 
     const lateStale = tab('old');
     expect(lateStale.port.messages).toEqual([{ type: 'unauthorized' }]);
+
+    stale.send({ type: 'reset' });
+    expect(channel(1).resetCount).toBe(1);
+    const recovered = tab('old');
+    expect(recovered.port.messages).toEqual([]);
   });
 
   it('forwards disconnect, end, and error, and forgets ended subscriptions', () => {

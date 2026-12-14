@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BookOpen } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { assetUrl } from '../../lib/base-path';
 import { cn } from '../../lib/utils';
 import { useAppShell } from './app-shell';
 import { SidebarNav } from './sidebar-nav';
@@ -29,7 +30,7 @@ export function BrandMark({ className }: { readonly className?: string }) {
         className,
       )}
     >
-      <img src={`${import.meta.env.BASE_URL}logo-mark.svg`} alt="" width="22" height="22" className="size-5.5" />
+      <img src={assetUrl('/logo-mark.svg')} alt="" width="22" height="22" className="size-5.5" />
     </span>
   );
 }

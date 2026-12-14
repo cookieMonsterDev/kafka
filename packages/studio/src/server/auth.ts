@@ -15,7 +15,15 @@ const BIND_ALL_HOSTS: ReadonlySet<string> = new Set(['0.0.0.0', '::']);
 
 /** RFC 7230 HTTP header field-name token characters. */
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+/** Safe RFC 3986 unreserved path segment characters for `--base-path`. */
+const BASE_PATH_SEGMENT_PATTERN = /^[A-Za-z0-9._~-]+$/;
 const MAX_PROXY_USER_LENGTH = 256;
+
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f) end -= 1;
+  return value.slice(0, end);
+}
 
 function isControlCharCode(code: number): boolean {
   return code <= 0x1f || code === 0x7f;
@@ -92,11 +100,14 @@ export function normalizeBasePath(raw: string): string {
   if (trimmed.includes('//')) {
     throw new Error(`base path "${raw}" must not contain empty path segments ("//")`);
   }
-  const withoutTrailing = trimmed.replace(/\/+$/, '');
+  const withoutTrailing = stripTrailingSlashes(trimmed);
   const segments = withoutTrailing.slice(1).split('/');
   for (const segment of segments) {
     if (segment === '.' || segment === '..') {
       throw new Error(`base path "${raw}" must not contain "." or ".." segments`);
+    }
+    if (!BASE_PATH_SEGMENT_PATTERN.test(segment)) {
+      throw new Error(`base path "${raw}" contains unsupported characters`);
     }
   }
   return withoutTrailing;

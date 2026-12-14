@@ -1,8 +1,14 @@
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f) end -= 1;
+  return value.slice(0, end);
+}
+
 function normalizeClientBasePath(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === '' || trimmed === '/' || trimmed === './') return '';
   if (!trimmed.startsWith('/')) return '';
-  return trimmed.replace(/\/+$/, '');
+  return stripTrailingSlashes(trimmed);
 }
 
 /**

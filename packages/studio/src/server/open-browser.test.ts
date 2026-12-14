@@ -42,13 +42,30 @@ describe('openBrowser', () => {
   it('uses xdg-open on linux by default', async () => {
     const spawnFn = fakeSpawn('success');
     await openBrowser('http://localhost:1234', undefined, { env: {}, platform: 'linux', spawn: spawnFn });
-    expect(spawnFn).toHaveBeenCalledWith('xdg-open', ['http://localhost:1234'], expect.anything());
+    expect(spawnFn).toHaveBeenCalledWith('xdg-open', ['http://localhost:1234/'], expect.anything());
   });
 
   it('uses open on darwin by default', async () => {
     const spawnFn = fakeSpawn('success');
     await openBrowser('http://localhost:1234', undefined, { env: {}, platform: 'darwin', spawn: spawnFn });
-    expect(spawnFn).toHaveBeenCalledWith('open', ['http://localhost:1234'], expect.anything());
+    expect(spawnFn).toHaveBeenCalledWith('open', ['http://localhost:1234/'], expect.anything());
+  });
+
+  it('uses rundll32 directly on win32 without invoking cmd.exe', async () => {
+    const spawnFn = fakeSpawn('success');
+    await openBrowser('http://localhost:1234', undefined, { env: {}, platform: 'win32', spawn: spawnFn });
+    expect(spawnFn).toHaveBeenCalledWith(
+      'rundll32',
+      ['url.dll,FileProtocolHandler', 'http://localhost:1234/'],
+      expect.anything(),
+    );
+  });
+
+  it('refuses non-http(s) URLs without spawning a process', async () => {
+    const spawnFn = fakeSpawn('success');
+    const opened = await openBrowser('file:///etc/passwd', undefined, { env: {}, platform: 'linux', spawn: spawnFn });
+    expect(opened).toBe(false);
+    expect(spawnFn).not.toHaveBeenCalled();
   });
 
   it('uses the BROWSER env override as the command', async () => {
@@ -58,7 +75,7 @@ describe('openBrowser', () => {
       platform: 'linux',
       spawn: spawnFn,
     });
-    expect(spawnFn).toHaveBeenCalledWith('firefox', ['http://localhost:1234'], expect.anything());
+    expect(spawnFn).toHaveBeenCalledWith('firefox', ['http://localhost:1234/'], expect.anything());
   });
 
   it('an explicit override wins over BROWSER', async () => {
@@ -68,7 +85,7 @@ describe('openBrowser', () => {
       platform: 'linux',
       spawn: spawnFn,
     });
-    expect(spawnFn).toHaveBeenCalledWith('chrome', ['http://localhost:1234'], expect.anything());
+    expect(spawnFn).toHaveBeenCalledWith('chrome', ['http://localhost:1234/'], expect.anything());
   });
 
   it('never throws or rejects when spawning fails, and reports it did not open', async () => {

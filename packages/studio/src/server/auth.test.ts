@@ -53,6 +53,7 @@ describe('normalizeBasePath', () => {
     expect(() => normalizeBasePath('/kafka//studio')).toThrow(/\/\//);
     expect(() => normalizeBasePath('/kafka?a=1')).toThrow(/unsupported/);
     expect(() => normalizeBasePath('/kafka#frag')).toThrow(/unsupported/);
+    expect(() => normalizeBasePath('/kafka&whoami')).toThrow(/unsupported/);
   });
 });
 

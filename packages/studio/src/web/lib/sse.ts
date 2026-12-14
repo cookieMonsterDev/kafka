@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { StudioEvent } from '../../shared/contracts/event';
 import type { MessageRecord } from '../../shared/contracts/message';
 import { startMessageTail, type MissedOffsetRange } from './message-tail';
@@ -44,27 +44,44 @@ export interface UseMessageTailResult {
   clear(): void;
 }
 
-/** Subscribes to a live message tail, accumulating frames into a capped buffer (unlike {@link useEventSource}, which only keeps the latest payload). Pass `url: null` to stay disconnected. */
+function keepLast<T>(items: readonly T[], count: number): readonly T[] {
+  return items.length > count ? items.slice(items.length - count) : items;
+}
+
+/**
+ * Subscribes to a live message tail, accumulating frames into a capped buffer (unlike {@link useEventSource}, which only keeps the latest payload). Pass `url: null` to stay disconnected.
+ * Messages are applied once per animation frame rather than once each, so a busy topic re-renders the page at most at the display's frame rate.
+ */
 export function useMessageTail(url: string | null, options: UseMessageTailOptions = {}): UseMessageTailResult {
   const maxMessages = options.maxMessages ?? DEFAULT_MAX_TAILED_MESSAGES;
   const [messages, setMessages] = useState<readonly MessageRecord[]>([]);
   const [droppedCount, setDroppedCount] = useState(0);
   const [missedRanges, setMissedRanges] = useState<readonly MissedOffsetRange[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const pendingMessages = useRef<MessageRecord[]>([]);
 
   useEffect(() => {
+    pendingMessages.current = [];
     setMessages([]);
     setDroppedCount(0);
     setMissedRanges([]);
     setError(null);
     if (url === null) return;
 
-    return startMessageTail(url, {
+    let frame: number | null = null;
+    function flush(): void {
+      frame = null;
+      const batch = pendingMessages.current;
+      pendingMessages.current = [];
+      setMessages((current) => keepLast([...current, ...batch], maxMessages));
+    }
+
+    const stopTail = startMessageTail(url, {
       onMessage(message) {
-        setMessages((current) => {
-          const next = [...current, message];
-          return next.length > maxMessages ? next.slice(next.length - maxMessages) : next;
-        });
+        pendingMessages.current.push(message);
+        // Browsers pause animation frames in a background tab, so drop what the buffer would drop anyway.
+        if (pendingMessages.current.length > maxMessages) pendingMessages.current.shift();
+        frame ??= requestAnimationFrame(flush);
       },
       onDropped(count) {
         setDroppedCount((total) => total + count);
@@ -74,9 +91,18 @@ export function useMessageTail(url: string | null, options: UseMessageTailOption
       },
       onError: setError,
     });
+    return () => {
+      stopTail();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [url, maxMessages]);
 
-  return { messages, droppedCount, missedRanges, error, clear: () => setMessages([]) };
+  function clear(): void {
+    pendingMessages.current = [];
+    setMessages([]);
+  }
+
+  return { messages, droppedCount, missedRanges, error, clear };
 }
 
 /**

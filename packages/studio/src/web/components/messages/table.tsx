@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { Inbox } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MessageRecord } from '../../../shared/contracts/message';
-import { decodeMessageField } from '../../lib/decode';
+import { decodeMessage } from '../../lib/decoded-message';
 import type { MissedOffsetRange } from '../../lib/message-tail';
 import { MessageTimestamp } from './message-timestamp';
 import { EmptyState } from '../ui/empty-state';
@@ -116,8 +116,7 @@ export function MessagesTable({
                 const message = filtered[virtualRow.index];
                 if (message === undefined) return null;
                 const key = messageKey(message);
-                const decodedKey = message.key === null ? 'null' : decodeMessageField(message.key, decoder).text;
-                const decodedValue = message.value === null ? 'null' : decodeMessageField(message.value, decoder).text;
+                const decoded = decodeMessage(message, decoder);
                 return (
                   <tr
                     role="row"
@@ -158,10 +157,10 @@ export function MessagesTable({
                       <MessageTimestamp value={message.timestamp} />
                     </td>
                     <td role="cell" className="w-1/4 shrink-0 min-w-0 truncate px-3 py-1.5 font-mono text-xs">
-                      {decodedKey}
+                      {decoded.key ?? 'null'}
                     </td>
                     <td role="cell" className="min-w-0 flex-1 truncate px-3 py-1.5 font-mono text-xs">
-                      {decodedValue}
+                      {decoded.value ?? 'null'}
                     </td>
                   </tr>
                 );

@@ -103,6 +103,9 @@ describe('createStaticHandler', () => {
 
       const second = await fetch(`${baseUrl}/assets/app.js`, { headers: { 'if-none-match': etag ?? '' } });
       expect(second.status).toBe(304);
+      const policy = first.headers.get('content-security-policy');
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(second.headers.get('content-security-policy')).toBe(policy);
     });
   });
 

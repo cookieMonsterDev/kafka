@@ -90,32 +90,52 @@ export interface IdempotenceLedgerOptions {
   canBumpEpoch?: () => boolean;
 }
 
-/** Takes every gate at once if all are free; otherwise takes none. */
-function tryAcquireGates(gates: readonly Lock[]): boolean {
+/** A per-partition FIFO queue of leases holding or waiting for the partition. */
+interface PartitionGate {
+  readonly queue: GateEntry[];
+}
+
+interface GateEntry {
+  readonly gates: readonly PartitionGate[];
+  wake: () => void;
+}
+
+/** Whether every gate in `gates` has no holder and no queued waiter. */
+function areGatesFree(gates: readonly PartitionGate[]): boolean {
   for (let index = 0; index < gates.length; index++) {
-    if (!gates[index]!.tryAcquire()) {
-      releaseGates(gates, index);
-      return false;
-    }
+    if (gates[index]!.queue.length > 0) return false;
   }
   return true;
 }
 
-async function acquireGates(gates: readonly Lock[], signal: AbortSignal | undefined): Promise<void> {
+/** Whether `entry` is at the front of every gate in `gates`. */
+function isAtFrontOfAllGates(gates: readonly PartitionGate[], entry: GateEntry): boolean {
   for (let index = 0; index < gates.length; index++) {
-    try {
-      await gates[index]!.acquire({ signal });
-    } catch (error) {
-      releaseGates(gates, index);
-      throw error;
-    }
+    if (gates[index]!.queue[0] !== entry) return false;
+  }
+  return true;
+}
+
+/** Appends `entry` to every gate in `gates` synchronously, reserving its FIFO position on all of them. */
+function enqueueOnGates(gates: readonly PartitionGate[], entry: GateEntry): void {
+  for (let index = 0; index < gates.length; index++) {
+    gates[index]!.queue.push(entry);
   }
 }
 
-/** Releases the first `count` gates in reverse order. `Lock.release` settles synchronously. */
-function releaseGates(gates: readonly Lock[], count = gates.length): void {
-  for (let index = count - 1; index >= 0; index--) {
-    void gates[index]!.release();
+/** Removes `entry` from every gate in `gates` and wakes any head that is now runnable. */
+function dequeueFromGates(gates: readonly PartitionGate[], entry: GateEntry, shouldWakeHead: () => boolean): void {
+  for (let index = gates.length - 1; index >= 0; index--) {
+    const { queue } = gates[index]!;
+    const position = queue.indexOf(entry);
+    if (position >= 0) queue.splice(position, 1);
+  }
+
+  for (let index = 0; index < gates.length; index++) {
+    const head = gates[index]!.queue[0];
+    if (head && (shouldWakeHead() || isAtFrontOfAllGates(head.gates, head))) {
+      head.wake();
+    }
   }
 }
 
@@ -137,11 +157,14 @@ export function createIdempotenceLedger({
   /**
    * Per-partition Produce gate: one send at a time per partition keeps sequences monotonic, while
    * distinct partitions on one broker may overlap. The broker's idempotent window is 5, but without
-   * a single sender thread pipelining one partition risks OUT_OF_ORDER_SEQUENCE_NUMBER. A holder
-   * keeps its gate for its whole retry cycle, which may outlast any fixed lock timeout during a
-   * leader outage, so waiters have none: each is bounded by its own send's delivery deadline.
+   * a single sender thread pipelining one partition risks OUT_OF_ORDER_SEQUENCE_NUMBER. Each waiting
+   * lease reserves its FIFO slot on all of its partitions synchronously, so a later send sharing a
+   * subset of partitions cannot slip ahead while an earlier send waits on another partition. A
+   * holder keeps its gates for its whole retry cycle, which may outlast any fixed lock timeout
+   * during a leader outage, so waiters have none: each is bounded by its own send's delivery
+   * deadline.
    */
-  const partitionGates = new Map<string, Lock>();
+  const partitionGates = new Map<string, PartitionGate>();
 
   let epochBumpRequested = false;
   let epochBump: Promise<void> | undefined;
@@ -208,17 +231,17 @@ export function createIdempotenceLedger({
     }
   }
 
-  function partitionGate(key: string): Lock {
+  function partitionGate(key: string): PartitionGate {
     let gate = partitionGates.get(key);
     if (!gate) {
-      gate = new Lock({ timeout: Number.POSITIVE_INFINITY, description: `idempotent produce ${key}` });
+      gate = { queue: [] };
       partitionGates.set(key, gate);
     }
     return gate;
   }
 
-  /** Gates in one global order (of their keys), so two sends sharing partitions cannot deadlock. */
-  function gatesInOrder(records: LeasedRecords): Lock[] {
+  /** Gates in one global order (of their keys), deduplicated per partition. */
+  function gatesInOrder(records: LeasedRecords): PartitionGate[] {
     const keys: string[] = [];
     for (const [topic, recordsByPartition] of records) {
       for (const partition of recordsByPartition.keys()) keys.push(partitionKey(topic, partition));
@@ -240,7 +263,9 @@ export function createIdempotenceLedger({
   // ledger's `nextSequences`, `gateHolders` and `drainWaiters`, and may request an epoch bump.
   class Lease implements SequenceLease {
     readonly #records: LeasedRecords;
-    #gates: Lock[] | undefined;
+    #gates: PartitionGate[] | undefined;
+    #entry: GateEntry | undefined;
+    #wakeWaiter: (() => void) | undefined;
     #holdsGates = false;
     #identityVersion = identityVersion;
     /** Sequences handed to this send, reused by its retries: a failed attempt may still have been written. */
@@ -253,25 +278,79 @@ export function createIdempotenceLedger({
 
     acquire(deadline?: Deadline): Promise<void> | undefined {
       if (this.#holdsGates || !isInitialized()) return undefined;
-      this.#gates ??= gatesInOrder(this.#records);
-      if (!isEpochBumpDue() && tryAcquireGates(this.#gates)) {
+      const gates = (this.#gates ??= gatesInOrder(this.#records));
+      const entry = (this.#entry ??= {
+        gates,
+        wake: () => {
+          const wake = this.#wakeWaiter;
+          if (!wake) return;
+          this.#wakeWaiter = undefined;
+          wake();
+        },
+      });
+      if (!isEpochBumpDue() && areGatesFree(gates)) {
+        enqueueOnGates(gates, entry);
         this.#holdGates();
         return undefined;
       }
-      return this.#waitForGates(this.#gates, deadline?.signal);
+      return this.#waitForGates(gates, entry, deadline?.signal);
     }
 
-    async #waitForGates(gates: readonly Lock[], signal: AbortSignal | undefined): Promise<void> {
-      await bumpEpochIfRequested({ signal });
-      await acquireGates(gates, signal);
-      // A bump requested while this send was queued on a gate (by the send it waited for) must
-      // run before this one takes sequences that the bump would invalidate.
-      while (isEpochBumpDue()) {
-        releaseGates(gates);
-        await bumpEpochIfRequested({ signal });
-        await acquireGates(gates, signal);
+    #waitForGates(gates: readonly PartitionGate[], entry: GateEntry, signal: AbortSignal | undefined): Promise<void> {
+      if (signal?.aborted) {
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- propagate abort reason as-is
+        return Promise.reject(signal.reason);
       }
-      this.#holdGates();
+      // Reserve this lease's FIFO slot on every partition synchronously before any await.
+      enqueueOnGates(gates, entry);
+      return this.#awaitTurn(gates, entry, signal);
+    }
+
+    async #awaitTurn(
+      gates: readonly PartitionGate[],
+      entry: GateEntry,
+      signal: AbortSignal | undefined,
+    ): Promise<void> {
+      try {
+        for (;;) {
+          if (signal?.aborted) throw signal.reason;
+          if (isEpochBumpDue()) {
+            await bumpEpochIfRequested({ signal });
+            continue;
+          }
+          if (isAtFrontOfAllGates(gates, entry)) {
+            this.#holdGates();
+            return;
+          }
+          await this.#waitUntilWoken(signal);
+        }
+      } catch (error) {
+        this.#wakeWaiter = undefined;
+        dequeueFromGates(gates, entry, () => isEpochBumpDue() && gateHolders === 0);
+        throw error;
+      }
+    }
+
+    #waitUntilWoken(signal: AbortSignal | undefined): Promise<void> {
+      return new Promise<void>((resolve, reject) => {
+        let onAbort: (() => void) | undefined;
+        const cleanup = (): void => {
+          if (onAbort) signal?.removeEventListener('abort', onAbort);
+        };
+        this.#wakeWaiter = () => {
+          cleanup();
+          resolve();
+        };
+        if (signal) {
+          onAbort = () => {
+            this.#wakeWaiter = undefined;
+            cleanup();
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- propagate abort reason as-is
+            reject(signal.reason);
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      });
     }
 
     #holdGates(): void {
@@ -346,11 +425,13 @@ export function createIdempotenceLedger({
 
     #releaseGates(): void {
       this.#holdsGates = false;
-      if (this.#gates) releaseGates(this.#gates);
       gateHolders -= 1;
       if (gateHolders === 0) {
         for (const notify of drainWaiters) notify();
         drainWaiters.clear();
+      }
+      if (this.#gates && this.#entry) {
+        dequeueFromGates(this.#gates, this.#entry, () => isEpochBumpDue() && gateHolders === 0);
       }
     }
   }

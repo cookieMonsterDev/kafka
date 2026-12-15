@@ -258,21 +258,66 @@ describe('producer/idempotenceLedger', () => {
       expect(ledger.lease(records({ 1: 1 })).acquire()).toBeInstanceOf(Promise);
     });
 
-    it('gives back the free gates it took when one of them is held, then waits for all', async () => {
+    it('reserves FIFO slots on all gates synchronously so a later subset send cannot overtake a waiting send', async () => {
       const { ledger } = await initializedLedger();
       const holder = ledger.lease(records({ 1: 1 }));
       expect(holder.acquire()).toBeUndefined();
 
-      const waiting = ledger.lease(records({ 0: 1, 1: 1 }));
+      // Waiting lease wants {0, 1}: P1 is held, so it waits — but it reserves P0 in FIFO order.
+      const waiting = ledger.lease(records({ 0: 2, 1: 1 }));
       const waitingAcquired = waiting.acquire();
       expect(waitingAcquired).toBeInstanceOf(Promise);
-      const other = ledger.lease(records({ 0: 1 }));
-      expect(other.acquire()).toBeUndefined();
 
-      other.release();
+      // A later lease for only P0 must wait behind `waiting` instead of overtaking it on P0.
+      const laterOnP0 = ledger.lease(records({ 0: 1 }));
+      const laterOnP0Acquired = laterOnP0.acquire();
+      expect(laterOnP0Acquired).toBeInstanceOf(Promise);
+      const laterState = track(laterOnP0Acquired);
+
+      // A disjoint lease on P2 can still acquire immediately in parallel.
+      const disjoint = ledger.lease(records({ 2: 1 }));
+      expect(disjoint.acquire()).toBeUndefined();
+      disjoint.release();
+
+      await nextTurn();
+      expect(laterState.settled()).toBe(false);
+
+      // Releasing P1 unblocks `waiting` first; `laterOnP0` still waits until `waiting` releases P0.
       holder.release();
       await waitingAcquired;
       expect(waiting.firstSequence(topic, 0)).toBe(0);
+      await nextTurn();
+      expect(laterState.settled()).toBe(false);
+
+      waiting.release();
+      await laterOnP0Acquired;
+      expect(laterOnP0.firstSequence(topic, 0)).toBe(2);
+      laterOnP0.release();
+    });
+
+    it('unblocks later waiters on other partitions when a multi-partition waiter is aborted', async () => {
+      const { ledger } = await initializedLedger();
+      const holder = ledger.lease(records({ 1: 1 }));
+      expect(holder.acquire()).toBeUndefined();
+
+      const deadline = new Deadline();
+      const waiting = ledger.lease(records({ 0: 1, 1: 1 }));
+      const waitingAcquired = waiting.acquire(deadline);
+
+      const behindOnP0 = ledger.lease(records({ 0: 1 }));
+      const behindAcquired = behindOnP0.acquire();
+      const behindState = track(behindAcquired);
+      await nextTurn();
+      expect(behindState.settled()).toBe(false);
+
+      deadline.expire(new Error('delivery deadline'));
+      await expect(waitingAcquired).rejects.toThrow('delivery deadline');
+
+      // Once `waiting` leaves P0's queue, `behindOnP0` acquires P0 immediately even while P1 stays held.
+      await behindAcquired;
+      expect(behindOnP0.firstSequence(topic, 0)).toBe(0);
+      behindOnP0.release();
+      holder.release();
     });
 
     it('acquires shared partitions in one order, so crossing sends cannot deadlock', async () => {

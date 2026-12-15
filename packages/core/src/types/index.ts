@@ -256,7 +256,11 @@ export interface ProducerConfig {
    */
   transactionTimeout?: number;
   /**
-   * Cap on in-flight requests per broker connection. Default 5. Pass `null` to uncap.
+   * Cap on in-flight requests per broker connection and on concurrent linger flush chunks across
+   * the producer when `lingerMs` is above 0. Default 5. Pass `null` to uncap. With
+   * `idempotent: false` and `maxInFlightRequests > 1`, a retried flush can reorder relative to a
+   * later in-flight flush on the same partition; enable `idempotent: true` or pass
+   * `maxInFlightRequests: 1` when strict per-partition ordering across retries is required.
    * @see https://kafka.apache.org/44/configuration/producer-configs/#max.in.flight.requests.per.connection
    */
   maxInFlightRequests?: number | null;
@@ -286,10 +290,11 @@ export interface ProducerConfig {
    */
   lingerMs?: number;
   /**
-   * Flush threshold, in record key and value bytes, for the linger buffer. Unlike Java's
-   * per-partition `batch.size`, it counts the producer's total across all topics and partitions,
-   * so the buffer flushes as soon as that total reaches `batchSize`, without waiting out
-   * `lingerMs`. Ignored when lingerMs is 0. Default 16384; pass `0` to not flush by size.
+   * Flush threshold, in record key and value bytes, for the pending linger buffer (excluding
+   * flushes already in flight). Unlike Java's per-partition `batch.size`, it counts the
+   * producer's pending total across all topics and partitions, so the buffer flushes as soon as
+   * that total reaches `batchSize`, without waiting out `lingerMs`. Ignored when lingerMs is 0.
+   * Default 16384; pass `0` to not flush by size.
    * @see https://kafka.apache.org/44/configuration/producer-configs/#batch.size
    */
   batchSize?: number;

@@ -238,6 +238,445 @@ describe('producer/messageProducer', () => {
     expect(broker.produce).toHaveBeenCalledTimes(1);
   });
 
+  describe('pipelined flushes with linger', () => {
+    it('pipelines flushes for distinct partitions in parallel while preserving per-partition idempotent sequence order', async () => {
+      vi.useFakeTimers();
+      const pendingResponses: { partition: number; resolve: () => void }[] = [];
+      const broker = fakeBroker(1);
+      broker.produce.mockImplementation(
+        (request: { topicData: { partitions: { partition: number; firstSequence?: number }[] }[] }) => {
+          const partition = request.topicData[0]?.partitions[0]?.partition ?? 0;
+          return new Promise((resolve) => {
+            pendingResponses.push({
+              partition,
+              resolve: () => resolve(fakeProduceResponse(topic, partition)),
+            });
+          });
+        },
+      );
+      const cluster = fakeCluster(broker);
+      cluster.findTopicPartitionMetadata.mockReturnValue([
+        fakePartitionMetadata(),
+        { ...fakePartitionMetadata(), partitionId: 1 },
+      ]);
+      cluster.findLeaderForPartitions.mockImplementation((_topic: string, partitions: number[]) => ({ 1: partitions }));
+
+      const ledger = await idempotentLedger();
+      const producer = createMessageProducer({
+        logger: silentLogger,
+        cluster: cluster as unknown as Cluster,
+        partitioner: ({ message }) => (message.key === 'p1' ? 1 : 0),
+        ledger,
+        idempotent: true,
+        retrier: retrier({ retries: 0 }),
+        getConnectionStatus: () => CONNECTION_STATUS.CONNECTED,
+        lingerMs: 50,
+        maxInFlightRequests: 5,
+      });
+
+      // Window 1: partition 0.
+      const p0First = producer.send({ topic, messages: [{ key: 'p0', value: 'a' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(1);
+
+      // Window 2: partition 1 — pipelines in parallel while partition 0 is still in flight.
+      const p1First = producer.send({ topic, messages: [{ key: 'p1', value: 'b' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(2);
+
+      // Window 3: partition 0 again — gated by IdempotenceLedger until p0First finishes.
+      const p0Second = producer.send({ topic, messages: [{ key: 'p0', value: 'c' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(2);
+
+      // Finish partition 1 first; partition 0's second send still waits on p0First.
+      pendingResponses[1]?.resolve();
+      await expect(p1First).resolves.toHaveLength(1);
+      expect(broker.produce).toHaveBeenCalledTimes(2);
+
+      // Finish partition 0's first send; p0Second now acquires the gate with sequence 1.
+      pendingResponses[0]?.resolve();
+      await expect(p0First).resolves.toHaveLength(1);
+      await vi.waitFor(() => expect(broker.produce).toHaveBeenCalledTimes(3));
+      pendingResponses[2]?.resolve();
+      await expect(p0Second).resolves.toHaveLength(1);
+
+      expect(sentFirstSequences(broker)).toEqual([0, 0, 1]);
+    });
+
+    it('prevents a subset-partition pipelined flush from overtaking an earlier multi-partition flush', async () => {
+      vi.useFakeTimers();
+      const pendingResponses: { partitions: number[]; resolve: () => void }[] = [];
+      const broker = fakeBroker(1);
+      broker.produce.mockImplementation(
+        (request: { topicData: { topic: string; partitions: { partition: number }[] }[] }) => {
+          const partitions = request.topicData[0]?.partitions.map(({ partition }) => partition) ?? [];
+          return new Promise((resolve) => {
+            pendingResponses.push({
+              partitions,
+              resolve: () =>
+                resolve({
+                  throttleTime: 0,
+                  clientSideThrottleTime: 0,
+                  topics: [
+                    {
+                      topicName: topic,
+                      partitions: partitions.map((partition) => ({
+                        partition,
+                        errorCode: 0,
+                        baseOffset: 0n,
+                        logAppendTime: -1n,
+                        logStartOffset: 0n,
+                      })),
+                    },
+                  ],
+                }),
+            });
+          });
+        },
+      );
+      const cluster = fakeCluster(broker);
+      cluster.hasLoadedTargetTopics.mockReturnValue(true);
+      cluster.needsMetadataRefresh.mockReturnValue(false);
+      cluster.findTopicPartitionMetadata.mockReturnValue([
+        fakePartitionMetadata(),
+        { ...fakePartitionMetadata(), partitionId: 1 },
+      ]);
+      cluster.findLeaderForPartitions.mockImplementation((_topic: string, partitions: number[]) => ({ 1: partitions }));
+
+      const ledger = await idempotentLedger();
+      const producer = createMessageProducer({
+        logger: silentLogger,
+        cluster: cluster as unknown as Cluster,
+        partitioner: ({ message }) => (message.key === 'p1' ? 1 : 0),
+        ledger,
+        idempotent: true,
+        retrier: retrier({ retries: 0 }),
+        getConnectionStatus: () => CONNECTION_STATUS.CONNECTED,
+        lingerMs: 50,
+        maxInFlightRequests: 5,
+      });
+
+      // Chunk 0 holds partition 0.
+      const chunk0 = producer.send({ topic, messages: [{ key: 'p0', value: 'c0-p0' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(1);
+
+      // Chunk 1 spans {p0, p1}: waits on p0 AND reserves its FIFO slot on p1.
+      const chunk1 = producer.send({
+        topic,
+        messages: [
+          { key: 'p0', value: 'c1-p0' },
+          { key: 'p1', value: 'c1-p1' },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(1);
+
+      // Chunk 2 targets only p1 — must NOT overtake Chunk 1 on p1!
+      const chunk2 = producer.send({ topic, messages: [{ key: 'p1', value: 'c2-p1' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(1);
+
+      // Finish Chunk 0 -> Chunk 1 dispatches with p0 seq 1 and p1 seq 0.
+      pendingResponses[0]?.resolve();
+      await expect(chunk0).resolves.toHaveLength(1);
+      await vi.waitFor(() => expect(broker.produce).toHaveBeenCalledTimes(2));
+
+      // Finish Chunk 1 -> Chunk 2 dispatches with p1 seq 1.
+      pendingResponses[1]?.resolve();
+      await expect(chunk1).resolves.toHaveLength(2);
+      await vi.waitFor(() => expect(broker.produce).toHaveBeenCalledTimes(3));
+
+      pendingResponses[2]?.resolve();
+      await expect(chunk2).resolves.toHaveLength(1);
+
+      const p1Dispatches = broker.produce.mock.calls
+        .flatMap((call) => {
+          const req = call[0] as {
+            topicData: {
+              partitions: { partition: number; firstSequence?: number; messages: { value: unknown }[] }[];
+            }[];
+          };
+          return req.topicData[0]?.partitions.filter(({ partition }) => partition === 1) ?? [];
+        })
+        .map(({ firstSequence, messages }) => ({ seq: firstSequence, values: messages.map(({ value }) => value) }));
+
+      expect(p1Dispatches).toEqual([
+        { seq: 0, values: ['c1-p1'] },
+        { seq: 1, values: ['c2-p1'] },
+      ]);
+    });
+
+    it('keeps per-partition idempotent order when an earlier multi-topic flush awaits metadata for a new topic', async () => {
+      vi.useFakeTimers();
+      const loadedTopics = new Set<string>(['t1']);
+      let finishLoadingT2: () => void = () => {};
+      const broker = fakeBroker(1);
+      broker.produce.mockImplementation(
+        (request: { topicData: { topic: string; partitions: { partition: number }[] }[] }) =>
+          Promise.resolve({
+            throttleTime: 0,
+            clientSideThrottleTime: 0,
+            topics: request.topicData.map(({ topic: topicName, partitions }) => ({
+              topicName,
+              partitions: partitions.map(({ partition }) => ({
+                partition,
+                errorCode: 0,
+                baseOffset: 0n,
+                logAppendTime: -1n,
+                logStartOffset: 0n,
+              })),
+            })),
+          }),
+      );
+      const cluster = fakeCluster(broker);
+      cluster.hasLoadedTargetTopics.mockImplementation((topics: readonly string[]) =>
+        topics.every((name) => loadedTopics.has(name)),
+      );
+      cluster.needsMetadataRefresh.mockReturnValue(false);
+      cluster.addMultipleTargetTopics.mockImplementation(
+        (topics: readonly string[]) =>
+          new Promise<void>((resolve) => {
+            finishLoadingT2 = () => {
+              for (const name of topics) loadedTopics.add(name);
+              resolve();
+            };
+          }),
+      );
+
+      const ledger = await idempotentLedger();
+      const producer = createMessageProducer({
+        logger: silentLogger,
+        cluster: cluster as unknown as Cluster,
+        partitioner: () => 0,
+        ledger,
+        idempotent: true,
+        retrier: retrier({ retries: 0 }),
+        getConnectionStatus: () => CONNECTION_STATUS.CONNECTED,
+        lingerMs: 50,
+        maxInFlightRequests: 5,
+      });
+
+      // Flush A touches {t1, t2} where t2 is unloaded, so it suspends in addMultipleTargetTopics.
+      const flushA = producer.sendBatch({
+        topicMessages: [
+          { topic: 't1', messages: [{ value: 'a1' }] },
+          { topic: 't2', messages: [{ value: 'a2' }] },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).not.toHaveBeenCalled();
+
+      // Flush B touches only {t1} (already loaded), yet must not overtake Flush A on t1.
+      const flushB = producer.send({ topic: 't1', messages: [{ value: 'b1' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).not.toHaveBeenCalled();
+
+      // Once t2 finishes loading, Flush A acquires t1's gate first (seq 0), then Flush B gets seq 1.
+      finishLoadingT2();
+      await Promise.all([flushA, flushB]);
+
+      const t1Calls = broker.produce.mock.calls.map((call) => {
+        const req = call[0] as {
+          topicData: { topic: string; partitions: { firstSequence?: number; messages: { value: unknown }[] }[] }[];
+        };
+        const t1 = req.topicData.find((entry) => entry.topic === 't1');
+        return {
+          seq: t1?.partitions[0]?.firstSequence,
+          values: t1?.partitions[0]?.messages.map(({ value }) => value),
+        };
+      });
+      expect(t1Calls).toEqual([
+        { seq: 0, values: ['a1'] },
+        { seq: 1, values: ['b1'] },
+      ]);
+    });
+
+    it('keeps per-partition order across KafkaMetadataNotLoaded retries without blocking disjoint topics', async () => {
+      vi.useFakeTimers();
+      let t2MetadataReady = false;
+      const broker = fakeBroker(1);
+      broker.produce.mockImplementation(
+        (request: { topicData: { topic: string; partitions: { partition: number }[] }[] }) =>
+          Promise.resolve({
+            throttleTime: 0,
+            clientSideThrottleTime: 0,
+            topics: request.topicData.map(({ topic: topicName, partitions }) => ({
+              topicName,
+              partitions: partitions.map(({ partition }) => ({
+                partition,
+                errorCode: 0,
+                baseOffset: 0n,
+                logAppendTime: -1n,
+                logStartOffset: 0n,
+              })),
+            })),
+          }),
+      );
+      const cluster = fakeCluster(broker);
+      cluster.hasLoadedTargetTopics.mockReturnValue(true);
+      cluster.needsMetadataRefresh.mockReturnValue(false);
+      cluster.findTopicPartitionMetadata.mockImplementation((name: string) =>
+        name === 't2' && !t2MetadataReady ? [] : [fakePartitionMetadata()],
+      );
+      cluster.refreshStaleMetadata.mockImplementation(() => {
+        t2MetadataReady = true;
+        return Promise.resolve();
+      });
+
+      const ledger = await idempotentLedger();
+      const producer = createMessageProducer({
+        logger: silentLogger,
+        cluster: cluster as unknown as Cluster,
+        partitioner: () => 0,
+        ledger,
+        idempotent: true,
+        retrier: retrier({ retries: 3, initialRetryTime: 100, maxRetryTime: 100, factor: 0, multiplier: 1 }),
+        getConnectionStatus: () => CONNECTION_STATUS.CONNECTED,
+        lingerMs: 20,
+        maxInFlightRequests: 5,
+      });
+
+      // Flush A hits KafkaMetadataNotLoaded on t2 and schedules a 100ms retry.
+      const flushA = producer.sendBatch({
+        topicMessages: [
+          { topic: 't1', messages: [{ value: 'a1' }] },
+          { topic: 't2', messages: [{ value: 'a2' }] },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(broker.produce).not.toHaveBeenCalled();
+
+      // Flush B on overlapping t1 waits behind Flush A; Flush C on disjoint t3 sends immediately.
+      const flushB = producer.send({ topic: 't1', messages: [{ value: 'b1' }] });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(broker.produce).not.toHaveBeenCalled();
+
+      const flushC = producer.send({ topic: 't3', messages: [{ value: 'c1' }] });
+      await vi.advanceTimersByTimeAsync(20);
+      await expect(flushC).resolves.toHaveLength(1);
+      expect(broker.produce).toHaveBeenCalledTimes(1);
+
+      // Once Flush A's retry fires, Flush A takes t1 seq 0 and Flush B takes t1 seq 1.
+      await vi.advanceTimersByTimeAsync(100);
+      await Promise.all([flushA, flushB]);
+
+      const t1Calls = broker.produce.mock.calls
+        .map((call) => {
+          const req = call[0] as {
+            topicData: { topic: string; partitions: { firstSequence?: number; messages: { value: unknown }[] }[] }[];
+          };
+          return req.topicData.find((entry) => entry.topic === 't1');
+        })
+        .filter((entry) => entry != null)
+        .map((entry) => ({
+          seq: entry.partitions[0]?.firstSequence,
+          values: entry.partitions[0]?.messages.map(({ value }) => value),
+        }));
+      expect(t1Calls).toEqual([
+        { seq: 0, values: ['a1'] },
+        { seq: 1, values: ['b1'] },
+      ]);
+    });
+
+    it('pipelines linger flushes across distinct partitions inside a transaction and flushes all before settling', async () => {
+      vi.useFakeTimers();
+      const pendingResponses: (() => void)[] = [];
+      const broker = fakeBroker(1);
+      broker.produce.mockImplementation(
+        (request: { topicData: { partitions: { partition: number }[] }[] }) =>
+          new Promise((resolve) => {
+            const partition = request.topicData[0]?.partitions[0]?.partition ?? 0;
+            pendingResponses.push(() => resolve(fakeProduceResponse(topic, partition)));
+          }),
+      );
+      const cluster = fakeCluster(broker);
+      cluster.findTopicPartitionMetadata.mockReturnValue([
+        fakePartitionMetadata(),
+        { ...fakePartitionMetadata(), partitionId: 1 },
+      ]);
+      cluster.findLeaderForPartitions.mockImplementation((_topic: string, partitions: number[]) => ({ 1: partitions }));
+      const transaction = {
+        transactionalId: 'txn-pipelined',
+        isTransactionV2Enabled: () => true,
+        enrollPartitions: vi.fn((): Promise<void> | undefined => undefined),
+        sendFailed: vi.fn(),
+      };
+      const producer = createMessageProducer({
+        logger: silentLogger,
+        cluster: cluster as unknown as Cluster,
+        partitioner: ({ message }) => (message.key === 'p1' ? 1 : 0),
+        ledger: await idempotentLedger(),
+        transaction,
+        idempotent: true,
+        retrier: retrier({ retries: 0 }),
+        getConnectionStatus: () => CONNECTION_STATUS.CONNECTED,
+        lingerMs: 50,
+        maxInFlightRequests: 5,
+      });
+
+      const first = producer.send({ topic, messages: [{ key: 'p0', value: 'a' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      const second = producer.send({ topic, messages: [{ key: 'p1', value: 'b' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(2);
+
+      let flushed = false;
+      const flushing = producer.flush().then(() => {
+        flushed = true;
+      });
+      pendingResponses[0]?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flushed).toBe(false);
+
+      pendingResponses[1]?.();
+      await flushing;
+      expect(flushed).toBe(true);
+      await Promise.all([first, second]);
+    });
+
+    it('honors maxInFlightRequests: 1 and null on non-idempotent linger flushes', async () => {
+      vi.useFakeTimers();
+      const pendingResponses: (() => void)[] = [];
+      const broker = fakeBroker(1);
+      broker.produce.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            pendingResponses.push(() => resolve(fakeProduceResponse(topic, 0)));
+          }),
+      );
+
+      // maxInFlightRequests: 1 serializes flushes strictly.
+      const serial = createTestProducer(broker, { lingerMs: 50, maxInFlightRequests: 1 });
+      const s1 = serial.send({ topic, messages: [{ value: 'a' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      const s2 = serial.send({ topic, messages: [{ value: 'b' }] });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(broker.produce).toHaveBeenCalledTimes(1);
+
+      pendingResponses[0]?.();
+      await expect(s1).resolves.toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(broker.produce).toHaveBeenCalledTimes(2);
+      pendingResponses[1]?.();
+      await expect(s2).resolves.toHaveLength(1);
+
+      // maxInFlightRequests: null uncaps concurrent flushes.
+      broker.produce.mockClear();
+      pendingResponses.length = 0;
+      const uncapped = createTestProducer(broker, { lingerMs: 50, maxInFlightRequests: null });
+      const sends: Promise<unknown>[] = [];
+      for (let index = 0; index < 7; index++) {
+        sends.push(uncapped.send({ topic, messages: [{ value: `m-${index}` }] }));
+        await vi.advanceTimersByTimeAsync(50);
+      }
+      expect(broker.produce).toHaveBeenCalledTimes(7);
+      for (const resolve of pendingResponses) resolve();
+      await Promise.all(sends);
+    });
+  });
+
   describe('same-turn sends with lingerMs 0', () => {
     it('sends calls made in the same turn as one Produce request', async () => {
       const broker = fakeBroker(1);

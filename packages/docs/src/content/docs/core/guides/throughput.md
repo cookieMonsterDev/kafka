@@ -50,7 +50,8 @@ See [Compatibility](../../reference/compatibility/) and
 ## Produce
 
 `lingerMs: 5` (the constructor default) waits briefly so consecutive `send()`
-calls can share a Produce request. `lingerMs: 0` adds no delay, but calls made
+calls can share a Produce request, and pipelines up to `maxInFlightRequests`
+(default `5`) flush chunks in flight at once ([Producer API](../../reference/producer/#linger-and-pipelined-flushes)). `lingerMs: 0` adds no delay, but calls made
 in the same event-loop turn, and calls from separate callbacks while a request
 is in flight, still share a request; see
 [Producer API](../../reference/producer/#linger-0-and-same-turn-sends). `flush()` still drains linger-buffered records.

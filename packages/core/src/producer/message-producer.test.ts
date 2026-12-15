@@ -1038,6 +1038,44 @@ describe('producer/messageProducer', () => {
         KafkaMessageTooLargeError,
       );
     });
+
+    it('counts UTF-8 byte lengths for string fields', async () => {
+      const broker = fakeBroker(1);
+      const producer = createTestProducer(broker, { maxRequestSize: 5 });
+
+      // 3 UTF-16 code units, 6 UTF-8 bytes.
+      await expect(producer.send({ topic, messages: [{ value: 'ééé' }] })).rejects.toBeInstanceOf(
+        KafkaMessageTooLargeError,
+      );
+    });
+
+    it('skips Buffer.byteLength for Buffer fields', async () => {
+      const broker = fakeBroker(1);
+      const producer = createTestProducer(broker, { maxRequestSize: 5 });
+
+      const spy = vi.spyOn(Buffer, 'byteLength');
+      try {
+        await expect(
+          producer.send({ topic, messages: [{ key: Buffer.from('ab'), value: Buffer.from('cde') }] }),
+        ).resolves.toBeTruthy();
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each([123, { a: 1 }, [1, 2, 3], true])('rejects malformed runtime value %j with TypeError', async (badValue) => {
+      const broker = fakeBroker(1);
+      const producer = createTestProducer(broker);
+
+      await expect(producer.send({ topic, messages: [{ value: badValue as unknown as string }] })).rejects.toThrow(
+        TypeError,
+      );
+      await expect(
+        producer.send({ topic, messages: [{ key: badValue as unknown as string, value: 'ok' }] }),
+      ).rejects.toThrow(TypeError);
+      expect(broker.produce).not.toHaveBeenCalled();
+    });
   });
 
   describe('hooks', () => {

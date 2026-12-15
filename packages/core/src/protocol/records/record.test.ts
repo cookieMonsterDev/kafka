@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Decoder } from '../decoder';
 import { Encoder } from '../encoder';
 import { TIMESTAMP_TYPES } from '../enums/timestamp-types';
@@ -487,6 +487,36 @@ describe('protocol/records/record', () => {
       const headers = { h: undefined } as unknown as RecordHeaders;
 
       expect(() => encodeRecord({ key: 'k', value: 'v', headers })).toThrow(TypeError);
+    });
+
+    it('measures each string key, value, and header value only once during encodeRecord', () => {
+      const spy = vi.spyOn(Buffer, 'byteLength');
+      try {
+        const encoded = encodeRecord({
+          offsetDelta: 1,
+          timestampDelta: 10n,
+          key: 'short-key',
+          value: `${'a'.repeat(40)}é`,
+          headers: {
+            str: 'header-str',
+            buf: Buffer.from('header-buf'),
+            list: ['one', null, Buffer.from('two'), 'café'],
+          },
+        });
+        // One Buffer.byteLength call per string field: key + value + 3 string header values.
+        expect(spy).toHaveBeenCalledTimes(5);
+
+        const decoded = decodeRecord(new Decoder(unwrapRecordBody(encoded.buffer)), baseBatchContext());
+        expect(decoded.key?.toString('utf8')).toBe('short-key');
+        expect(decoded.value?.toString('utf8')).toBe(`${'a'.repeat(40)}é`);
+        expect(decoded.headers).toEqual({
+          str: Buffer.from('header-str'),
+          buf: Buffer.from('header-buf'),
+          list: [Buffer.from('one'), null, Buffer.from('two'), Buffer.from('café')],
+        });
+      } finally {
+        spy.mockRestore();
+      }
     });
   });
 });

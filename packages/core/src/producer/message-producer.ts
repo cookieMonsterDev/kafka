@@ -117,7 +117,8 @@ export const DEFAULT_MAX_IN_FLIGHT_REQUESTS = 5;
 
 function fieldBytes(value: Buffer | string | null | undefined): number {
   if (value == null) return 0;
-  return Buffer.byteLength(value);
+  if (typeof value === 'string') return Buffer.byteLength(value);
+  return ArrayBuffer.isView(value) ? value.byteLength : Buffer.byteLength(value);
 }
 
 function messageBytes(message: Message): number {
@@ -204,16 +205,14 @@ export function createMessageProducer({
         throw new KafkaNonRetriableError(`Invalid messages array [${String(messages)}] for topic "${topic}"`);
       }
 
-      const messageWithoutValue = messages.find((message) => message.value === undefined);
-      if (messageWithoutValue) {
-        throw new KafkaNonRetriableError(
-          `Invalid message without value for topic "${topic}": ${JSON.stringify(messageWithoutValue)}`,
-        );
-      }
-
       // Single record over the cap fails fast here, at call time - it never occupies a linger
       // slot or reaches the network layer.
       for (const message of messages) {
+        if (message.value === undefined) {
+          throw new KafkaNonRetriableError(
+            `Invalid message without value for topic "${topic}": ${JSON.stringify(message)}`,
+          );
+        }
         const size = messageBytes(message);
         if (size > maxRequestSize) {
           throw new KafkaMessageTooLargeError({ size, maxRequestSize, topic });

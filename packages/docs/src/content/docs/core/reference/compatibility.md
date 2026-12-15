@@ -55,7 +55,7 @@ These defaults are product choices.
 | `maxInFlightRequests` | `5` on the producer (caps both in-flight requests per broker connection and concurrent linger flush chunks; set `idempotent: true` or `1` to prevent reordering on retries); pass `null` to uncap. Consumer/admin connections stay uncapped unless set |
 | Partitioner           | murmur2 by default; KIP-794 `Partitioners.StickyPartitioner` is opt-in (the preset enables it). Once enabled, its latency-adaptive rotation defaults to on (`adaptive: true`)                                                                          |
 | Partition assigner    | round-robin (`PartitionAssigners.roundRobin`); range, sticky, and cooperative-sticky are opt-in                                                                                                                                                        |
-| Compression           | GZIP, Snappy, LZ4, and ZSTD are built in (overridable via `CompressionCodecs`). GZIP/ZSTD use the zlib threadpool; Snappy/LZ4 run off-thread                                                                                                           |
+| Compression           | GZIP, Snappy, LZ4, and ZSTD are built in (overridable via `CompressionCodecs`). GZIP/ZSTD use the zlib threadpool; Snappy/LZ4 run inline for small payloads (under 8 KiB; under 2 KiB compressed for LZ4 without Content Size) and off-thread above    |
 
 See [producer configs](https://kafka.apache.org/44/configuration/producer-configs/)
 and [consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/) for
@@ -94,8 +94,9 @@ batch size, and in-flight caps are already constructor defaults (`lingerMs: 5`,
 
 `eachBatch` plus `partitionsConsumedConcurrently` is the heavy-load consume
 API. Compression: GZIP and
-ZSTD already use the zlib threadpool; Snappy and LZ4 are off-thread as well
-(optional native packages if installed).
+ZSTD already use the zlib threadpool; Snappy and LZ4 run inline for small
+payloads (under 8 KiB; under 2 KiB compressed for LZ4 frames without Content
+Size) and off-thread above (optional native packages if installed).
 
 Full walkthrough: [Throughput](../../guides/throughput/).
 

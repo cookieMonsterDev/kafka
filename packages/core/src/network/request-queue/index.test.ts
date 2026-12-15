@@ -215,6 +215,49 @@ describe('network/request-queue/RequestQueue', () => {
       expect(inflightRequest.entry.reject).toHaveBeenCalledWith(error);
       expect(pendingRequest.entry.reject).toHaveBeenCalledWith(error);
     });
+
+    it('preserves FIFO order across > 100 queued requests and rejects remaining pending after partial drain', () => {
+      const requestQueue = createRequestQueue({ maxInFlightRequests: 1, enforceRequestTimeout: false });
+      const sentOrder: number[] = [];
+      const requests: PushedRequest[] = [];
+      for (let i = 0; i < 150; i++) {
+        const req = createPushedRequest({
+          sendRequest: () => {
+            sentOrder.push(i);
+          },
+        });
+        requests.push(req);
+        requestQueue.push(req);
+      }
+
+      expect(requestQueue.inflight.size).toBe(1);
+      expect(requestQueue.pending.length).toBe(149);
+
+      // Drain the first 100 requests one by one, crossing the queue compaction threshold.
+      for (let i = 0; i < 100; i++) {
+        requestQueue.fulfillRequest({
+          correlationId: requests[i]!.entry.correlationId,
+          payload: Buffer.alloc(0),
+          size: 0,
+        });
+      }
+
+      expect(sentOrder).toEqual(Array.from({ length: 101 }, (_, i) => i));
+      expect(requestQueue.inflight.size).toBe(1);
+      expect(requestQueue.pending.length).toBe(49);
+
+      const error = new Error('connection reset');
+      requestQueue.rejectAll(error);
+
+      expect(requestQueue.inflight.size).toBe(0);
+      expect(requestQueue.pending.length).toBe(0);
+      for (let i = 0; i < 100; i++) {
+        expect(requests[i]!.entry.reject).not.toHaveBeenCalled();
+      }
+      for (let i = 100; i < 150; i++) {
+        expect(requests[i]!.entry.reject).toHaveBeenCalledWith(error);
+      }
+    });
   });
 
   describe('waitForPendingRequests', () => {

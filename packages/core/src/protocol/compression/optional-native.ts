@@ -120,6 +120,14 @@ export function resolveOptionalNativeSnappy(): OptionalNativeCodec | null {
   return snappyCache;
 }
 
+/**
+ * Returns the cached optional native LZ4 codec once `resolveOptionalNativeLz4()` has settled, or
+ * `undefined` while it has not been resolved yet. Lets hot paths skip an async microtask hop.
+ */
+export function getCachedOptionalNativeLz4(): OptionalNativeCodec | null | undefined {
+  return lz4Cache;
+}
+
 export async function resolveOptionalNativeLz4(): Promise<OptionalNativeCodec | null> {
   if (lz4Cache !== undefined) return lz4Cache;
   if (lz4Pending) return lz4Pending;

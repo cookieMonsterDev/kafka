@@ -110,19 +110,22 @@ export async function decompressSnappy(buffer: Buffer, maxOutputLength = MAX_DEC
   }
 }
 
-async function compressSnappy(buffer: Buffer): Promise<Buffer> {
+function compressSnappy(buffer: Buffer): Promise<Buffer> {
   if (resolveOptionalNativeSnappy()) {
     return compressSnappyNative(buffer);
   }
   return runCodecOp('snappy-compress', buffer);
 }
 
-/** Xerial-framed Snappy. JS (`snappyjs`) runs in a worker; optional native `snappy` if installed. */
+/**
+ * Xerial-framed Snappy. JS (`snappyjs`) runs inline for small payloads and in a worker for larger
+ * ones; optional native `snappy` if installed.
+ */
 export const snappyCodec: CompressionCodec = {
-  async compress(encoder) {
+  compress(encoder) {
     return compressSnappy(encoder.buffer);
   },
-  async decompress(buffer) {
+  decompress(buffer) {
     return decompressSnappy(buffer);
   },
 };

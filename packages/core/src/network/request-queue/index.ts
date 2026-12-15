@@ -3,6 +3,7 @@ import { INT_32_MAX_VALUE } from '../../constants';
 import { KafkaInvariantViolation } from '../../errors';
 import type { InstrumentationEventEmitter } from '../../instrumentation/emitter';
 import type { Logger } from '../../loggers/index';
+import { FifoQueue } from '../../utils/fifo-queue';
 import { emitNetworkEvent, NETWORK_REQUEST_QUEUE_SIZE } from '../instrumentation-events';
 import type { NetworkEventMap } from '../instrumentation-events';
 import { SocketRequest } from './socket-request';
@@ -44,7 +45,7 @@ export class RequestQueue extends EventEmitter {
   readonly isConnected: () => boolean;
 
   readonly inflight = new Map<number, SocketRequest>();
-  pending: SocketRequest[] = [];
+  readonly pending = new FifoQueue<SocketRequest>();
 
   /**
    * Until when this request queue is throttled and shouldn't send requests: a ms-since-epoch
@@ -204,7 +205,7 @@ export class RequestQueue extends EventEmitter {
       this.inflight.delete(socketRequest.correlationId);
     }
 
-    this.pending = [];
+    this.pending.clear();
     this.inflight.clear();
     this.#emitQueueSizeEvent();
   }
@@ -298,7 +299,8 @@ export class RequestQueue extends EventEmitter {
    */
   checkPendingRequests(): void {
     while (this.pending.length > 0 && this.canSendSocketRequestImmediately()) {
-      const pendingRequest = this.pending.shift()!; // first in, first out
+      const pendingRequest = this.pending.shift(); // first in, first out
+      if (pendingRequest == null) break;
       this.sendSocketRequest(pendingRequest);
 
       this.logger.debug(`Consumed pending request`, {

@@ -2,6 +2,7 @@ import { Encoder } from '../protocol/encoder';
 import { RECORD_BATCH_OVERHEAD_BYTES } from '../protocol/records/batch';
 import { recordSetMetrics } from '../protocol/records/record-set-metrics';
 import type { RecordBatchContext } from '../protocol/records/record';
+import { FifoQueue } from '../utils/fifo-queue';
 import type { QueueItem, Worker } from './worker';
 
 /** Default cap on queued+in-flight batches for one fetch node. */
@@ -94,7 +95,7 @@ export function createWorkerQueue<T>({
 }): WorkerQueue<T> {
   const asError = (reason: unknown): Error => (reason instanceof Error ? reason : new Error(String(reason)));
 
-  const queue: InternalItem<T>[] = [];
+  const queue = new FifoQueue<InternalItem<T>>();
   const usage = new Map<string, NodeUsage>();
   let inFlight = 0;
   let error: Error | undefined;
@@ -238,20 +239,31 @@ export function createWorkerQueue<T>({
   };
 
   const discardQueued = (predicate?: (batch: T) => boolean): number => {
-    const kept: InternalItem<T>[] = [];
-    let dropped = 0;
-    for (const item of queue) {
-      if (predicate == null || predicate(item.batch)) {
-        dropped += 1;
-        item.resolve();
-      } else {
-        kept.push(item);
+    const droppedItems = queue.extract(predicate == null ? undefined : (item) => predicate(item.batch));
+    let firstError: unknown;
+    let hasError = false;
+    if (droppedItems.length > 0) {
+      // Keep idle waiters paused until every discarded item has released usage and settled.
+      inFlight += 1;
+      try {
+        for (const item of droppedItems) {
+          try {
+            item.resolve();
+          } catch (err) {
+            if (!hasError) {
+              firstError = err;
+              hasError = true;
+            }
+          }
+        }
+      } finally {
+        inFlight -= 1;
       }
+      wake(capacityWaiters);
     }
-    queue.length = 0;
-    queue.push(...kept);
     notifyIdle();
-    return dropped;
+    if (hasError) throw firstError;
+    return droppedItems.length;
   };
 
   const interrupt = (): void => {

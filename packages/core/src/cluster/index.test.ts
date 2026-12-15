@@ -138,6 +138,62 @@ describe('cluster/Cluster', () => {
 
       expect(cluster.findLeaderForPartitions('my-topic', [0, 99])).toEqual({ 1: [0] });
     });
+
+    it('groups many partitions across leaders and reflects metadata replacement', () => {
+      const cluster = createCluster();
+      const partitionCount = 32;
+      const partitionMetadata = Array.from({ length: partitionCount }, (_, partitionId) => ({
+        partitionErrorCode: 0,
+        partitionId,
+        leader: (partitionId % 4) + 1,
+        replicas: [1, 2, 3, 4],
+        isr: [1, 2, 3, 4],
+        offlineReplicas: [],
+      }));
+      cluster.brokerPool.metadata = fakeMetadata({
+        topicMetadata: [{ topicErrorCode: 0, topic: 'my-topic', isInternal: false, partitionMetadata }],
+      });
+
+      const allPartitions = Array.from({ length: partitionCount }, (_, i) => i);
+      const byLeader = cluster.findLeaderForPartitions('my-topic', allPartitions);
+      expect(byLeader[1]).toEqual([0, 4, 8, 12, 16, 20, 24, 28]);
+      expect(byLeader[2]).toEqual([1, 5, 9, 13, 17, 21, 25, 29]);
+      expect(byLeader[3]).toEqual([2, 6, 10, 14, 18, 22, 26, 30]);
+      expect(byLeader[4]).toEqual([3, 7, 11, 15, 19, 23, 27, 31]);
+
+      cluster.brokerPool.metadata = fakeMetadata({
+        topicMetadata: [
+          {
+            topicErrorCode: 0,
+            topic: 'my-topic',
+            isInternal: false,
+            partitionMetadata: [
+              { partitionErrorCode: 0, partitionId: 0, leader: 9, replicas: [9], isr: [9], offlineReplicas: [] },
+            ],
+          },
+        ],
+      });
+
+      expect(cluster.findLeaderForPartitions('my-topic', [0, 1])).toEqual({ 9: [0] });
+    });
+  });
+
+  describe('findTopicPartitionMetadataMap', () => {
+    it('throws KafkaTopicMetadataNotLoaded when metadata has never been fetched', () => {
+      const cluster = createCluster();
+      expect(() => cluster.findTopicPartitionMetadataMap('my-topic')).toThrow(KafkaTopicMetadataNotLoaded);
+    });
+
+    it('indexes partitions by partitionId and returns an empty map for unknown topics', () => {
+      const cluster = createCluster();
+      const entry = { partitionErrorCode: 0, partitionId: 7, leader: 3, replicas: [3], isr: [3], offlineReplicas: [] };
+      cluster.brokerPool.metadata = fakeMetadata({
+        topicMetadata: [{ topicErrorCode: 0, topic: 'my-topic', isInternal: false, partitionMetadata: [entry] }],
+      });
+
+      expect(cluster.findTopicPartitionMetadataMap('my-topic').get(7)).toBe(entry);
+      expect(cluster.findTopicPartitionMetadataMap('missing-topic').size).toBe(0);
+    });
   });
 
   describe('committedOffset / markOffsetAsCommitted / forgetCommittedOffset', () => {

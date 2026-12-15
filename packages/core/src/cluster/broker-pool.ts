@@ -15,6 +15,11 @@ import type { ConnectionPoolBuilder } from './connection-pool-builder';
 import { DescribeCluster } from '../protocol/requests/lazy-families';
 import { Metadata } from '../protocol/requests/metadata/index';
 
+type MetadataTopic = ClusterMetadata['topicMetadata'][number];
+type PartitionMetadata = MetadataTopic['partitionMetadata'][number];
+
+const EMPTY_PARTITION_METADATA_MAP: ReadonlyMap<number, PartitionMetadata> = new Map();
+
 function hasAddressChanged(broker: Broker, { host, port }: { host: string; port: number }): boolean {
   return broker.connectionPool.host !== host || broker.connectionPool.port !== port;
 }
@@ -100,12 +105,15 @@ export class BrokerPool {
 
   brokers: Record<string, Broker> = {};
   seedBroker: Broker | undefined;
-  metadata: ClusterMetadata | null = null;
   metadataExpireAt: number | null = null;
   versions: BrokerVersions | null = null;
   /** The seed broker's finalized feature levels, read when the pool connects. */
   finalizedFeatures: FinalizedFeatureLevels = {};
   readonly usingBootstrapControllers: boolean;
+
+  #metadata: ClusterMetadata | null = null;
+  #topicMetadataByName: Map<string, MetadataTopic> | null = null;
+  #partitionMetadataByTopic: Map<string, Map<number, PartitionMetadata>> | null = null;
 
   /** Tail of the queue that serializes read-await-write updates of `brokers`. */
   #brokersUpdate: Promise<unknown> = Promise.resolve();
@@ -148,6 +156,68 @@ export class BrokerPool {
     this.retrier = retrier(retry);
 
     this.#createBroker = (options) => new Broker({ allowAutoTopicCreation, authenticationTimeout, ...options });
+  }
+
+  /**
+   * Cached cluster metadata from the last refresh. Do not mutate `topicMetadata` or
+   * `partitionMetadata` arrays in place; reassign `metadata` so lazy lookup indexes invalidate
+   * (in-place updates to fields on existing partition entries, as in `applyLeaderUpdate`, remain
+   * visible).
+   */
+  get metadata(): ClusterMetadata | null {
+    return this.#metadata;
+  }
+
+  set metadata(value: ClusterMetadata | null) {
+    this.#metadata = value;
+    this.#topicMetadataByName = null;
+    this.#partitionMetadataByTopic = null;
+  }
+
+  /** Indexed lookup of a topic entry in the cached metadata, built lazily per refresh. */
+  findTopicMetadata(topic: string): MetadataTopic | undefined {
+    const metadata = this.#metadata;
+    if (!metadata) return undefined;
+
+    let byName = this.#topicMetadataByName;
+    if (!byName) {
+      byName = new Map();
+      for (const entry of metadata.topicMetadata) {
+        if (entry.topic != null && !byName.has(entry.topic)) {
+          byName.set(entry.topic, entry);
+        }
+      }
+      this.#topicMetadataByName = byName;
+    }
+
+    return byName.get(topic);
+  }
+
+  /** Indexed lookup of a topic's partitions by `partitionId`, built lazily per topic per refresh. */
+  findTopicPartitionMetadataMap(topic: string): ReadonlyMap<number, PartitionMetadata> {
+    const topicMetadata = this.findTopicMetadata(topic);
+    if (!topicMetadata || topicMetadata.partitionMetadata.length === 0) {
+      return EMPTY_PARTITION_METADATA_MAP;
+    }
+
+    let byTopic = this.#partitionMetadataByTopic;
+    if (!byTopic) {
+      byTopic = new Map();
+      this.#partitionMetadataByTopic = byTopic;
+    }
+
+    let byPartition = byTopic.get(topic);
+    if (!byPartition) {
+      byPartition = new Map();
+      for (const partition of topicMetadata.partitionMetadata) {
+        if (!byPartition.has(partition.partitionId)) {
+          byPartition.set(partition.partitionId, partition);
+        }
+      }
+      byTopic.set(topic, byPartition);
+    }
+
+    return byPartition;
   }
 
   hasConnectedBrokers(): boolean {
@@ -392,7 +462,7 @@ export class BrokerPool {
     // KIP-919 controller pools have no topic metadata; skip the topic-presence check.
     if (this.usingBootstrapControllers) return false;
     for (const topic of topics) {
-      if (!metadata.topicMetadata.some((topicMetadata) => topicMetadata.topic === topic)) return true;
+      if (!this.findTopicMetadata(topic)) return true;
     }
     return false;
   }
@@ -447,8 +517,8 @@ export class BrokerPool {
       }
     }
 
-    const topicMetadata = metadata.topicMetadata.find((entry) => entry.topic === topic);
-    const partitionMetadata = topicMetadata?.partitionMetadata.find((entry) => entry.partitionId === partition);
+    if (this.#metadata !== metadata) return false;
+    const partitionMetadata = this.findTopicPartitionMetadataMap(topic).get(partition);
     if (!partitionMetadata) return false;
 
     partitionMetadata.leader = currentLeader.leaderId;

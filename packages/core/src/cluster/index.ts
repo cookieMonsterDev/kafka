@@ -366,9 +366,7 @@ export class Cluster {
         const { topic, partition } = target;
         await this.addTargetTopic(topic);
         await this.refreshMetadataIfNecessary();
-        const leader = this.findTopicPartitionMetadata(topic).find(
-          ({ partitionId }) => partitionId === partition,
-        )?.leader;
+        const leader = this.findTopicPartitionMetadataMap(topic).get(partition)?.leader;
         if (leader == null || leader < 0) {
           throw new KafkaBrokerNotFound(`Could not find leader for ${topic} partition ${partition}`, {
             retriable: true,
@@ -580,32 +578,39 @@ export class Cluster {
   }
 
   findTopicPartitionMetadata(topic: string): PartitionMetadata[] {
-    const { metadata } = this.brokerPool;
-    if (!metadata) {
+    if (!this.brokerPool.metadata) {
       throw new KafkaTopicMetadataNotLoaded('Topic metadata not loaded', { topic });
     }
 
-    const topicMetadata = metadata.topicMetadata.find((t) => t.topic === topic);
+    const topicMetadata = this.brokerPool.findTopicMetadata(topic);
     return topicMetadata ? topicMetadata.partitionMetadata : [];
+  }
+
+  /** Indexed lookup of a topic's partition metadata by `partitionId`, cached per metadata refresh. */
+  findTopicPartitionMetadataMap(topic: string): ReadonlyMap<number, PartitionMetadata> {
+    if (!this.brokerPool.metadata) {
+      throw new KafkaTopicMetadataNotLoaded('Topic metadata not loaded', { topic });
+    }
+
+    return this.brokerPool.findTopicPartitionMetadataMap(topic);
   }
 
   /** KIP-516 topic UUID from the last metadata fetch, or `undefined` on older brokers. */
   findTopicId(topic: string): Buffer | undefined {
-    const { metadata } = this.brokerPool;
-    if (!metadata) {
+    if (!this.brokerPool.metadata) {
       throw new KafkaTopicMetadataNotLoaded('Topic metadata not loaded', { topic });
     }
 
-    const topicId = metadata.topicMetadata.find((entry) => entry.topic === topic)?.topicId;
+    const topicId = this.brokerPool.findTopicMetadata(topic)?.topicId;
     return isUsableTopicId(topicId) ? topicId : undefined;
   }
 
   findLeaderForPartitions(topic: string, partitions: readonly number[]): Record<number, number[]> {
-    const partitionMetadata = this.findTopicPartitionMetadata(topic);
+    const partitionMetadataById = this.findTopicPartitionMetadataMap(topic);
 
     const partitionsByLeader: Record<number, number[]> = {};
     for (const partitionId of partitions) {
-      const metadata = partitionMetadata.find((p) => p.partitionId === partitionId);
+      const metadata = partitionMetadataById.get(partitionId);
       if (!metadata) continue;
 
       if (metadata.leader == null) {

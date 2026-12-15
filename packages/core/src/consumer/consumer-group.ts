@@ -650,16 +650,26 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       const { topics, hasHeldBackPartition } = this.partitionPipeline.planFetch(topicPartitions, (topic, partition) =>
         this.offsetTracker.hasCommittedOffset(topic, partition),
       );
+      const fetchOffsetsByTopic = new Map<string, Map<number, bigint>>();
       const requests = topics.map(({ topic, partitions }) => {
-        const partitionMetadata = this.cluster.findTopicPartitionMetadata(topic);
+        const partitionMetadataById = this.cluster.findTopicPartitionMetadataMap(topic);
+        let lastFetchedForTopic = this.#lastFetchedLeaderEpoch[topic];
+        const fetchOffsetsByPartition = new Map<number, bigint>();
+        if (!fetchOffsetsByTopic.has(topic)) {
+          fetchOffsetsByTopic.set(topic, fetchOffsetsByPartition);
+        }
 
         return {
           topic,
           topicId: this.cluster.findTopicId(topic),
           partitions: partitions.map(({ partition, fetchOffset }) => {
-            const leaderEpoch = partitionMetadata.find((p) => p.partitionId === partition)?.leaderEpoch;
+            if (!fetchOffsetsByPartition.has(partition)) {
+              fetchOffsetsByPartition.set(partition, fetchOffset);
+            }
+            const leaderEpoch = partitionMetadataById.get(partition)?.leaderEpoch;
             if (leaderEpoch != null && leaderEpoch >= 0) {
-              (this.#lastFetchedLeaderEpoch[topic] ??= {})[partition] = leaderEpoch;
+              lastFetchedForTopic ??= this.#lastFetchedLeaderEpoch[topic] = {};
+              lastFetchedForTopic[partition] = leaderEpoch;
             }
 
             return {
@@ -698,24 +708,25 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       // Fetch sessions (KIP-227) start at v7; an older response has no session id.
       fetchSession.handleResponse('sessionId' in response ? response.sessionId : 0);
 
-      const batches = response.responses.flatMap(({ topicName, partitions }) => {
-        const topicRequestData = requests.find(({ topic }) => topic === topicName);
-
+      const batches: Batch[] = [];
+      for (const { topicName, partitions } of response.responses) {
+        const fetchOffsetsByPartition = fetchOffsetsByTopic.get(topicName);
         let preferredReadReplicas = this.preferredReadReplicasPerTopicPartition[topicName];
-        if (!preferredReadReplicas) {
-          preferredReadReplicas = {};
-          this.preferredReadReplicasPerTopicPartition[topicName] = preferredReadReplicas;
-        }
+        let highWatermarksForTopic = this.#highWatermarks[topicName];
 
-        return partitions.flatMap((partitionData) => {
+        for (const partitionData of partitions) {
           const { partition } = partitionData;
           // Fetching from a follower (KIP-392) starts at v11.
           const preferredReadReplica =
             'preferredReadReplica' in partitionData ? partitionData.preferredReadReplica : undefined;
           const partitionState = this.partitionPipeline.stateForFetchedPartition(topicName, partition);
-          if (partitionState === null) return [];
+          if (partitionState === null) continue;
 
           if (preferredReadReplica != null && preferredReadReplica !== -1) {
+            if (!preferredReadReplicas) {
+              preferredReadReplicas = {};
+              this.preferredReadReplicasPerTopicPartition[topicName] = preferredReadReplicas;
+            }
             const currentPreferredReadReplica = preferredReadReplicas[partition]?.nodeId;
             if (currentPreferredReadReplica !== preferredReadReplica) {
               this.logger.info(`Preferred read replica is now ${preferredReadReplica}`, {
@@ -731,14 +742,15 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
             };
           }
 
-          const partitionRequestData = topicRequestData?.partitions.find(({ partition: id }) => id === partition);
-          if (!partitionRequestData) return [];
+          const fetchOffset = fetchOffsetsByPartition?.get(partition);
+          if (fetchOffset === undefined) continue;
 
-          (this.#highWatermarks[topicName] ??= {})[partition] = partitionData.highWatermark;
+          highWatermarksForTopic ??= this.#highWatermarks[topicName] = {};
+          highWatermarksForTopic[partition] = partitionData.highWatermark;
 
-          return [new Batch(topicName, partitionRequestData.fetchOffset, partitionData, partitionState)];
-        });
-      });
+          batches.push(new Batch(topicName, fetchOffset, partitionData, partitionState));
+        }
+      }
 
       for (const batch of batches) {
         this.partitionPipeline.track(batch);
@@ -966,7 +978,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     const lastFetchedEpoch = this.#lastFetchedLeaderEpoch[topic]?.[partition];
     if (lastFetchedEpoch == null || lastFetchedEpoch < 0) return false;
 
-    const partitionMetadata = this.cluster.findTopicPartitionMetadata(topic).find((p) => p.partitionId === partition);
+    const partitionMetadata = this.cluster.findTopicPartitionMetadataMap(topic).get(partition);
     if (!partitionMetadata || partitionMetadata.leader == null) return false;
 
     try {
@@ -1076,12 +1088,14 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
    * otherwise the leader. Each partition appears in the result exactly once.
    */
   findReadReplicaForPartitions(topic: string, partitions: readonly number[]): Record<string, number[]> {
-    const partitionMetadata = this.cluster.findTopicPartitionMetadata(topic);
+    const partitionMetadataById = this.cluster.findTopicPartitionMetadataMap(topic);
     const preferredReadReplicas = this.preferredReadReplicasPerTopicPartition[topic];
+    const result: Record<string, number[]> = {};
+    let now: number | undefined;
 
-    return partitions.reduce<Record<string, number[]>>((result, partitionId) => {
-      const metadata = partitionMetadata.find((p) => p.partitionId === partitionId);
-      if (!metadata) return result;
+    for (const partitionId of partitions) {
+      const metadata = partitionMetadataById.get(partitionId);
+      if (!metadata) continue;
 
       if (metadata.leader == null) {
         throw new KafkaError('Invalid partition metadata', { cause: { topic, partitionId, metadata } });
@@ -1093,7 +1107,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
         const expireAt = preferred?.expireAt;
         const preferredReadReplica = preferred?.nodeId;
 
-        if (expireAt != null && Date.now() >= expireAt) {
+        if (expireAt != null && (now ??= Date.now()) >= expireAt) {
           this.logger.debug('Preferred read replica information has expired, using leader', {
             topic,
             partitionId,
@@ -1121,9 +1135,15 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       }
 
       const key = String(nodeId);
-      const current = result[key] ?? [];
-      return { ...result, [key]: [...current, partitionId] };
-    }, {});
+      const bucket = result[key];
+      if (bucket) {
+        bucket.push(partitionId);
+      } else {
+        result[key] = [partitionId];
+      }
+    }
+
+    return result;
   }
 
   filterPartitionsByNode(nodeId: string, topicPartitions: readonly TopicPartitions[]): TopicPartitions[] {

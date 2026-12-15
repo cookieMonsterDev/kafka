@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Cluster } from '../cluster/index';
-import { KafkaOffsetOutOfRange } from '../errors';
+import { KafkaError, KafkaOffsetOutOfRange } from '../errors';
 import { InstrumentationEventEmitter } from '../instrumentation/emitter';
 import { createLogger, LOG_LEVELS } from '../loggers/index';
 import { createErrorFromCode, ERROR_CODES } from '../protocol/error-codes';
@@ -17,6 +17,20 @@ import { withSend } from '../broker/test-send';
 const silentLogger = createLogger({ level: LOG_LEVELS.NOTHING, logCreator: () => () => {} });
 
 type CommittedOffsetKey = { groupId: string; topic: string; partition: number };
+
+/** The cluster's topic-partition metadata calls, backed by one list (or per-topic lookup). */
+function topicPartitionMetadataCalls<T extends { partitionId: number }>(
+  partitions: readonly T[] | ((topic: string) => readonly T[]),
+): {
+  findTopicPartitionMetadata: ReturnType<typeof vi.fn>;
+  findTopicPartitionMetadataMap: ReturnType<typeof vi.fn>;
+} {
+  const read = typeof partitions === 'function' ? partitions : () => partitions;
+  return {
+    findTopicPartitionMetadata: vi.fn((topic: string) => [...read(topic)]),
+    findTopicPartitionMetadataMap: vi.fn((topic: string) => new Map(read(topic).map((p) => [p.partitionId, p]))),
+  };
+}
 
 /** The cluster's committed-offset calls, backed by one in-memory record. */
 function committedOffsetCalls(): Pick<Cluster, 'committedOffset' | 'markOffsetAsCommitted' | 'forgetCommittedOffset'> {
@@ -465,7 +479,7 @@ describe('consumer/consumer-group', () => {
       groupInstanceId: 'worker-1',
       cluster: withSend({
         findGroupCoordinator: vi.fn(async () => coordinator),
-        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1 }]),
         findTopicId: vi.fn(() => undefined),
         findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
@@ -1589,7 +1603,7 @@ describe('consumer/consumer-group', () => {
     const broker = withSend({ fetch: brokerFetch, offsetForLeaderEpoch });
     const cluster = {
       refreshMetadataIfNecessary: vi.fn(async () => undefined),
-      findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
+      ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
       findTopicId: vi.fn(() => undefined),
       findBroker: vi.fn(async () => broker),
       applyLeaderUpdate: vi.fn().mockResolvedValue(true),
@@ -1658,7 +1672,7 @@ describe('consumer/consumer-group', () => {
     const brokerFetch = vi.fn().mockResolvedValue({ responses: [] });
     const cluster = {
       refreshMetadataIfNecessary: vi.fn(async () => undefined),
-      findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
+      ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
       findTopicId: vi.fn(() => undefined),
       findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
     } as unknown as Cluster;
@@ -1680,7 +1694,7 @@ describe('consumer/consumer-group', () => {
     const brokerFetch = vi.fn().mockResolvedValue({ responses: [] });
     const cluster = {
       refreshMetadataIfNecessary: vi.fn(async () => undefined),
-      findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
+      ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
       findTopicId: vi.fn(() => undefined),
       findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
     } as unknown as Cluster;
@@ -1723,7 +1737,7 @@ describe('consumer/consumer-group', () => {
   it('does not seek when the epoch end offset is at or beyond the current fetch position (no truncation)', async () => {
     const cluster = {
       refreshMetadataIfNecessary: vi.fn(async () => undefined),
-      findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
+      ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
       findTopicId: vi.fn(() => undefined),
       findBroker: vi.fn(async () =>
         withSend({
@@ -1837,7 +1851,7 @@ describe('consumer/consumer-group', () => {
     it('falls back to the leader when the tracked preferred replica is in offlineReplicas', () => {
       const consumerGroup = createGroup();
       consumerGroup.cluster = {
-        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1, offlineReplicas: [5] }]),
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1, offlineReplicas: [5] }]),
       } as unknown as Cluster;
       consumerGroup.preferredReadReplicasPerTopicPartition = {
         topic1: { 0: { nodeId: 5, expireAt: Date.now() + 60_000 } },
@@ -1851,7 +1865,7 @@ describe('consumer/consumer-group', () => {
     it('keeps using the preferred replica when only the leader is in offlineReplicas', () => {
       const consumerGroup = createGroup();
       consumerGroup.cluster = {
-        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1, offlineReplicas: [1] }]),
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1, offlineReplicas: [1] }]),
       } as unknown as Cluster;
       consumerGroup.preferredReadReplicasPerTopicPartition = {
         topic1: { 0: { nodeId: 5, expireAt: Date.now() + 60_000 } },
@@ -1860,6 +1874,137 @@ describe('consumer/consumer-group', () => {
       const result = consumerGroup.findReadReplicaForPartitions('topic1', [0]);
 
       expect(result).toEqual({ '5': [0] });
+    });
+
+    it('groups many partitions across leaders and preferred replicas without losing order or missing entries', () => {
+      const consumerGroup = createGroup();
+      const partitionCount = 30;
+      const metadata = Array.from({ length: partitionCount }, (_, partitionId) => ({
+        partitionId,
+        leader: (partitionId % 3) + 1,
+        offlineReplicas: partitionId === 6 ? [9] : [],
+      }));
+      consumerGroup.cluster = {
+        ...topicPartitionMetadataCalls(metadata),
+      } as unknown as Cluster;
+
+      const now = Date.now();
+      consumerGroup.preferredReadReplicasPerTopicPartition = {
+        topic1: {
+          0: { nodeId: 8, expireAt: now + 60_000 }, // fresh preferred replica
+          3: { nodeId: 8, expireAt: now - 1 }, // expired -> falls back to leader 1 and gets deleted
+          6: { nodeId: 9, expireAt: now + 60_000 }, // offline -> falls back to leader 1
+        },
+      };
+
+      const requested = [...Array.from({ length: partitionCount }, (_, i) => i), 999];
+      const result = consumerGroup.findReadReplicaForPartitions('topic1', requested);
+
+      expect(result['8']).toEqual([0]);
+      expect(result['1']).toEqual([3, 6, 9, 12, 15, 18, 21, 24, 27]);
+      expect(result['2']).toEqual([1, 4, 7, 10, 13, 16, 19, 22, 25, 28]);
+      expect(result['3']).toEqual([2, 5, 8, 11, 14, 17, 20, 23, 26, 29]);
+      expect(consumerGroup.preferredReadReplicasPerTopicPartition.topic1?.[3]).toBeUndefined();
+      expect(consumerGroup.preferredReadReplicasPerTopicPartition.topic1?.[0]?.nodeId).toBe(8);
+    });
+
+    it('throws KafkaError when a partition has no leader and returns empty object for empty partitions', () => {
+      const consumerGroup = createGroup();
+      consumerGroup.cluster = {
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: null, offlineReplicas: [] }]),
+      } as unknown as Cluster;
+
+      expect(consumerGroup.findReadReplicaForPartitions('topic1', [])).toEqual({});
+      expect(() => consumerGroup.findReadReplicaForPartitions('topic1', [0])).toThrow(KafkaError);
+    });
+  });
+
+  describe('indexed fetch requests and responses', () => {
+    it('indexes requests and partitions and matches fetched offsets accurately across out-of-order responses', async () => {
+      const topicCount = 12;
+      const partitionsPerTopic = 12;
+      const topicNames = Array.from({ length: topicCount }, (_, i) => `topic-${i}`);
+      const partitionIds = Array.from({ length: partitionsPerTopic }, (_, i) => i);
+      const otherNodePartition = 0;
+
+      const brokerFetch = vi.fn().mockImplementation(async () => ({
+        responses: [
+          // Unrequested topic and an assigned partition led by node 2 (topic-0/partition 0) plus reverse ordering.
+          {
+            topicName: 'unrequested-topic',
+            partitions: [{ partition: 0, highWatermark: 1n, messages: [] }],
+          },
+          ...[...topicNames].reverse().map((topicName, topicReverseIdx) => ({
+            topicName,
+            partitions: [
+              { partition: 999, highWatermark: 1n, messages: [] },
+              ...[...partitionIds].reverse().map((partition) => ({
+                partition,
+                highWatermark: BigInt((topicReverseIdx + 1) * 100 + partition),
+                preferredReadReplica: topicName === 'topic-0' && partition === 1 ? 7 : -1,
+                messages: [],
+              })),
+            ],
+          })),
+        ],
+        sessionId: 0,
+      }));
+
+      const metadataByTopic = new Map(
+        topicNames.map((topic, topicIdx) => [
+          topic,
+          partitionIds.map((partitionId) => ({
+            partitionId,
+            // Route topic-0/partition 0 to node 2 so it stays assigned and active while omitted from node 1's request.
+            leader: topic === 'topic-0' && partitionId === otherNodePartition ? 2 : 1,
+            leaderEpoch: topicIdx * 10 + partitionId,
+            offlineReplicas: [],
+          })),
+        ]),
+      );
+
+      const cluster = {
+        refreshMetadataIfNecessary: vi.fn(async () => undefined),
+        ...topicPartitionMetadataCalls((topic) => metadataByTopic.get(topic) ?? []),
+        findTopicId: vi.fn(() => undefined),
+        findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
+      } as unknown as Cluster;
+
+      const consumerGroup = createGroup({ cluster, topics: topicNames });
+      consumerGroup.partitionPipeline.assign(topicNames.map((topic) => ({ topic, partitions: partitionIds })));
+      consumerGroup.offsetTracker = {
+        hasCommittedOffset: () => true,
+        nextOffset: (topic: string, partition: number) => BigInt(topicNames.indexOf(topic) * 1000 + partition),
+        seek: vi.fn(async () => undefined),
+        resolveOffsets: vi.fn(async () => undefined),
+      } as unknown as OffsetTracker;
+
+      const batches = await consumerGroup.fetch('1');
+
+      expect(batches).toHaveLength(topicCount * partitionsPerTopic - 1);
+      expect(batches.find((b) => b.topic === 'topic-0' && b.partition === otherNodePartition)).toBeUndefined();
+
+      const sentRequest = brokerFetch.mock.calls[0]?.[0] as {
+        topics: {
+          topic: string;
+          partitions: { partition: number; currentLeaderEpoch?: number; fetchOffset: bigint }[];
+        }[];
+      };
+      expect(sentRequest.topics[5]?.partitions[7]).toMatchObject({
+        partition: 7,
+        currentLeaderEpoch: 57,
+        fetchOffset: 5007n,
+      });
+
+      const batchForTopic5Part7 = batches.find((b) => b.topic === 'topic-5' && b.partition === 7);
+      expect(batchForTopic5Part7?.fetchedOffset).toBe(5007n);
+      const batchForTopic11Part0 = batches.find((b) => b.topic === 'topic-11' && b.partition === 0);
+      expect(batchForTopic11Part0?.fetchedOffset).toBe(11000n);
+      expect(consumerGroup.highWatermark('topic-11', 11)).toBe(111n);
+      expect(consumerGroup.highWatermark('topic-0', otherNodePartition)).toBeNull();
+      // Preferred read replica map is only populated for topics that actually received a preferred replica.
+      expect(consumerGroup.preferredReadReplicasPerTopicPartition['topic-0']?.[1]?.nodeId).toBe(7);
+      expect(consumerGroup.preferredReadReplicasPerTopicPartition['topic-1']).toBeUndefined();
     });
   });
 
@@ -1871,7 +2016,7 @@ describe('consumer/consumer-group', () => {
       topicConfigurations: {},
       cluster: {
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
-        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1 }]),
         findTopicId: vi.fn(() => undefined),
       } as unknown as Cluster,
       groupId: 'group',
@@ -1959,7 +2104,7 @@ describe('consumer/consumer-group', () => {
       });
       const cluster = {
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
-        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1 }]),
         findTopicId: vi.fn(() => undefined),
         findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
       } as unknown as Cluster;
@@ -2194,7 +2339,7 @@ describe('consumer/consumer-group', () => {
       });
       const cluster = {
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
-        findTopicPartitionMetadata: vi.fn(() => [
+        ...topicPartitionMetadataCalls([
           { partitionId: 0, leader: 1 },
           { partitionId: 1, leader: 1 },
         ]),
@@ -2419,7 +2564,7 @@ describe('consumer/consumer-group', () => {
       });
       const cluster = {
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
-        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1 }]),
         findTopicId: vi.fn(() => undefined),
         findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
       } as unknown as Cluster;
@@ -2466,7 +2611,7 @@ describe('consumer/consumer-group', () => {
     function createGroupWithBroker(brokerFetch: ReturnType<typeof vi.fn>): { consumerGroup: ConsumerGroup } {
       const cluster = {
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
-        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
+        ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1, leaderEpoch: 4 }]),
         findTopicId: vi.fn(() => undefined),
         findBroker: vi.fn(async () => withSend({ fetch: brokerFetch })),
       } as unknown as Cluster;
@@ -2582,7 +2727,7 @@ describe('consumer/consumer-group', () => {
         refreshStaleMetadata: vi.fn(async () => undefined),
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
         findGroupCoordinator,
-        findTopicPartitionMetadata: vi.fn(() => [
+        ...topicPartitionMetadataCalls([
           { partitionId: 0, leader: 1 },
           { partitionId: 1, leader: 1 },
         ]),

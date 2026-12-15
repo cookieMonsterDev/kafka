@@ -307,6 +307,7 @@ describe('consumer', () => {
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
         getNodeIds: vi.fn(() => ['1']),
         findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+        findTopicPartitionMetadataMap: vi.fn(() => new Map([[0, { partitionId: 0, leader: 1 }]])),
         findTopicId: vi.fn(() => undefined),
         findBroker: vi.fn(async () => withSend({ fetch: vi.fn(async () => ({ responses: [], sessionId: 0 })) })),
         fetchTopicsOffset: vi.fn(async () => [{ topic: 't', partitions: [{ partition: 0, offset: 0n }] }]),

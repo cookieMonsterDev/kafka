@@ -7,8 +7,8 @@ function responseFixture(errorCode = 0): Buffer {
 }
 
 describe('protocol/requests/renew-delegation-token/v0/response', () => {
-  it('decodes expiry timestamp and throttle at the end', async () => {
-    await expect(renewDelegationTokenResponseV0.decode(responseFixture())).resolves.toEqual({
+  it('decodes expiry timestamp and throttle at the end', () => {
+    expect(renewDelegationTokenResponseV0.decode(responseFixture())).toEqual({
       errorCode: 0,
       expiryTimestampMs: 1_700_003_600_000n,
       throttleTime: 4,

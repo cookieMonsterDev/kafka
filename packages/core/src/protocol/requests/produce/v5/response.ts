@@ -13,7 +13,7 @@ import { parseProduceResponse } from '../shared';
  *       log_start_offset => INT64
  *   throttle_time_ms => INT32
  */
-const bodySchema = object([
+export const produceResponseBodySchemaV5 = object([
   field(
     'topics',
     array(
@@ -38,6 +38,6 @@ const bodySchema = object([
 ]);
 
 export const produceResponseV5 = defineResponse({
-  schema: bodySchema,
+  schema: produceResponseBodySchemaV5,
   parse: parseProduceResponse,
 });

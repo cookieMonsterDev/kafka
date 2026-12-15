@@ -8,8 +8,9 @@ import { zstdCodec } from './zstd';
  * Record-batch compression codecs. GZIP, Snappy, LZ4, and ZSTD are built in.
  * GZIP and ZSTD use `node:zlib` (libuv threadpool); on Bun, ZSTD compression uses the
  * equally async `Bun.zstdCompress` unless `KAFKA_BUN_NATIVE=0`. Snappy and LZ4 run the JS
- * codecs on `worker_threads` so compress/decompress does not stall the event
- * loop; optional native `snappy` / `lz4` packages are used when present and async.
+ * codecs inline for small payloads and on `worker_threads` for larger ones so compress/decompress
+ * does not stall the event loop; optional native `snappy` / `lz4` packages are used when present
+ * and async.
  * @see https://kafka.apache.org/44/implementation/messages/
  */
 export const COMPRESSION_TYPES = Object.freeze({

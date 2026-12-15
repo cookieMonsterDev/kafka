@@ -55,7 +55,13 @@ function run(args) {
 async function codecChild() {
   const { runCodecOp } = await import(pathToFileURL(distPath('core', 'protocol/compression/off-thread.js')).href);
   for (const codec of ['snappy', 'lz4']) {
-    const input = Buffer.from(`bun-smoke ${codec} `.repeat(64));
+    // Deterministic incompressible payload so both compress and decompress exercise the worker pool.
+    const input = Buffer.allocUnsafe(16 * 1024);
+    let state = codec === 'snappy' ? 0x13579bdf : 0x2468ace0;
+    for (let i = 0; i < input.length; i++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      input[i] = state >>> 24;
+    }
     const compressed = await runCodecOp(`${codec}-compress`, input);
     const output = await runCodecOp(`${codec}-decompress`, compressed);
     assert.ok(output.equals(input), `${codec} round trip through the worker pool changed the bytes`);

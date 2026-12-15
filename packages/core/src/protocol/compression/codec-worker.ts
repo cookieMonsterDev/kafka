@@ -33,12 +33,42 @@ export interface CodecWorkerRequest {
 export interface CodecWorkerResponse {
   id: number;
   ok: boolean;
-  buffer?: Buffer;
+  buffer?: Buffer | Uint8Array;
   error?: { name: string; message: string };
 }
 
 function asBuffer(value: Buffer | Uint8Array): Buffer {
-  return Buffer.isBuffer(value) ? value : Buffer.from(value);
+  return Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+}
+
+function toBuffer(value: Uint8Array): Buffer {
+  if (Buffer.isBuffer(value)) return value;
+  if (value.byteOffset === 0 && value.buffer.byteLength === value.byteLength) {
+    return Buffer.from(value.buffer, 0, value.byteLength);
+  }
+  return Buffer.from(value);
+}
+
+/**
+ * Prepares a worker reply payload for zero-copy transfer. If `buffer` is backed by a shared
+ * `Buffer.poolSize` slab or an oversized `ArrayBuffer`, copies it into an exact-sized `Uint8Array`
+ * on the worker thread so `postMessage` neither clones the whole 64 KiB slab nor pins it on the
+ * main thread.
+ */
+function prepareTransfer(buffer: Buffer): { payload: Buffer | Uint8Array; transferList?: ArrayBuffer[] } {
+  if (buffer.byteLength === 0) {
+    return { payload: buffer };
+  }
+  if (
+    buffer.byteOffset === 0 &&
+    buffer.byteLength === buffer.buffer.byteLength &&
+    buffer.buffer instanceof ArrayBuffer
+  ) {
+    return { payload: buffer, transferList: [buffer.buffer] };
+  }
+  const exact = new Uint8Array(buffer.byteLength);
+  exact.set(buffer);
+  return { payload: exact, transferList: [exact.buffer] };
 }
 
 function isXerialFramed(buffer: Buffer): boolean {
@@ -47,7 +77,7 @@ function isXerialFramed(buffer: Buffer): boolean {
 
 function uncompressSnappyBlock(block: Buffer, maxLength: number): Buffer {
   try {
-    return Buffer.from(snappyUncompress(block, maxLength) as Uint8Array);
+    return toBuffer(snappyUncompress(block, maxLength) as Uint8Array);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (message.includes('too big')) {
@@ -67,10 +97,10 @@ export function compressSnappySync(input: Buffer): Buffer {
 
   for (let offset = 0; offset < input.length; offset += XERIAL_BLOCK_SIZE) {
     const end = Math.min(offset + XERIAL_BLOCK_SIZE, input.length);
-    const compressed = Buffer.from(snappyCompress(input.subarray(offset, end)) as Uint8Array);
+    const compressed = snappyCompress(input.subarray(offset, end)) as Uint8Array;
     const chunk = Buffer.allocUnsafe(4 + compressed.length);
     chunk.writeUInt32BE(compressed.length, 0);
-    compressed.copy(chunk, 4);
+    chunk.set(compressed, 4);
     parts.push(chunk);
   }
 
@@ -109,7 +139,7 @@ export function decompressSnappySync(input: Buffer, maxOutputLength = DEFAULT_MA
 }
 
 export function compressLz4Sync(input: Buffer): Buffer {
-  return Buffer.from(lz4Compress(input));
+  return toBuffer(lz4Compress(input));
 }
 
 export function decompressLz4Sync(input: Buffer, maxOutputLength = DEFAULT_MAX_OUTPUT): Buffer {
@@ -117,7 +147,7 @@ export function decompressLz4Sync(input: Buffer, maxOutputLength = DEFAULT_MAX_O
   if (!Number.isFinite(bound) || bound > maxOutputLength) {
     throw new Error(`LZ4 decompressed output exceeds ${maxOutputLength} bytes`);
   }
-  return Buffer.from(lz4Decompress(input, bound));
+  return toBuffer(lz4Decompress(input, bound));
 }
 
 export function runCodecOpSync(op: CodecWorkerOp, buffer: Buffer, maxOutputLength?: number): Buffer {
@@ -136,8 +166,13 @@ export function runCodecOpSync(op: CodecWorkerOp, buffer: Buffer, maxOutputLengt
 function onWorkerMessage(port: NonNullable<typeof parentPort>, msg: CodecWorkerRequest): void {
   try {
     const buffer = runCodecOpSync(msg.op, asBuffer(msg.buffer), msg.maxOutputLength);
-    const response: CodecWorkerResponse = { id: msg.id, ok: true, buffer };
-    port.postMessage(response);
+    const { payload, transferList } = prepareTransfer(buffer);
+    const response: CodecWorkerResponse = { id: msg.id, ok: true, buffer: payload };
+    if (transferList !== undefined) {
+      port.postMessage(response, transferList);
+    } else {
+      port.postMessage(response);
+    }
   } catch (e) {
     const err = e instanceof Error ? e : new Error(String(e));
     const response: CodecWorkerResponse = {

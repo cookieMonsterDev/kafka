@@ -104,11 +104,12 @@ describe('protocol/compression/codec-worker (worker entry point)', () => {
     const response = fakePort.postMessage.mock.calls[0]![0] as {
       id: number;
       ok: boolean;
-      buffer?: Buffer;
+      buffer?: Uint8Array;
     };
     expect(response.id).toBe(7);
     expect(response.ok).toBe(true);
-    expect(Buffer.isBuffer(response.buffer)).toBe(true);
+    expect(response.buffer).toBeInstanceOf(Uint8Array);
+    expect(decompressSnappySync(Buffer.from(response.buffer!))).toEqual(Buffer.from(input));
   });
 
   it('replies with a structured error when the op fails', async () => {
@@ -135,5 +136,53 @@ describe('protocol/compression/codec-worker (worker entry point)', () => {
     expect(response.id).toBe(9);
     expect(response.ok).toBe(false);
     expect(response.error?.message).toBeTruthy();
+  });
+
+  it('transfers exact-sized output ArrayBuffers and omits transfer list for empty output', async () => {
+    const handlers = new Map<string, (msg: unknown) => void>();
+    const fakePort = {
+      on: vi.fn((event: string, handler: (msg: unknown) => void) => {
+        handlers.set(event, handler);
+      }),
+      postMessage: vi.fn(),
+    };
+    vi.doMock('node:worker_threads', () => ({ isMainThread: false, parentPort: fakePort }));
+
+    await import('./codec-worker');
+    const messageHandler = handlers.get('message');
+    expect(messageHandler).toBeTypeOf('function');
+
+    // Exact-sized output (lz4-compress) transfers directly.
+    messageHandler!({ id: 11, op: 'lz4-compress', buffer: Buffer.from('transferable output') });
+    const [lz4Response, lz4Transfer] = fakePort.postMessage.mock.calls[0]! as [
+      { id: number; ok: boolean; buffer: Uint8Array },
+      ArrayBuffer[] | undefined,
+    ];
+    expect(lz4Response.ok).toBe(true);
+    expect(lz4Response.buffer.byteOffset).toBe(0);
+    expect(lz4Response.buffer.buffer.byteLength).toBe(lz4Response.buffer.byteLength);
+    expect(lz4Transfer).toEqual([lz4Response.buffer.buffer]);
+
+    // Slab-backed output (small snappy-compress) is copied to an exact-sized Uint8Array and transferred.
+    messageHandler!({ id: 12, op: 'snappy-compress', buffer: Buffer.from('slab output') });
+    const [snappyResponse, snappyTransfer] = fakePort.postMessage.mock.calls[1]! as [
+      { id: number; ok: boolean; buffer: Uint8Array },
+      ArrayBuffer[] | undefined,
+    ];
+    expect(snappyResponse.ok).toBe(true);
+    expect(snappyResponse.buffer.byteOffset).toBe(0);
+    expect(snappyResponse.buffer.buffer.byteLength).toBe(snappyResponse.buffer.byteLength);
+    expect(snappyTransfer).toEqual([snappyResponse.buffer.buffer]);
+
+    // Empty output omits the transfer list.
+    const emptyXerial = compressSnappySync(Buffer.alloc(0));
+    messageHandler!({ id: 13, op: 'snappy-decompress', buffer: emptyXerial });
+    const [emptyResponse, emptyTransfer] = fakePort.postMessage.mock.calls[2]! as [
+      { id: number; ok: boolean; buffer: Uint8Array },
+      ArrayBuffer[] | undefined,
+    ];
+    expect(emptyResponse.ok).toBe(true);
+    expect(emptyResponse.buffer.byteLength).toBe(0);
+    expect(emptyTransfer).toBeUndefined();
   });
 });

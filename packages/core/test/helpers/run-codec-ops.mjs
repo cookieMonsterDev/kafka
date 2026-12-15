@@ -13,9 +13,23 @@
  */
 import './register-src-resolve.mjs';
 
-const { runCodecOp } = await import('../../src/protocol/compression/off-thread.ts');
+const { CODEC_WORKER_MIN_BYTES, runCodecOp } = await import('../../src/protocol/compression/off-thread.ts');
 
 const [, , scenario] = process.argv;
+
+function workerSizedPayload(label) {
+  // Deterministic incompressible bytes so both compress and decompress stay above the worker threshold.
+  const out = Buffer.allocUnsafe(CODEC_WORKER_MIN_BYTES);
+  let state = 0x9e3779b9;
+  for (let i = 0; i < label.length; i++) {
+    state = (Math.imul(state ^ label.charCodeAt(i), 2654435761) + i) >>> 0;
+  }
+  for (let i = 0; i < out.length; i++) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    out[i] = state >>> 24;
+  }
+  return out;
+}
 
 async function roundTrip(codec, input) {
   const compressed = await runCodecOp(`${codec}-compress`, input);
@@ -25,19 +39,19 @@ async function roundTrip(codec, input) {
 
 const scenarios = {
   single: async () => {
-    await runCodecOp('snappy-compress', Buffer.from('single'));
+    await runCodecOp('snappy-compress', workerSizedPayload('single'));
   },
   'round-trip': async () => {
-    await roundTrip('snappy', Buffer.from('round-trip snappy'));
-    await roundTrip('lz4', Buffer.from('round-trip lz4'));
+    await roundTrip('snappy', workerSizedPayload('round-trip snappy'));
+    await roundTrip('lz4', workerSizedPayload('round-trip lz4'));
   },
   concurrent: async () => {
     await Promise.all(
-      Array.from({ length: 8 }, (_, i) => roundTrip(i % 2 === 0 ? 'snappy' : 'lz4', Buffer.from(`job ${i}`))),
+      Array.from({ length: 8 }, (_, i) => roundTrip(i % 2 === 0 ? 'snappy' : 'lz4', workerSizedPayload(`job ${i}`))),
     );
   },
   rejected: async () => {
-    const rejected = await runCodecOp('lz4-decompress', Buffer.from('not lz4')).then(
+    const rejected = await runCodecOp('lz4-decompress', workerSizedPayload('not lz4')).then(
       () => false,
       () => true,
     );

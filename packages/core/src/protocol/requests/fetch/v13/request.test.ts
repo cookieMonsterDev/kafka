@@ -80,7 +80,7 @@ describe('protocol/requests/fetch/v13/request', () => {
     });
   });
 
-  it('rejects a request that has no usable topicId', async () => {
+  it('rejects a request that has no usable topicId', () => {
     const request = fetchRequestV13({
       replicaId: -1,
       maxWaitTime: 1,
@@ -88,7 +88,7 @@ describe('protocol/requests/fetch/v13/request', () => {
       maxBytes: 1,
       topics: [{ topic: 'orders', partitions: [{ partition: 0, fetchOffset: 0n, maxBytes: 100 }] }],
     });
-    await expect(request.encode()).rejects.toThrow(/requires a 16-byte topicId/);
+    expect(() => request.encode()).toThrow(/requires a 16-byte topicId/);
   });
 
   it('encodes forgotten topics by UUID', async () => {

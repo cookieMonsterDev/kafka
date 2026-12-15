@@ -430,7 +430,7 @@ export function parseProduceResponse<
  * `ProduceResponse.json` and what the Java client reports for these versions.
  */
 export const produceResponseV3: ResponseDefinition<ProduceResponseV3Body> = {
-  decode: async (rawData) => {
+  decode: (rawData) => {
     const decoded = responseBodySchema.read(new Decoder(rawData));
     return {
       topics: decoded.topics.map((topic) => ({

@@ -1,6 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { KafkaCorruptRecordError, KafkaOffsetOutOfRange, KafkaProtocolError } from '../../../errors';
+import { bufferPoolStats, resetBufferPoolStats } from '../../buffer-pool';
 import { COMPRESSION_TYPES, CompressionCodecs, type CompressionCodecFactory } from '../../compression/index';
 import { gzipCodec } from '../../compression/gzip';
 import { crc32c } from '../../crc32c';
@@ -9,7 +10,9 @@ import { Encoder } from '../../encoder';
 import { encodeMessageSet } from '../../message-set/index';
 import { encodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES } from '../../records/batch';
 import { encodeRecord } from '../../records/record';
+import { createRequest } from '../../request';
 import {
+  createFetchRequest,
   decodeCompactRecordSet,
   decodeRecordSet,
   fetchRequestHasUsableTopicIds,
@@ -32,6 +35,90 @@ function fetchOptions(overrides: Partial<FetchRequestOptions> = {}): FetchReques
 }
 
 describe('protocol/requests/fetch/shared', () => {
+  describe('createFetchRequest', () => {
+    const topicIdA = Buffer.alloc(16, 1);
+    const topicIdB = Buffer.alloc(16, 2);
+    const forgottenId = Buffer.alloc(16, 3);
+
+    it.each([13, 14, 15, 18])('encodes and frames Fetch v%d synchronously via encodeWithHeader', (version) => {
+      const request = createFetchRequest(
+        version,
+        fetchOptions({
+          replicaId: 7,
+          sessionId: 42,
+          sessionEpoch: 7,
+          rackId: 'us-east-1a',
+          topics: [
+            {
+              topic: 'orders',
+              topicId: topicIdA,
+              partitions: [
+                { partition: 0, fetchOffset: 10n, maxBytes: 1_048_576 },
+                { partition: 1, fetchOffset: 20n, maxBytes: 1_048_576, currentLeaderEpoch: 3, lastFetchedEpoch: 2 },
+              ],
+            },
+            {
+              topic: 'payments',
+              topicId: topicIdB,
+              partitions: [{ partition: 0, fetchOffset: 0n, maxBytes: 512_000, logStartOffset: 5n }],
+            },
+          ],
+          forgottenTopics: [{ topic: 'archived', topicId: forgottenId, partitions: [0, 1, 2] }],
+        }),
+      );
+
+      resetBufferPoolStats();
+      const body = request.encode();
+      expect(body).toBeInstanceOf(Encoder);
+      if (body instanceof Promise) throw new Error('expected a synchronous encode');
+      expect(bufferPoolStats().acquireCount).toBe(1);
+
+      const frameOptions = { correlationId: 99, clientId: 'test-client' };
+      const direct = createRequest({ ...frameOptions, request });
+      expect(direct).toBeInstanceOf(Encoder);
+      if (direct instanceof Promise) throw new Error('expected a synchronous createRequest');
+
+      const viaEncode = createRequest({
+        ...frameOptions,
+        request: { apiKey: request.apiKey, apiVersion: request.apiVersion, encode: () => body },
+      });
+      expect(viaEncode).toBeInstanceOf(Encoder);
+      if (viaEncode instanceof Promise) throw new Error('expected a synchronous createRequest');
+
+      expect(direct.buffer).toEqual(viaEncode.buffer);
+      direct.release();
+      viaEncode.release();
+
+      const stats = bufferPoolStats();
+      expect(stats.acquireCount).toBeGreaterThan(0);
+      expect(stats.releaseCount).toBe(stats.acquireCount);
+    });
+
+    it.each([
+      [
+        'topic missing topicId',
+        fetchOptions({ topics: [{ topic: 'orders', partitions: [] }] }),
+        /requires a 16-byte topicId for topic orders/,
+      ],
+      [
+        'forgotten topic missing topicId',
+        fetchOptions({
+          topics: [{ topic: 'orders', topicId: topicIdA, partitions: [] }],
+          forgottenTopics: [{ topic: 'archived', partitions: [0] }],
+        }),
+        /requires a 16-byte topicId for forgotten topic archived/,
+      ],
+    ])('releases the header buffer when %s throws during createRequest', (_label, options, pattern) => {
+      const request = createFetchRequest(18, options);
+
+      resetBufferPoolStats();
+      expect(() => createRequest({ correlationId: 1, clientId: 'test-client', request })).toThrow(pattern);
+      const stats = bufferPoolStats();
+      expect(stats.acquireCount).toBeGreaterThan(0);
+      expect(stats.releaseCount).toBe(stats.acquireCount);
+    });
+  });
+
   describe('fetchRequestHasUsableTopicIds', () => {
     const usable = Buffer.alloc(16, 1);
     const zero = Buffer.alloc(16);

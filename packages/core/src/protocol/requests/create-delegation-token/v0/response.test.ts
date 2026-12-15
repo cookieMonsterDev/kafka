@@ -18,8 +18,8 @@ function responseFixture(errorCode = 0): Buffer {
 }
 
 describe('protocol/requests/create-delegation-token/v0/response', () => {
-  it('decodes owner, timestamps, token id, hmac, and throttle at the end', async () => {
-    await expect(createDelegationTokenResponseV0.decode(responseFixture())).resolves.toEqual({
+  it('decodes owner, timestamps, token id, hmac, and throttle at the end', () => {
+    expect(createDelegationTokenResponseV0.decode(responseFixture())).toEqual({
       errorCode: 0,
       principalType: 'User',
       principalName: 'alice',

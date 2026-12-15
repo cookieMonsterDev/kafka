@@ -436,6 +436,7 @@ export interface RequestDefinition {
 
 /**
  * Builds a per-version request factory from `{ apiKey, apiVersion, apiName }` and a body schema.
+ * `encode` writes the body synchronously and returns the `Encoder` directly.
  *
  * @see https://kafka.apache.org/44/design/protocol/
  */
@@ -452,7 +453,7 @@ export function defineRequest<T>(options: {
     encode: () => {
       const encoder = new Encoder();
       options.schema.write(encoder, values);
-      return Promise.resolve(encoder);
+      return encoder;
     },
   });
 }
@@ -473,10 +474,7 @@ export function defineResponse<T>(options: {
   parse?: (data: T) => T | Promise<T>;
 }): ResponseDefinition<T> {
   return {
-    // `async` keeps these families on the promise contract their callers and tests use: a throw
-    // from `schema.read` (e.g. a non-nullable field seeing `null` on the wire) becomes a rejected
-    // promise. `Connection` also accepts a synchronous result or throw, which Produce relies on.
-    decode: async (rawData) => options.schema.read(new Decoder(rawData)),
-    parse: options.parse ?? (async (data) => data),
+    decode: (rawData) => options.schema.read(new Decoder(rawData)),
+    parse: options.parse ?? ((data) => data),
   };
 }

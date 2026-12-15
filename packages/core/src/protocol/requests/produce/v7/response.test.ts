@@ -16,6 +16,6 @@ describe('protocol/requests/produce/v7/response', () => {
       throttleTime: 0,
       clientSideThrottleTime: 0,
     });
-    await expect(produceResponseV7.parse(data)).resolves.toBeTruthy();
+    expect(produceResponseV7.parse(data)).toBeTruthy();
   });
 });

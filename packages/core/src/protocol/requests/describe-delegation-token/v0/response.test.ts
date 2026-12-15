@@ -22,8 +22,8 @@ function responseFixture(errorCode = 0): Buffer {
 }
 
 describe('protocol/requests/describe-delegation-token/v0/response', () => {
-  it('decodes tokens, hmac, timestamps, and renewers', async () => {
-    await expect(describeDelegationTokenResponseV0.decode(responseFixture())).resolves.toEqual({
+  it('decodes tokens, hmac, timestamps, and renewers', () => {
+    expect(describeDelegationTokenResponseV0.decode(responseFixture())).toEqual({
       errorCode: 0,
       tokens: [
         {

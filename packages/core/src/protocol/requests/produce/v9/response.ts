@@ -104,7 +104,7 @@ const bodySchema = object([
  * @see https://kafka.apache.org/44/design/protocol/
  */
 export const produceResponseV9: ResponseDefinition<ProduceResponseV9Body> = {
-  decode: async (rawData) => {
+  decode: (rawData) => {
     const decoder = new Decoder(rawData);
     const decoded = bodySchema.read(decoder);
     const nodeEndpoints = readProduceResponseNodeEndpoints(decoder);

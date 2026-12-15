@@ -32,7 +32,7 @@ const bodySchema = object([
 ]);
 
 export const produceResponseV1: ResponseDefinition<ProduceResponseV1Body> = {
-  decode: async (rawData) => {
+  decode: (rawData) => {
     const decoded = bodySchema.read(new Decoder(rawData));
     return {
       topics: decoded.topics.map((topic) => ({

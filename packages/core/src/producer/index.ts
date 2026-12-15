@@ -12,7 +12,7 @@ import { retrier, type RetryOptions } from '../retry/index';
 import { abortError, rejectOnAbort, type ConnectOptions } from '../utils/abort';
 import { createIdempotenceLedger } from './idempotence-ledger';
 import { CONNECT, DISCONNECT, events, unwrap, wrap, type ProducerEventName } from './instrumentation-events';
-import { createMessageProducer } from './message-producer';
+import { createMessageProducer, DEFAULT_MAX_IN_FLIGHT_REQUESTS } from './message-producer';
 import { createNodeLatencyTracker } from './node-latency-tracker';
 import { DefaultPartitioner } from './partitioners/index';
 import { createTransactionSession, type TransactionSession } from './transaction-session/index';
@@ -26,6 +26,7 @@ import type {
 } from './types';
 
 export type { Transaction } from './types';
+export { DEFAULT_MAX_IN_FLIGHT_REQUESTS } from './message-producer';
 
 export interface ProducerOptions {
   cluster: Cluster;
@@ -35,6 +36,7 @@ export interface ProducerOptions {
   idempotent?: boolean;
   transactionalId?: string;
   transactionTimeout?: number;
+  maxInFlightRequests?: number | null;
   instrumentationEmitter?: InstrumentationEventEmitter | null;
   acks?: number;
   compression?: CompressionType;
@@ -100,6 +102,7 @@ export function createProducer({
   idempotent = false,
   transactionalId,
   transactionTimeout = 60_000,
+  maxInFlightRequests = DEFAULT_MAX_IN_FLIGHT_REQUESTS,
   instrumentationEmitter: rootInstrumentationEmitter,
   acks,
   compression,
@@ -156,6 +159,7 @@ export function createProducer({
     bufferMemory,
     deliveryTimeoutMs,
     maxRequestSize,
+    maxInFlightRequests,
     mergeWhileInFlight,
     hooks,
     metrics,

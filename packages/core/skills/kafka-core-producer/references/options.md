@@ -19,6 +19,14 @@ checked before the record is buffered. A single record, or one call's records co
 cap reject with `KafkaMessageTooLargeError` (`error.size`, `error.maxRequestSize`). The client
 does not split one call across requests. Keep `maxRequestSize >= batchSize`.
 
+## maxInFlightRequests
+
+`maxInFlightRequests` (default `5`; pass `null` to uncap) caps both in-flight requests per broker
+connection and concurrent linger flush chunks across the producer when `lingerMs > 0`. Idempotent
+and transactional producers keep strict per-partition ordering across pipelined flushes; for a
+non-idempotent producer, retries can reorder messages on the same partition unless
+`maxInFlightRequests: 1` is set.
+
 ## mergeWhileInFlight
 
 `mergeWhileInFlight` (default `true`) applies only with `lingerMs: 0`. While a Produce request is in

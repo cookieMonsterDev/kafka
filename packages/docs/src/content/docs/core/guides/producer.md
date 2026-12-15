@@ -111,7 +111,10 @@ Two checks apply:
   that share a request with `lingerMs: 0`), a
   combined batch that would otherwise exceed `maxRequestSize` is sent as
   multiple Produce requests instead of one oversized one — each call's own
-  records land in one request, in order, none over the cap.
+  records land in one request, dispatched in call order, none over the cap (up
+  to `maxInFlightRequests` chunks may pipeline concurrently; enable
+  `idempotent: true` or set `maxInFlightRequests: 1` for strict per-partition
+  ordering across retries).
 
 ```ts
 import { KafkaMessageTooLargeError } from '@cookiemonsterdev/kafka-core';

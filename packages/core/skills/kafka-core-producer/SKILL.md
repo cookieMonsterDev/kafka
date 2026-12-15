@@ -72,7 +72,10 @@ await producer.sendBatch({
 
 Defaults: `acks: -1` (all in-sync replicas), `lingerMs: 5`, `batchSize: 16384`,
 `maxInFlightRequests: 5`, `idempotent: false`. Consecutive `send()` calls within `lingerMs` share
-one Produce request. `lingerMs: 0` adds no delay, but `send()` calls made in the same event-loop
+one Produce request, and up to `maxInFlightRequests` linger flush chunks can pipeline in flight at
+once (`batchSize` counts pending bytes only). Enable `idempotent: true` or set
+`maxInFlightRequests: 1` when strict per-partition ordering across retries is required.
+`lingerMs: 0` adds no delay, but `send()` calls made in the same event-loop
 turn (before the first `await`) still share one request and its outcome; an awaited `send()` goes
 alone. While a request is in flight, `lingerMs: 0` calls from separate callbacks (such as one
 `send()` per HTTP request) also share the next request, in call order, except inside a

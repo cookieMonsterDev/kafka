@@ -37,6 +37,26 @@ Apache: [producer configs](https://kafka.apache.org/44/configuration/producer-co
 for several topics. `compressionLevel` overrides the producer's own default
 for that one call; see [Throughput](../../guides/throughput/#compression-level).
 
+### Linger and pipelined flushes
+
+With `lingerMs > 0` (default `5`), calls wait up to `lingerMs` or until the pending linger buffer
+reaches `batchSize` (default `16384`, excluding flushes already in flight) or `maxRequestSize`.
+Synchronous calls made in the same event-loop turn coalesce into chunks up to `maxRequestSize`
+before dispatching.
+
+Up to `maxInFlightRequests` (default `5`, or uncapped with `null`) linger flush chunks may be in
+flight at once across the producer, so later linger windows and `maxRequestSize` chunks can
+pipeline without waiting for earlier broker responses. `flush()` drains all pending records and
+resolves once every started flush has settled.
+
+- **Idempotent and transactional producers** keep strict per-partition ordering across pipelined
+  flushes through per-partition gates, while distinct partitions pipeline in parallel.
+- **Non-idempotent producers** (`idempotent: false`, the default) with `maxInFlightRequests > 1`
+  can reorder messages on the same partition if an earlier flush fails and retries (or awaits
+  initial broker connection setup) while a later in-flight flush succeeds — the same trade-off as
+  the Java client. Enable `idempotent: true` or set `maxInFlightRequests: 1` when strict
+  per-partition ordering is required.
+
 ### Linger 0 and same-turn sends
 
 `lingerMs: 0` means no added delay, not one Produce request per `send()`.

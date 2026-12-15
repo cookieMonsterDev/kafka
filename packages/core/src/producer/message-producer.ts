@@ -50,10 +50,10 @@ export interface MessageProducerOptions {
   lingerMs?: number;
   /**
    * Flush threshold, in record key and value bytes, for the linger buffer. Unlike Java's
-   * per-partition `batch.size`, it counts the producer's total across all topics and partitions,
-   * including records from an earlier flush still awaiting their response. The buffer flushes as
-   * soon as that total reaches `batchSize`, without waiting out `lingerMs`. Ignored when lingerMs
-   * is 0. Default 16384; pass `0` to not flush by size.
+   * per-partition `batch.size`, it counts the producer's pending linger total across all topics
+   * and partitions, so the buffer flushes as soon as that total reaches `batchSize`, without
+   * waiting out `lingerMs`. Ignored when lingerMs is 0. Default 16384; pass `0` to not flush by
+   * size.
    * @see https://kafka.apache.org/44/configuration/producer-configs/#batch.size
    */
   batchSize?: number;
@@ -81,6 +81,13 @@ export interface MessageProducerOptions {
    */
   maxRequestSize?: number;
   /**
+   * Cap on concurrent linger flush chunks across the producer when `lingerMs` is above 0.
+   * Each broker connection also enforces `maxInFlightRequests` on the wire. Default 5; pass
+   * `null` to uncap.
+   * @see https://kafka.apache.org/44/configuration/producer-configs/#max.in.flight.requests.per.connection
+   */
+  maxInFlightRequests?: number | null;
+  /**
    * With lingerMs 0, also merge calls from separate I/O callbacks, such as one send per HTTP request,
    * while an earlier Produce request is in flight: the next request then leaves on `setImmediate`
    * instead of a microtask. Calls in a transaction never wait this way. Ignored when lingerMs is
@@ -106,6 +113,7 @@ const DEFAULT_BATCH_SIZE = 16_384;
 const DEFAULT_DELIVERY_TIMEOUT_MS = 120_000;
 /** Java `max.request.size` default. @see https://kafka.apache.org/44/configuration/producer-configs/#max.request.size */
 const DEFAULT_MAX_REQUEST_SIZE = 1_048_576;
+export const DEFAULT_MAX_IN_FLIGHT_REQUESTS = 5;
 
 function fieldBytes(value: Buffer | string | null | undefined): number {
   if (value == null) return 0;
@@ -134,6 +142,7 @@ export function createMessageProducer({
   bufferMemory,
   deliveryTimeoutMs = DEFAULT_DELIVERY_TIMEOUT_MS,
   maxRequestSize = DEFAULT_MAX_REQUEST_SIZE,
+  maxInFlightRequests = DEFAULT_MAX_IN_FLIGHT_REQUESTS,
   mergeWhileInFlight = true,
   hooks,
   metrics,
@@ -155,6 +164,7 @@ export function createMessageProducer({
     bufferMemory,
     deliveryTimeoutMs,
     maxRequestSize,
+    maxInFlightRequests,
     // Transactions keep the microtask path until merging while in flight is proven with them.
     mergeWhileInFlight: mergeWhileInFlight && transaction == null,
   });

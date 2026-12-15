@@ -19,7 +19,7 @@ import { createMetricsRecorder, type MetricsRecorder } from './instrumentation/m
 import { consoleLogCreator } from './loggers/console';
 import { createLogger, LOG_LEVELS, type Logger } from './loggers/index';
 import { createDefaultSocketFactory } from './network/socket-factory';
-import { createProducer, type Producer } from './producer/index';
+import { createProducer, DEFAULT_MAX_IN_FLIGHT_REQUESTS, type Producer } from './producer/index';
 import { createShareConsumer, type ShareConsumer } from './share-consumer/index';
 import { ISOLATION_LEVEL, type IsolationLevel } from './protocol/enums/isolation-level';
 import type { AdminConfig, ConsumerConfig, KafkaConfig, ProducerConfig, ShareConsumerConfig } from './types/index';
@@ -172,7 +172,7 @@ export class Kafka {
       idempotent,
       transactionalId,
       transactionTimeout,
-      maxInFlightRequests = 5,
+      maxInFlightRequests = DEFAULT_MAX_IN_FLIGHT_REQUESTS,
       acks,
       compression,
       compressionLevel,
@@ -205,6 +205,7 @@ export class Kafka {
       idempotent,
       transactionalId,
       transactionTimeout,
+      maxInFlightRequests,
       instrumentationEmitter,
       acks,
       compression,

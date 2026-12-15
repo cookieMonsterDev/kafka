@@ -25,6 +25,7 @@ export interface RecordAccumulatorOptions {
   bufferMemory: number | undefined;
   deliveryTimeoutMs: number;
   maxRequestSize: number;
+  maxInFlightRequests: number | null;
   mergeWhileInFlight: boolean;
 }
 
@@ -53,14 +54,17 @@ class PendingSend extends DeliveryDeadline {
   readonly call: ProduceCall;
   readonly resolve: (metadata: RecordMetadata[]) => void;
   readonly reject: (error: unknown) => void;
+  /** True while this entry sits in `pending` (not yet drained into a flush and not yet expired). */
+  inPending = false;
 
   constructor(
     call: ProduceCall,
     at: number,
     resolve: (metadata: RecordMetadata[]) => void,
     reject: (error: unknown) => void,
+    onExpire: (error: Error) => void = reject,
   ) {
-    super(at, reject);
+    super(at, onExpire);
     this.call = call;
     this.resolve = resolve;
     this.reject = reject;
@@ -85,8 +89,8 @@ function hasSameRequestSettings(a: ProduceCall, b: ProduceCall): boolean {
 
 /**
  * Collects calls into Produce requests and owns when they are sent: linger and size triggers,
- * `bufferMemory` admission, grouping by request settings, `maxRequestSize` chunking, ordering
- * between flushes and the delivery deadline. `dispatch` is the only way out.
+ * `bufferMemory` admission, grouping by request settings, `maxRequestSize` chunking, in-flight
+ * flush bounding and the delivery deadline. `dispatch` is the only way out.
  */
 export function createRecordAccumulator({
   dispatch,
@@ -95,21 +99,38 @@ export function createRecordAccumulator({
   bufferMemory,
   deliveryTimeoutMs,
   maxRequestSize,
+  maxInFlightRequests,
   mergeWhileInFlight,
 }: RecordAccumulatorOptions): RecordAccumulator {
   /** Every pending send's delivery deadline, on one timer. */
   const deliveryDeadlines = new DeliveryDeadlines(deliveryTimeoutMs);
   const bufferLimit =
     lingerMs > 0 && bufferMemory != null && bufferMemory > 0 ? bufferMemory : Number.POSITIVE_INFINITY;
+  const maxInFlight =
+    maxInFlightRequests == null
+      ? Number.POSITIVE_INFINITY
+      : Number.isNaN(maxInFlightRequests)
+        ? 1
+        : Math.max(1, maxInFlightRequests);
   /** Linger-buffered calls the next flush sends. */
   let pending: PendingSend[] = [];
-  /** Bytes of `pending`: what the next flush groups into requests. */
+  /** Bytes of live entries in `pending`: what the next flush groups into requests. */
   let pendingBytes = 0;
-  /** Bytes admitted under `bufferMemory` and not yet released: `pending` plus flushes still in flight. */
+  /** Bytes admitted under `bufferMemory` and not yet released: live `pending` plus flushes still in flight. */
   let reservedBytes = 0;
   const bufferWaiters: BufferWaiter[] = [];
   let lingerTimer: ReturnType<typeof setTimeout> | null = null;
-  let flushInProgress: Promise<void> | null = null;
+  let sizeFlushScheduled = false;
+  /**
+   * Prefix length of `pending` that must flush as soon as an in-flight slot opens (set when linger
+   * expiry, `bufferMemory` pressure, or `flush()` ran while all slots were busy). Newer entries
+   * past this prefix still respect `batchSize` and `lingerMs`.
+   */
+  let forcedPendingCount = 0;
+  /** Linger flush chunks currently awaiting their broker response. */
+  let inFlightCount = 0;
+  /** `flush()` callers waiting for any in-flight linger flush to settle. */
+  let progressWaiters: (() => void)[] | null = null;
   /**
    * The open lingerMs 0 batch: calls sent together on a microtask, or on `setImmediate` while a
    * request is in flight. Later calls always join it, so none overtakes an earlier one.
@@ -167,7 +188,7 @@ export function createRecordAccumulator({
    * are released instead of being held by a send nobody is waiting for. The one deadline timer
    * covers it. With `rejectAtDeadline`, the returned promise also rejects then, even while an
    * attempt is in flight. Only a lingerMs 0 send may do that: a linger flush waits for its attempt
-   * to settle so the next flush can't overtake it.
+   * to settle so its in-flight slot and `bufferMemory` stay reserved until the attempt finishes.
    */
   function dispatchUntil(
     call: ProduceCall,
@@ -325,7 +346,7 @@ export function createRecordAccumulator({
         waiter.reject(new KafkaTimeout(`Timeout while waiting for producer bufferMemory (${bufferMemory} bytes)`));
       }, timeout);
       bufferWaiters.push(waiter);
-      void startFlush();
+      drainPending(true);
     });
   }
 
@@ -340,13 +361,13 @@ export function createRecordAccumulator({
     if (lingerTimer != null) return;
     lingerTimer = setTimeout(() => {
       lingerTimer = null;
-      void startFlush();
+      drainPending(true);
     }, lingerMs);
   }
 
   function shouldFlushBySize(): boolean {
-    if (batchSize > 0 && reservedBytes >= batchSize) return true;
-    // Flush as soon as the linger buffer alone holds a full request's worth of bytes, rather
+    if (batchSize > 0 && pendingBytes >= batchSize) return true;
+    // Flush as soon as the linger buffer holds a full request's worth of bytes, rather
     // than letting it grow well past maxRequestSize while waiting out the rest of lingerMs.
     return pendingBytes >= maxRequestSize;
   }
@@ -378,47 +399,204 @@ export function createRecordAccumulator({
     await Promise.all(groupByRequestSettings(entries).map((group) => sendRequest(group, { rejectAtDeadline: false })));
   }
 
-  async function doFlush(): Promise<void> {
-    clearLingerTimer();
-    const entries = pending;
-    pending = [];
-    const flushedBytes = pendingBytes;
-    pendingBytes = 0;
-    if (entries.length === 0) return;
-    try {
-      // Sequential, not Promise.all: chunks can share a topic-partition (two send() calls routed
-      // to the same partition), and sending them concurrently would race their sequence-number
-      // assignment for idempotent/transactional producers and could reorder delivery generally.
-      for (const chunk of chunkByRequestSize(entries)) {
-        await sendGrouped(chunk);
+  function areAllEntriesLive(entries: readonly PendingSend[]): boolean {
+    const now = performance.now();
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index];
+      if (entry && (!entry.inPending || entry.at <= now)) return false;
+    }
+    return true;
+  }
+
+  function expirePendingEntry(entry: PendingSend): void {
+    if (!entry.inPending) return;
+    deliveryDeadlines.untrack(entry);
+    entry.expire(new KafkaDeliveryTimeoutError(deliveryTimeoutMs));
+  }
+
+  function notifyProgressWaiters(): void {
+    const waiters = progressWaiters;
+    if (!waiters) return;
+    progressWaiters = null;
+    for (const resolve of waiters) resolve();
+  }
+
+  function waitForFlushProgress(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      progressWaiters ??= [];
+      progressWaiters.push(resolve);
+    });
+  }
+
+  function onFlushSettled(): void {
+    if (pending.length > 0 && inFlightCount < maxInFlight) {
+      if (forcedPendingCount > 0 || bufferWaiters.length > 0 || shouldFlushBySize()) {
+        drainPending(false);
+      } else if (lingerTimer == null) {
+        scheduleLinger();
       }
-    } finally {
-      releaseReservedBytes(flushedBytes);
+    }
+    notifyProgressWaiters();
+  }
+
+  function startChunkFlush(chunk: readonly PendingSend[], bytes: number): void {
+    // `sendRequest` catches every dispatch rejection and settles each caller's promise, so
+    // `sendGrouped` itself always resolves and this `.finally` cannot produce an unhandled rejection.
+    void sendGrouped(chunk).finally(() => {
+      inFlightCount--;
+      releaseReservedBytes(bytes);
+      onFlushSettled();
+    });
+  }
+
+  /**
+   * Drains ready `maxRequestSize` chunks from `pending` and dispatches them in call order up to
+   * `maxInFlight`. With `force`, marks all currently buffered entries as due (linger expiry,
+   * `bufferMemory` pressure, or explicit `flush()`); otherwise drains only forced entries or
+   * chunks while `shouldFlushBySize()` holds and arms the linger timer for any sub-threshold tail.
+   */
+  function drainPending(force: boolean): void {
+    if (pending.length === 0) {
+      clearLingerTimer();
+      forcedPendingCount = 0;
+      return;
+    }
+
+    if (force) {
+      clearLingerTimer();
+      forcedPendingCount = pending.length;
+    }
+
+    // Fast path: the common single-chunk flush avoids allocating chunk/launch arrays or slicing `pending`.
+    if (
+      inFlightCount < maxInFlight &&
+      pendingBytes <= maxRequestSize &&
+      (forcedPendingCount > 0 || bufferWaiters.length > 0 || shouldFlushBySize()) &&
+      (deliveryTimeoutMs <= 0 || areAllEntriesLive(pending))
+    ) {
+      const chunk = pending;
+      const chunkBytes = pendingBytes;
+      if (deliveryTimeoutMs > 0) {
+        for (let index = 0; index < chunk.length; index++) {
+          const entry = chunk[index];
+          if (entry) entry.inPending = false;
+        }
+      }
+      pending = [];
+      pendingBytes = 0;
+      forcedPendingCount = 0;
+      clearLingerTimer();
+      inFlightCount++;
+      startChunkFlush(chunk, chunkBytes);
+      return;
+    }
+
+    let pendingHead = 0;
+    const toLaunch: { chunk: PendingSend[]; bytes: number }[] = [];
+    const now = deliveryTimeoutMs > 0 ? performance.now() : Number.NEGATIVE_INFINITY;
+
+    function skipDeadPrefix(): void {
+      if (deliveryTimeoutMs <= 0) return;
+      while (pendingHead < pending.length) {
+        const entry = pending[pendingHead];
+        if (!entry || (entry.inPending && entry.at > now)) break;
+        pendingHead++;
+        expirePendingEntry(entry);
+      }
+    }
+
+    while (pendingHead < pending.length && inFlightCount + toLaunch.length < maxInFlight) {
+      skipDeadPrefix();
+      if (pendingHead >= pending.length) break;
+
+      if (pendingHead >= forcedPendingCount && bufferWaiters.length === 0 && !shouldFlushBySize()) {
+        break;
+      }
+
+      const chunk: PendingSend[] = [];
+      let chunkBytes = 0;
+
+      while (pendingHead < pending.length) {
+        const entry = pending[pendingHead];
+        if (!entry) break;
+        if (deliveryTimeoutMs > 0 && (!entry.inPending || entry.at <= now)) {
+          pendingHead++;
+          expirePendingEntry(entry);
+          continue;
+        }
+        if (chunk.length > 0 && chunkBytes + entry.call.bytes > maxRequestSize) {
+          break;
+        }
+        pendingHead++;
+        entry.inPending = false;
+        chunk.push(entry);
+        chunkBytes += entry.call.bytes;
+        pendingBytes -= entry.call.bytes;
+      }
+
+      if (chunk.length > 0) {
+        toLaunch.push({ chunk, bytes: chunkBytes });
+      }
+    }
+
+    skipDeadPrefix();
+
+    if (pendingHead > 0) {
+      forcedPendingCount = Math.max(0, forcedPendingCount - pendingHead);
+      if (pendingHead >= pending.length) {
+        pending = [];
+        pendingBytes = 0;
+      } else {
+        pending = pending.slice(pendingHead);
+      }
+    }
+
+    if (pending.length === 0) {
+      clearLingerTimer();
+      forcedPendingCount = 0;
+    } else if (forcedPendingCount === 0 && !shouldFlushBySize()) {
+      scheduleLinger();
+    }
+
+    if (toLaunch.length > 0) {
+      inFlightCount += toLaunch.length;
+      for (const { chunk, bytes } of toLaunch) {
+        startChunkFlush(chunk, bytes);
+      }
     }
   }
 
-  function startFlush(): Promise<void> {
-    if (!flushInProgress) {
-      flushInProgress = doFlush().finally(() => {
-        flushInProgress = null;
-        if (pending.length === 0) return;
-        if (shouldFlushBySize()) {
-          void startFlush();
-        } else {
-          scheduleLinger();
-        }
-      });
+  function runSizeFlush(): void {
+    sizeFlushScheduled = false;
+    if (pending.length === 0) return;
+    if (shouldFlushBySize()) {
+      drainPending(false);
+    } else if (lingerTimer == null) {
+      scheduleLinger();
     }
+  }
 
-    return flushInProgress;
+  /**
+   * Coalesces synchronous `send()` calls from the same turn into full chunks (up to
+   * `maxRequestSize`) before dispatching, rather than firing a flush on every `batchSize` boundary.
+   */
+  function scheduleSizeFlush(): void {
+    if (sizeFlushScheduled) return;
+    sizeFlushScheduled = true;
+    queueMicrotask(runSizeFlush);
   }
 
   function enqueue(entry: PendingSend): void {
+    if (entry.reason !== undefined) {
+      releaseReservedBytes(entry.call.bytes);
+      return;
+    }
+    entry.inPending = true;
     pending.push(entry);
     pendingBytes += entry.call.bytes;
 
     if (shouldFlushBySize()) {
-      void startFlush();
+      scheduleSizeFlush();
     } else {
       scheduleLinger();
     }
@@ -522,7 +700,16 @@ export function createRecordAccumulator({
     }
 
     return new Promise<RecordMetadata[]>((resolve, reject) => {
-      const entry = new PendingSend(call, deadline, resolve, reject);
+      const entry = new PendingSend(call, deadline, resolve, reject, (error) => {
+        // Release reserved bufferMemory immediately if the call expired before being dispatched.
+        if (entry.inPending) {
+          entry.inPending = false;
+          pendingBytes -= entry.call.bytes;
+          if (pendingBytes < 0) pendingBytes = 0;
+          releaseReservedBytes(entry.call.bytes);
+        }
+        reject(error);
+      });
       if (Number.isFinite(deadline)) deliveryDeadlines.trackDeadline(entry);
       if (canAdmit(call.bytes)) {
         reservedBytes += call.bytes;
@@ -541,10 +728,19 @@ export function createRecordAccumulator({
   }
 
   async function flush(): Promise<void> {
-    // Sends the open batch now, and any opened while waiting, so disconnect() can't close the
-    // connections under a deferred one.
-    while (openBatch || pending.length > 0 || flushInProgress) {
-      await (openBatch ? sendOpenBatch() : startFlush());
+    // Sends the open batch or linger buffer now, and any opened while waiting, so disconnect()
+    // can't close the connections under a deferred or in-flight request.
+    while (openBatch || pending.length > 0 || inFlightCount > 0) {
+      if (openBatch) {
+        await sendOpenBatch();
+      } else {
+        if (pending.length > 0 && inFlightCount < maxInFlight) {
+          drainPending(true);
+        }
+        if (inFlightCount > 0) {
+          await waitForFlushProgress();
+        }
+      }
     }
   }
 

@@ -55,6 +55,6 @@ describe('protocol/requests/fetch/v9/response', () => {
       ],
     });
 
-    await expect(fetchResponseV9().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV9().parse(data)).toBeTruthy();
   });
 });

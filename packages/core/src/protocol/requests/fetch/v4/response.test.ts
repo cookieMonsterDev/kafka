@@ -53,7 +53,7 @@ describe('protocol/requests/fetch/v4/response', () => {
       ],
     });
 
-    await expect(fetchResponseV4().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV4().parse(data)).toBeTruthy();
   });
 
   it('decodes a 0.10 MessageSet payload (magic 1) from a v4 response', async () => {
@@ -71,7 +71,7 @@ describe('protocol/requests/fetch/v4/response', () => {
         headers: {},
       }),
     ]);
-    await expect(fetchResponseV4().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV4().parse(data)).toBeTruthy();
   });
 
   it('decodes only the 0.10 messages from a mixed-format response', async () => {

@@ -58,6 +58,6 @@ describe('protocol/requests/fetch/v11/response', () => {
       nodeEndpoints: [],
     });
 
-    await expect(fetchResponseV11().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV11().parse(data)).toBeTruthy();
   });
 });

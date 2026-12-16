@@ -175,7 +175,10 @@ groups, read [consumer modes](references/modes.md).
 - **MEDIUM — Using a JavaScript-only regex (lookaround, backreferences) with
   `groupProtocol: 'consumer'`.** The broker evaluates it as RE2. Source: core guides/consumer.
 - **MEDIUM — Forgetting `disconnect()` on shutdown.** The member lingers in the group until the
-  session times out, delaying the rebalance for everyone else.
+  session times out, delaying the rebalance for everyone else. Set `leaveGroupTimeout` on
+  `kafka.consumer(...)` when shutdown must fit inside a tight grace period (such as Kubernetes
+  `terminationGracePeriodSeconds`) so a hung coordinator does not block `disconnect()` for the full
+  `requestTimeout`.
 
 ## Completion
 

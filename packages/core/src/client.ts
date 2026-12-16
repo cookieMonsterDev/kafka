@@ -68,6 +68,7 @@ export class Kafka {
   readonly #metrics: MetricsRecorder | null;
   readonly #fileConfig: KafkaFileConfig | null;
   readonly #configSource: KafkaConfigSource;
+  readonly #enforceRequestTimeout: boolean;
 
   /**
    * @param explicit Options passed directly to this call. Anything left unset is filled from a
@@ -106,6 +107,7 @@ export class Kafka {
     } = resolved.config;
     this.#fileConfig = resolved.fileConfig;
     this.#configSource = buildKafkaConfigSource(explicit, resolved.fileConfig, resolved.path);
+    this.#enforceRequestTimeout = enforceRequestTimeout;
     this.#logger = createLogger({ level: logLevel, logCreator });
     this.#clusterRetry = retry;
     this.#metrics = createMetricsRecorder(metrics);
@@ -233,6 +235,7 @@ export class Kafka {
       sessionTimeout,
       rebalanceTimeout,
       heartbeatInterval,
+      leaveGroupTimeout,
       maxBytesPerPartition,
       minBytes,
       maxBytes,
@@ -269,6 +272,7 @@ export class Kafka {
       sessionTimeout,
       rebalanceTimeout,
       heartbeatInterval,
+      leaveGroupTimeout: leaveGroupTimeout ?? (this.#enforceRequestTimeout ? cluster.requestTimeout : undefined),
       maxBytesPerPartition,
       minBytes,
       maxBytes,

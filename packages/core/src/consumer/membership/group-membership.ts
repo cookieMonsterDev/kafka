@@ -28,7 +28,8 @@ export interface GroupMembership {
   join(): Promise<void>;
   /** Sends a heartbeat when one is due, applying any assignment change it returns. */
   heartbeat(): Promise<void>;
-  leave(): Promise<void>;
+  /** Leaves the group. `requestTimeout` bounds the leave request on the coordinator connection. */
+  leave(requestTimeout?: number): Promise<void>;
   /**
    * Forgets the member state the coordinator rejected with `UNKNOWN_MEMBER_ID` or
    * `FENCED_MEMBER_EPOCH`, so the next {@link join} starts over. `forgetMemberId` also drops the

@@ -16,6 +16,11 @@ export interface PushedRequest {
   expectResponse: boolean;
   sendRequest: () => void;
   requestTimeout?: number | null;
+  /**
+   * Exact timeout in ms for this request, overriding `this.requestTimeout` (may be shorter or
+   * longer) and enforced even when `enforceRequestTimeout` is false.
+   */
+  requestTimeoutOverride?: number | null;
 }
 
 export interface RequestQueueOptions {
@@ -110,10 +115,12 @@ export class RequestQueue extends EventEmitter {
     const { correlationId } = pushedRequest.entry;
     const defaultRequestTimeout = this.requestTimeout;
     const customRequestTimeout = pushedRequest.requestTimeout;
+    const override = pushedRequest.requestTimeoutOverride;
 
     // Some protocol requests have custom request timeouts (e.g. JoinGroup, Fetch, etc). The custom
     // timeouts are influenced by user configuration, which can be lower than the default requestTimeout.
-    const requestTimeout = Math.max(defaultRequestTimeout, customRequestTimeout ?? 0);
+    // An explicit `requestTimeoutOverride` replaces that floor so callers can bound a request below it.
+    const requestTimeout = override ?? Math.max(defaultRequestTimeout, customRequestTimeout ?? 0);
 
     const socketRequest = new SocketRequest({
       entry: pushedRequest.entry,
@@ -123,6 +130,7 @@ export class RequestQueue extends EventEmitter {
       instrumentationEmitter: this.instrumentationEmitter,
       logger: this.logger,
       requestTimeout,
+      enforceTimeout: override != null,
       send: () => {
         if (this.inflight.has(correlationId)) {
           throw new KafkaInvariantViolation('Correlation id already exists');
@@ -166,7 +174,9 @@ export class RequestQueue extends EventEmitter {
     socketRequest.send();
 
     if (socketRequest.expectResponse) {
-      if (this.enforceRequestTimeout) this.#armRequestTimeoutTimer(socketRequest.timeoutAt);
+      if (this.enforceRequestTimeout || socketRequest.enforceTimeout) {
+        this.#armRequestTimeoutTimer(socketRequest.timeoutAt);
+      }
     } else {
       this.logger.debug(`Request does not expect a response, resolving immediately`, {
         clientId: this.clientId,
@@ -272,6 +282,7 @@ export class RequestQueue extends EventEmitter {
     const expired: SocketRequest[] = [];
     let nextAt = Number.POSITIVE_INFINITY;
     for (const socketRequest of this.inflight.values()) {
+      if (!this.enforceRequestTimeout && !socketRequest.enforceTimeout) continue;
       const { timeoutAt } = socketRequest;
       if (timeoutAt <= now) {
         expired.push(socketRequest);

@@ -161,6 +161,7 @@ export interface SendOptions<T> {
   request: AnyRequestDefinition;
   response: ConnectionResponseDefinition<T>;
   requestTimeout?: number | null;
+  requestTimeoutOverride?: number | null;
   logResponseError?: boolean;
 }
 
@@ -250,6 +251,8 @@ export class Connection {
       return true;
     },
   };
+
+  #abortPendingConnect: (() => void) | null = null;
 
   #authenticate = sharedPromiseTo(async (): Promise<void> => {
     if (this.sasl && !this.isAuthenticated()) {
@@ -382,14 +385,22 @@ export class Connection {
         for (const timeoutId of timeouts) clearTimeout(timeoutId);
       };
 
-      const fail = (error: KafkaConnectionError): void => {
+      const fail = (error: Error): void => {
         if (settled) return;
         settled = true;
+        if (this.#abortPendingConnect === onDisconnect) this.#abortPendingConnect = null;
         abort.abort();
         clearSetupTimeout();
         this.#clearIdleTimer();
         reject(error);
       };
+
+      const onDisconnect = (): void => {
+        fail(
+          new KafkaConnectionClosedError('Connection closed while connecting', { host: this.host, port: this.port }),
+        );
+      };
+      this.#abortPendingConnect = onDisconnect;
 
       const succeed = (socket: Socket): void => {
         if (settled) {
@@ -397,6 +408,7 @@ export class Connection {
           return;
         }
         settled = true;
+        if (this.#abortPendingConnect === onDisconnect) this.#abortPendingConnect = null;
         abort.abort();
         clearSetupTimeout();
         this.#socket = socket;
@@ -435,8 +447,8 @@ export class Connection {
 
           this.#logError(error.message);
           this.#rejectRequests(error);
-          await this.disconnect();
           fail(error);
+          await this.disconnect();
         })();
       };
 
@@ -539,6 +551,7 @@ export class Connection {
   }
 
   async disconnect(): Promise<boolean> {
+    this.#abortPendingConnect?.();
     this.#clearIdleTimer();
     this.#authenticatedAt = null;
     this.#connectionStatus = CONNECTION_STATUS.DISCONNECTING;
@@ -678,7 +691,13 @@ export class Connection {
   }
 
   #queueRequest<T>(
-    { request, response, requestTimeout = null, logResponseError = true }: SendOptions<T>,
+    {
+      request,
+      response,
+      requestTimeout = null,
+      requestTimeoutOverride = null,
+      logResponseError = true,
+    }: SendOptions<T>,
     correlationId: number,
     requestPayload: Encoder,
   ): Promise<T | undefined> {
@@ -724,6 +743,7 @@ export class Connection {
           entry,
           expectResponse,
           requestTimeout,
+          requestTimeoutOverride,
           sendRequest: () => {
             this.#touchActivity();
             // A stream may keep reading a chunk until its write callback runs, so pool the

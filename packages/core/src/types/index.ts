@@ -373,6 +373,16 @@ export interface ConsumerConfig {
    */
   heartbeatInterval?: number;
   /**
+   * Maximum time in milliseconds `disconnect()` / `stop()` waits to leave the consumer group
+   * (`LeaveGroup` under the classic protocol, or a leave `ConsumerGroupHeartbeat` under the
+   * consumer protocol) and close open fetch sessions. Defaults to `KafkaConfig.requestTimeout`
+   * (30_000 ms) when `enforceRequestTimeout` is `true`, or unbounded when `enforceRequestTimeout`
+   * is `false` unless set explicitly. Classic static members (`groupInstanceId`) skip `LeaveGroup`.
+   * On timeout, a warning is logged and shutdown continues to close broker connections; the group
+   * coordinator removes the member once its session timeout expires.
+   */
+  leaveGroupTimeout?: number;
+  /**
    * Cap on bytes returned for a single partition in a Fetch.
    * @see https://kafka.apache.org/44/configuration/consumer-configs/#max.partition.fetch.bytes
    */

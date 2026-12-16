@@ -737,5 +737,25 @@ describe('broker/Broker', () => {
         );
       });
     });
+
+    it('forwards sendOptions.requestTimeout as requestTimeoutOverride to the connection pool', async () => {
+      const pool = createFakeConnectionPool();
+      const broker = await connectedBroker(pool);
+      pool.send.mockImplementationOnce(parsedBy({ throttleTime: 0, errorCode: 0, members: [] }));
+
+      await broker.send(LeaveGroupMembers, { groupId: 'g', members: [{ memberId: 'm-1' }] }, { requestTimeout: 1_500 });
+
+      expect(pool.send).toHaveBeenLastCalledWith(expect.objectContaining({ requestTimeoutOverride: 1_500 }));
+    });
+
+    it('forwards sendOptions.requestTimeout through lazy request families', async () => {
+      const pool = createFakeConnectionPool();
+      const broker = await connectedBroker(pool);
+      pool.send.mockImplementationOnce(parsedBy({ throttleTime: 0, errorCode: 0, groups: [] }));
+
+      await broker.send(ListGroups, {}, { requestTimeout: 2_000 });
+
+      expect(pool.send).toHaveBeenLastCalledWith(expect.objectContaining({ requestTimeoutOverride: 2_000 }));
+    });
   });
 });

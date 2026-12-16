@@ -17,6 +17,8 @@ type RequestState = 'pending' | 'sent' | 'completed' | 'rejected';
 
 export interface SocketRequestOptions {
   requestTimeout: number;
+  /** Enforce `requestTimeout` even when the owning queue has `enforceRequestTimeout: false`. */
+  enforceTimeout?: boolean;
   broker: string;
   clientId: string;
   entry: RequestEntry;
@@ -35,6 +37,7 @@ export interface SocketRequestOptions {
 export class SocketRequest {
   readonly createdAt = Date.now();
   readonly requestTimeout: number;
+  readonly enforceTimeout: boolean;
   readonly broker: string;
   readonly clientId: string;
   readonly entry: RequestEntry;
@@ -56,6 +59,7 @@ export class SocketRequest {
 
   constructor(options: SocketRequestOptions) {
     this.requestTimeout = options.requestTimeout;
+    this.enforceTimeout = options.enforceTimeout ?? false;
     this.broker = options.broker;
     this.clientId = options.clientId;
     this.entry = options.entry;

@@ -217,4 +217,25 @@ describe('network/ConnectionPool', () => {
     await expect(third).resolves.toEqual(expect.objectContaining({ message: 'boom' }));
     expect(connectSpy.mock.calls[2]?.[0]).toBe(200);
   });
+
+  it('aborts pending reconnect backoff when destroy() is called so a socket is not opened after disconnect', async () => {
+    vi.useFakeTimers();
+    const pool = createPool(1, {
+      reconnectBackoffMs: 500,
+      reconnectBackoffMaxMs: 1_000,
+      connectionTimeout: 50,
+    });
+    const connectSpy = vi
+      .spyOn(pool.pool[0]!, 'connect')
+      .mockRejectedValueOnce(new Error('initial failure'))
+      .mockResolvedValue(true);
+
+    await expect(pool.getConnection(0)).rejects.toThrow('initial failure');
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+
+    const retry = pool.getConnection(0);
+    await Promise.all([pool.destroy(), expect(retry).rejects.toThrow('Connection closed during reconnect backoff')]);
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

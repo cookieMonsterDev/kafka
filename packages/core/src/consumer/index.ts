@@ -115,6 +115,7 @@ export interface ConsumerOptions {
   sessionTimeout?: number;
   rebalanceTimeout?: number;
   heartbeatInterval?: number;
+  leaveGroupTimeout?: number;
   maxBytesPerPartition?: number;
   minBytes?: number;
   maxBytes?: number;
@@ -241,6 +242,7 @@ export function createConsumer({
   sessionTimeout = 30_000,
   rebalanceTimeout = 60_000,
   heartbeatInterval = 3_000,
+  leaveGroupTimeout,
   maxBytesPerPartition = 1_048_576,
   minBytes = 1,
   maxBytes = 10_485_760,
@@ -287,6 +289,10 @@ export function createConsumer({
     throw new KafkaNonRetriableError(
       `Consumer heartbeatInterval (${heartbeatInterval}) must be lower than sessionTimeout (${sessionTimeout}). It is recommended to set heartbeatInterval to approximately a third of the sessionTimeout.`,
     );
+  }
+
+  if (leaveGroupTimeout !== undefined && (!Number.isFinite(leaveGroupTimeout) || leaveGroupTimeout <= 0)) {
+    throw new KafkaNonRetriableError('Consumer leaveGroupTimeout must be a positive finite number.');
   }
 
   const connect = async ({ signal }: ConnectOptions = {}): Promise<void> => {
@@ -600,6 +606,7 @@ export function createConsumer({
               sessionTimeout,
               rebalanceTimeout,
               heartbeatInterval,
+              leaveGroupTimeout,
               maxBytesPerPartition,
               minBytes,
               maxBytes,
@@ -633,6 +640,7 @@ export function createConsumer({
               sessionTimeout,
               rebalanceTimeout,
               heartbeatInterval,
+              leaveGroupTimeout,
               maxBytesPerPartition,
               minBytes,
               maxBytes,

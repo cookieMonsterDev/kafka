@@ -70,10 +70,13 @@ export class ClassicMembership implements GroupMembership {
     this.#updateNextHeartbeatAt();
   }
 
-  async leave(): Promise<void> {
+  async leave(requestTimeout?: number): Promise<void> {
     const { groupId } = this.#host;
     const { memberId, coordinator } = this;
     if (!memberId || !coordinator || !groupId) return;
+
+    this.memberId = null;
+    this.#updateNextHeartbeatAt();
 
     // Static members (KIP-345) skip LeaveGroup on disconnect so a restart within sessionTimeout
     // keeps their assignment without triggering a rebalance (matching Java's AbstractCoordinator).
@@ -83,11 +86,14 @@ export class ClassicMembership implements GroupMembership {
         memberId,
         groupInstanceId: this.#options.groupInstanceId,
       });
-    } else {
-      await coordinator.send(LeaveGroup, { groupId, memberId, groupInstanceId: null });
+      return;
     }
-    this.memberId = null;
-    this.#updateNextHeartbeatAt();
+
+    await coordinator.send(
+      LeaveGroup,
+      { groupId, memberId, groupInstanceId: null },
+      requestTimeout != null ? { requestTimeout } : undefined,
+    );
   }
 
   resetRejectedMember({ forgetMemberId }: { forgetMemberId: boolean }): void {

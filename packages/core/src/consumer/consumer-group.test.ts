@@ -1,10 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
+import net from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Broker } from '../broker/index';
 import type { Cluster } from '../cluster/index';
-import { KafkaError, KafkaOffsetOutOfRange } from '../errors';
+import { KafkaError, KafkaOffsetOutOfRange, KafkaRequestTimeoutError } from '../errors';
 import { InstrumentationEventEmitter } from '../instrumentation/emitter';
 import { createLogger, LOG_LEVELS } from '../loggers/index';
+import { ConnectionPool } from '../network/connection-pool';
+import { createDefaultSocketFactory } from '../network/socket-factory';
 import { createErrorFromCode, ERROR_CODES } from '../protocol/error-codes';
 import { ISOLATION_LEVEL } from '../protocol/enums/isolation-level';
+import { API_KEYS } from '../protocol/requests/api-keys';
+import { ConsumerGroupHeartbeat } from '../protocol/requests/consumer-group-heartbeat/index';
+import { Fetch } from '../protocol/requests/fetch/index';
+import { LeaveGroup } from '../protocol/requests/leave-group/index';
 import { MemberAssignment } from './assigner-protocol';
 import type { Batch } from './batch';
 import { ConsumerGroup, nextAdaptiveMaxBytes, type ConsumerGroupOptions } from './consumer-group';
@@ -3000,6 +3008,601 @@ describe('consumer/consumer-group', () => {
       await consumerGroup.commitOffsets();
 
       expect(offsetCommit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('leaveGroupTimeout', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function createSpyLogger(): {
+      logger: ReturnType<typeof createLogger>;
+      warnings: { message: string; extra?: Record<string, unknown> }[];
+    } {
+      const warnings: { message: string; extra?: Record<string, unknown> }[] = [];
+      const logger = createLogger({
+        level: LOG_LEVELS.WARN,
+        logCreator: () => (entry) => {
+          if (entry.level === LOG_LEVELS.WARN) {
+            const { message, ...extra } = entry.log;
+            warnings.push({ message, extra });
+          }
+        },
+      });
+      return { logger, warnings };
+    }
+
+    function createClassicJoinedGroup({
+      leaveGroup,
+      brokerFetch,
+      leaveGroupTimeout,
+      logger = silentLogger,
+    }: {
+      leaveGroup: ReturnType<typeof vi.fn>;
+      brokerFetch?: ReturnType<typeof vi.fn>;
+      leaveGroupTimeout?: number;
+      logger?: ReturnType<typeof createLogger>;
+    }) {
+      const coordinator = withSend({
+        joinGroup: vi.fn(async () => ({
+          generationId: 1,
+          leaderId: 'other-member',
+          memberId: 'member-1',
+          members: [],
+          groupProtocol: 'eager',
+        })),
+        syncGroup: vi.fn(async () => ({
+          memberAssignment: MemberAssignment.encode({ version: 0, assignment: { topic1: [0] } }),
+        })),
+        offsetFetch: vi.fn(async () => ({
+          groups: [{ groupId: 'group', topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 0n }] }] }],
+        })),
+        isConnected: () => true,
+        leaveGroup,
+      });
+      const fetchStub =
+        brokerFetch ??
+        vi
+          .fn()
+          .mockResolvedValueOnce({ responses: [], sessionId: 42 })
+          .mockResolvedValueOnce({ responses: [], sessionId: 42 });
+      const consumerGroup = createGroup({
+        logger,
+        leaveGroupTimeout,
+        cluster: withSend({
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1 }]),
+          findTopicId: vi.fn(() => undefined),
+          findBroker: vi.fn(async () => withSend({ fetch: fetchStub })),
+          refreshMetadataIfNecessary: vi.fn(async () => undefined),
+          fetchTopicsOffset: vi.fn(async () => [{ topic: 'topic1', partitions: [{ partition: 0, offset: 0n }] }]),
+          defaultOffset: vi.fn(() => 0n),
+          ...committedOffsetCalls(),
+        }) as unknown as Cluster,
+        assigners: [
+          {
+            name: 'eager',
+            version: 0,
+            protocolType: 'eager',
+            assign: vi.fn(async () => []),
+            protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+          },
+        ],
+      });
+      return { consumerGroup, coordinator, brokerFetch: fetchStub };
+    }
+
+    it('bounds a hanging classic LeaveGroup, logs a warning, resets state, closes fetch sessions, and ignores late rejection', async () => {
+      vi.useFakeTimers();
+      let rejectLeave!: (error: Error) => void;
+      const leaveGroup = vi.fn(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectLeave = reject;
+          }),
+      );
+      const { logger, warnings } = createSpyLogger();
+      const { consumerGroup, brokerFetch } = createClassicJoinedGroup({
+        leaveGroup,
+        leaveGroupTimeout: 250,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+      await consumerGroup.fetch('1');
+
+      const leaving = consumerGroup.leave();
+      let done = false;
+      void leaving.then(() => {
+        done = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(249);
+      expect(done).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await leaving;
+      expect(done).toBe(true);
+
+      expect(consumerGroup.memberId).toBeNull();
+      expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        message: expect.stringContaining('Timed out waiting to leave consumer group'),
+        extra: expect.objectContaining({ groupId: 'group', memberId: 'member-1', leaveGroupTimeout: 250 }),
+      });
+      expect(brokerFetch).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ sessionId: 42, sessionEpoch: -1, topics: [], forgottenTopics: [] }),
+      );
+
+      // A late rejection of the abandoned LeaveGroup request must not produce an unhandled rejection.
+      vi.useRealTimers();
+      rejectLeave(new Error('socket closed later'));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+
+    it('treats KafkaRequestTimeoutError from LeaveGroup as a timeout, logs a warning, and closes fetch sessions', async () => {
+      const leaveGroup = vi.fn(async () => {
+        throw new KafkaRequestTimeoutError('Request LeaveGroup timed out', {
+          broker: 'localhost:9092',
+          correlationId: 1,
+          createdAt: Date.now(),
+        });
+      });
+      const { logger, warnings } = createSpyLogger();
+      const { consumerGroup, brokerFetch } = createClassicJoinedGroup({
+        leaveGroup,
+        leaveGroupTimeout: 500,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+      await consumerGroup.fetch('1');
+      await expect(consumerGroup.leave()).resolves.toBeUndefined();
+
+      expect(consumerGroup.memberId).toBeNull();
+      expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.extra).toMatchObject({ groupId: 'group', memberId: 'member-1', leaveGroupTimeout: 500 });
+      expect(brokerFetch).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ sessionId: 42, sessionEpoch: -1, topics: [], forgottenTopics: [] }),
+      );
+    });
+
+    it('passes leaveGroupTimeout to coordinator.send and clears the timer when LeaveGroup succeeds promptly', async () => {
+      vi.useFakeTimers();
+      const leaveGroup = vi.fn(async () => undefined);
+      const { logger, warnings } = createSpyLogger();
+      const { consumerGroup, coordinator } = createClassicJoinedGroup({
+        leaveGroup,
+        leaveGroupTimeout: 500,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+      await consumerGroup.leave();
+
+      expect(coordinator.send).toHaveBeenLastCalledWith(
+        LeaveGroup,
+        { groupId: 'group', memberId: 'member-1', groupInstanceId: null },
+        { requestTimeout: 500 },
+      );
+      expect(warnings).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('still closes fetch sessions and propagates non-timeout LeaveGroup errors', async () => {
+      const leaveGroup = vi.fn(async () => {
+        throw new KafkaError('coordinator unavailable');
+      });
+      const { logger, warnings } = createSpyLogger();
+      const { consumerGroup, brokerFetch } = createClassicJoinedGroup({
+        leaveGroup,
+        leaveGroupTimeout: 500,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+      await consumerGroup.fetch('1');
+      await expect(consumerGroup.leave()).rejects.toThrow('coordinator unavailable');
+
+      expect(consumerGroup.memberId).toBeNull();
+      expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+      expect(warnings).toHaveLength(0);
+      expect(brokerFetch).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ sessionId: 42, sessionEpoch: -1, topics: [], forgottenTopics: [] }),
+      );
+    });
+
+    it('bounds a hanging fetch-session close in parallel with LeaveGroup so leave() finishes within one leaveGroupTimeout', async () => {
+      vi.useFakeTimers();
+      const leaveGroup = vi.fn(() => new Promise<void>(() => undefined));
+      const brokerFetch = vi
+        .fn()
+        .mockResolvedValueOnce({ responses: [], sessionId: 42 })
+        .mockImplementationOnce(() => new Promise(() => undefined));
+      const { logger, warnings } = createSpyLogger();
+      const broker = withSend({ fetch: brokerFetch });
+      const coordinator = withSend({
+        joinGroup: vi.fn(async () => ({
+          generationId: 1,
+          leaderId: 'other-member',
+          memberId: 'member-1',
+          members: [],
+          groupProtocol: 'eager',
+        })),
+        syncGroup: vi.fn(async () => ({
+          memberAssignment: MemberAssignment.encode({ version: 0, assignment: { topic1: [0] } }),
+        })),
+        offsetFetch: vi.fn(async () => ({
+          groups: [{ groupId: 'group', topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 0n }] }] }],
+        })),
+        isConnected: () => true,
+        leaveGroup,
+      });
+      const consumerGroup = createGroup({
+        logger,
+        leaveGroupTimeout: 250,
+        cluster: withSend({
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          ...topicPartitionMetadataCalls([{ partitionId: 0, leader: 1 }]),
+          findTopicId: vi.fn(() => undefined),
+          findBroker: vi.fn(async () => broker),
+          refreshMetadataIfNecessary: vi.fn(async () => undefined),
+          fetchTopicsOffset: vi.fn(async () => [{ topic: 'topic1', partitions: [{ partition: 0, offset: 0n }] }]),
+          defaultOffset: vi.fn(() => 0n),
+          ...committedOffsetCalls(),
+        }) as unknown as Cluster,
+        assigners: [
+          {
+            name: 'eager',
+            version: 0,
+            protocolType: 'eager',
+            assign: vi.fn(async () => []),
+            protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+          },
+        ],
+      });
+
+      await consumerGroup.joinAndSync();
+      await consumerGroup.fetch('1');
+
+      const leaving = consumerGroup.leave();
+      let done = false;
+      void leaving.then(() => {
+        done = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(249);
+      expect(done).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await leaving;
+      expect(done).toBe(true);
+      expect(warnings).toHaveLength(1);
+      expect(broker.send).toHaveBeenLastCalledWith(
+        Fetch,
+        expect.objectContaining({ sessionId: 42, sessionEpoch: -1 }),
+        { requestTimeout: 250 },
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('leaves behavior unchanged when leaveGroupTimeout is undefined', async () => {
+      vi.useFakeTimers();
+      const leaveGroup = vi.fn(async () => undefined);
+      const { logger, warnings } = createSpyLogger();
+      const { consumerGroup, coordinator } = createClassicJoinedGroup({
+        leaveGroup,
+        leaveGroupTimeout: undefined,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+      await consumerGroup.leave();
+
+      expect(coordinator.send).toHaveBeenLastCalledWith(
+        LeaveGroup,
+        { groupId: 'group', memberId: 'member-1', groupInstanceId: null },
+        undefined,
+      );
+      expect(warnings).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does not warn or leak timers for classic static members or assign mode when leaveGroupTimeout is set', async () => {
+      vi.useFakeTimers();
+      const leaveGroup = vi.fn(async () => undefined);
+      const { logger, warnings } = createSpyLogger();
+      const coordinator = withSend({
+        joinGroup: vi.fn(async () => ({
+          generationId: 1,
+          leaderId: 'other-member',
+          memberId: 'static-member-1',
+          members: [],
+          groupProtocol: 'eager',
+        })),
+        syncGroup: vi.fn(async () => ({
+          memberAssignment: MemberAssignment.encode({ version: 0, assignment: { topic1: [0] } }),
+        })),
+        leaveGroup,
+      });
+      const staticGroup = createGroup({
+        logger,
+        groupInstanceId: 'worker-1',
+        leaveGroupTimeout: 200,
+        cluster: withSend({
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+          ...committedOffsetCalls(),
+        }) as unknown as Cluster,
+        assigners: [
+          {
+            name: 'eager',
+            version: 0,
+            protocolType: 'eager',
+            assign: vi.fn(async () => []),
+            protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+          },
+        ],
+      });
+
+      await staticGroup.joinAndSync();
+      await staticGroup.leave();
+      expect(leaveGroup).not.toHaveBeenCalled();
+      expect(staticGroup.memberId).toBeNull();
+      expect(warnings).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+
+      const assignGroup = createGroup({
+        logger,
+        leaveGroupTimeout: 200,
+        assignedPartitions: [{ topic: 'topic1', partitions: [0] }],
+        cluster: withSend({
+          refreshMetadata: vi.fn(async () => undefined),
+          findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+        }) as unknown as Cluster,
+      });
+      await assignGroup.joinAndSync();
+      await assignGroup.leave();
+      expect(warnings).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('clamps leaveGroupTimeout above INT_32_MAX_VALUE without firing immediately', async () => {
+      vi.useFakeTimers();
+      let resolveLeave!: () => void;
+      const leaveGroup = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveLeave = resolve;
+          }),
+      );
+      const { logger, warnings } = createSpyLogger();
+      const { consumerGroup } = createClassicJoinedGroup({
+        leaveGroup,
+        leaveGroupTimeout: 3_000_000_000,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+      const leaving = consumerGroup.leave();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(warnings).toHaveLength(0);
+
+      resolveLeave();
+      await leaving;
+      expect(warnings).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('passes leaveGroupTimeout to ConsumerGroupHeartbeat on leave, handles KafkaRequestTimeoutError, and resets state on error', async () => {
+      const coordinator = withSend({
+        consumerGroupHeartbeat: vi
+          .fn()
+          .mockResolvedValueOnce({
+            memberId: 'dynamic-member',
+            memberEpoch: 1,
+            heartbeatIntervalMs: 5_000,
+            assignment: null,
+          })
+          .mockRejectedValueOnce(
+            new KafkaRequestTimeoutError('Request ConsumerGroupHeartbeat timed out', {
+              broker: 'localhost:9092',
+              correlationId: 2,
+              createdAt: Date.now(),
+            }),
+          ),
+      });
+      const { logger, warnings } = createSpyLogger();
+      const cluster = withSend({
+        findGroupCoordinator: vi.fn(async () => coordinator),
+        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+        ...committedOffsetCalls(),
+        refreshMetadata: vi.fn(async () => undefined),
+        refreshStaleMetadata: vi.fn(async () => undefined),
+      }) as unknown as Cluster;
+      const consumerGroup = createGroup({
+        cluster,
+        groupProtocol: 'consumer',
+        leaveGroupTimeout: 300,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+      await expect(consumerGroup.leave()).resolves.toBeUndefined();
+
+      expect(coordinator.send).toHaveBeenLastCalledWith(
+        ConsumerGroupHeartbeat,
+        { groupId: 'group', memberId: 'dynamic-member', memberEpoch: -1, instanceId: null },
+        { requestTimeout: 300 },
+      );
+      expect(consumerGroup.generationId).toBe(0);
+      expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+      expect(warnings).toHaveLength(1);
+
+      // Non-timeout leave error still resets local membership state.
+      const failingCoordinator = withSend({
+        consumerGroupHeartbeat: vi
+          .fn()
+          .mockResolvedValueOnce({
+            memberId: 'dynamic-member-2',
+            memberEpoch: 1,
+            heartbeatIntervalMs: 5_000,
+            assignment: null,
+          })
+          .mockRejectedValueOnce(new KafkaError('coordinator unavailable')),
+      });
+      const failingGroup = createGroup({
+        cluster: withSend({
+          findGroupCoordinator: vi.fn(async () => failingCoordinator),
+          findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+          ...committedOffsetCalls(),
+          refreshMetadata: vi.fn(async () => undefined),
+          refreshStaleMetadata: vi.fn(async () => undefined),
+        }) as unknown as Cluster,
+        groupProtocol: 'consumer',
+        leaveGroupTimeout: 300,
+        logger,
+      });
+
+      await failingGroup.joinAndSync();
+      await expect(failingGroup.leave()).rejects.toThrow('coordinator unavailable');
+      expect(failingGroup.generationId).toBe(0);
+      expect(failingGroup.nextHeartbeatAt).toBe(Infinity);
+    });
+
+    it('bounds a hanging KIP-848 consumer-protocol leave heartbeat and closes fetch sessions', async () => {
+      vi.useFakeTimers();
+      const consumerGroupHeartbeat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          memberId: 'dynamic-member',
+          memberEpoch: 1,
+          heartbeatIntervalMs: 5_000,
+          assignment: null,
+        })
+        .mockImplementationOnce(() => new Promise(() => undefined));
+      const { logger, warnings } = createSpyLogger();
+      const cluster = withSend({
+        findGroupCoordinator: vi.fn(async () => withSend({ consumerGroupHeartbeat })),
+        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+        ...committedOffsetCalls(),
+        refreshMetadata: vi.fn(async () => undefined),
+        refreshStaleMetadata: vi.fn(async () => undefined),
+      }) as unknown as Cluster;
+      const consumerGroup = createGroup({
+        cluster,
+        groupProtocol: 'consumer',
+        leaveGroupTimeout: 200,
+        logger,
+      });
+
+      await consumerGroup.joinAndSync();
+
+      const leaving = consumerGroup.leave();
+      await vi.advanceTimersByTimeAsync(200);
+      await leaving;
+
+      expect(consumerGroup.nextHeartbeatAt).toBe(Infinity);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.extra).toMatchObject({
+        groupId: 'group',
+        memberId: 'dynamic-member',
+        leaveGroupTimeout: 200,
+      });
+    });
+
+    it('unblocks Broker.disconnect() promptly when a real coordinator socket hangs on LeaveGroup', async () => {
+      let receivedBytes = 0;
+      const sockets = new Set<net.Socket>();
+      const server = net.createServer((socket) => {
+        sockets.add(socket);
+        socket.on('data', (chunk) => {
+          receivedBytes += chunk.length;
+        });
+        socket.on('close', () => sockets.delete(socket));
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as net.AddressInfo;
+
+      const { logger, warnings } = createSpyLogger();
+      const connectionPool = new ConnectionPool({
+        host: '127.0.0.1',
+        port,
+        logger: silentLogger,
+        socketFactory: createDefaultSocketFactory(),
+        connectionTimeout: 1_000,
+        requestTimeout: 30_000,
+        enforceRequestTimeout: true,
+      });
+      const broker = new Broker({
+        connectionPool,
+        logger: silentLogger,
+        versions: { [API_KEYS.LeaveGroup]: { minVersion: 0, maxVersion: 0 } },
+      });
+
+      try {
+        await broker.connect();
+        const realSend = broker.send.bind(broker);
+        vi.spyOn(broker, 'send').mockImplementation((family, options, sendOptions) => {
+          if (family.apiKey === API_KEYS.JoinGroup) {
+            return Promise.resolve({
+              generationId: 1,
+              leaderId: 'other-member',
+              memberId: 'member-1',
+              members: [],
+              groupProtocol: 'eager',
+            } as never);
+          }
+          if (family.apiKey === API_KEYS.SyncGroup) {
+            return Promise.resolve({
+              memberAssignment: MemberAssignment.encode({ version: 0, assignment: { topic1: [0] } }),
+            } as never);
+          }
+          return realSend(family, options, sendOptions);
+        });
+
+        const consumerGroup = createGroup({
+          logger,
+          leaveGroupTimeout: 50,
+          cluster: withSend({
+            findGroupCoordinator: vi.fn(async () => broker),
+            findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }]),
+            ...committedOffsetCalls(),
+          }) as unknown as Cluster,
+          assigners: [
+            {
+              name: 'eager',
+              version: 0,
+              protocolType: 'eager',
+              assign: vi.fn(async () => []),
+              protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+            },
+          ],
+        });
+
+        await consumerGroup.joinAndSync();
+
+        const startedAt = performance.now();
+        await consumerGroup.leave();
+        await broker.disconnect();
+        const elapsedMs = performance.now() - startedAt;
+
+        await vi.waitFor(() => {
+          expect(receivedBytes).toBeGreaterThan(0);
+        });
+        expect(elapsedMs).toBeLessThan(2_000);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]?.extra).toMatchObject({ groupId: 'group', memberId: 'member-1', leaveGroupTimeout: 50 });
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
   });
 });

@@ -46,6 +46,28 @@ describe('consumer', () => {
     ).not.toThrow();
   });
 
+  it('rejects non-positive or non-finite leaveGroupTimeout', () => {
+    for (const leaveGroupTimeout of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        createConsumer({
+          cluster: fakeCluster(),
+          logger: silentLogger,
+          groupId: 'test-group-id',
+          leaveGroupTimeout,
+        }),
+      ).toThrow(KafkaNonRetriableError);
+    }
+
+    expect(() =>
+      createConsumer({
+        cluster: fakeCluster(),
+        logger: silentLogger,
+        groupId: 'test-group-id',
+        leaveGroupTimeout: 1_000,
+      }),
+    ).not.toThrow();
+  });
+
   it('does not require groupId at construction (assign() mode may omit it)', () => {
     expect(() =>
       createConsumer({

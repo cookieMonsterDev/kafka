@@ -113,27 +113,33 @@ export class ConsumerProtocolMembership implements GroupMembership {
     await this.#sendHeartbeat();
   }
 
-  async leave(): Promise<void> {
+  async leave(requestTimeout?: number): Promise<void> {
     this.#advanceGeneration();
     const { groupId } = this.#host;
     const { coordinator, memberId } = this;
     if (!memberId || !coordinator || !groupId) return;
 
-    if (this.#member.isJoined) {
-      const { groupInstanceId } = this.#options;
-      await coordinator.send(ConsumerGroupHeartbeat, {
-        groupId,
-        memberId,
-        // Static members leave with epoch -2 (temporary leave, KIP-848) so their assignment
-        // stays reserved until the session timeout rather than rebalancing immediately.
-        memberEpoch: groupInstanceId ? CONSUMER_GROUP_STATIC_LEAVE_EPOCH : CONSUMER_GROUP_LEAVE_EPOCH,
-        instanceId: groupInstanceId || null,
-      });
-    }
+    const wasJoined = this.#member.isJoined;
     this.#member.reset();
     this.#ownedTopicPartitions = [];
     this.#hasUnreportedPartitions = false;
     this.nextHeartbeatAt = Infinity;
+
+    if (wasJoined) {
+      const { groupInstanceId } = this.#options;
+      await coordinator.send(
+        ConsumerGroupHeartbeat,
+        {
+          groupId,
+          memberId,
+          // Static members leave with epoch -2 (temporary leave, KIP-848) so their assignment
+          // stays reserved until the session timeout rather than rebalancing immediately.
+          memberEpoch: groupInstanceId ? CONSUMER_GROUP_STATIC_LEAVE_EPOCH : CONSUMER_GROUP_LEAVE_EPOCH,
+          instanceId: groupInstanceId || null,
+        },
+        requestTimeout != null ? { requestTimeout } : undefined,
+      );
+    }
   }
 
   resetRejectedMember({ forgetMemberId }: { forgetMemberId: boolean }): void {

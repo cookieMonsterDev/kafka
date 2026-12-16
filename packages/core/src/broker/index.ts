@@ -40,6 +40,14 @@ function isApiVersionsNegotiationFallback(error: unknown): boolean {
   return error instanceof RangeError || error instanceof KafkaInvalidVarIntError;
 }
 
+export interface BrokerSendOptions {
+  /**
+   * Exact timeout in ms for this single request, overriding the connection's `requestTimeout`
+   * (may be shorter or longer) and enforced even when `enforceRequestTimeout` is false.
+   */
+  requestTimeout?: number;
+}
+
 export interface BrokerOptions {
   connectionPool: ConnectionPool;
   logger: Logger;
@@ -259,19 +267,20 @@ export class Broker {
   send<Options, Response>(
     family: RequestFamily<Options, Response> | LazyRequestFamily<Options, Response>,
     options: NoInfer<Options>,
+    sendOptions?: BrokerSendOptions,
   ): Promise<Response> {
     if ('load' in family) {
-      return family.load().then((loaded) => this.send(loaded, options));
+      return family.load().then((loaded) => this.send(loaded, options, sendOptions));
     }
 
     try {
-      const response = this.#sendOnce(family, options);
+      const response = this.#sendOnce(family, options, sendOptions);
       if (family.retryOptions === undefined) return response;
 
       return response.catch((error: unknown) => {
         const retryOptions = family.retryOptions?.(error, options);
         if (retryOptions === undefined) throw error;
-        return this.#sendOnce(family, retryOptions);
+        return this.#sendOnce(family, retryOptions, sendOptions);
       });
     } catch (e) {
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- forward the failure as-is
@@ -279,7 +288,11 @@ export class Broker {
     }
   }
 
-  #sendOnce<Options, Response>(family: RequestFamily<Options, Response>, callerOptions: Options): Promise<Response> {
+  #sendOnce<Options, Response>(
+    family: RequestFamily<Options, Response>,
+    callerOptions: Options,
+    sendOptions?: BrokerSendOptions,
+  ): Promise<Response> {
     const options = family.prepareOptions === undefined ? callerOptions : family.prepareOptions(callerOptions);
     let protocol = this.lookupRequest(family)(options);
 
@@ -295,15 +308,19 @@ export class Broker {
 
     if (family.parseResponse !== undefined) protocol = withParseResponse(protocol, family, options);
 
-    const response = this.#sendRequest<Response>(protocol);
+    const response = this.#sendRequest<Response>(protocol, sendOptions);
     // Only a request that may expect no response (Produce, with `acks: 0`) resolves without one; its
     // family's response type includes `undefined`. Every other response is checked here once.
     if (protocol.request.expectResponse !== undefined) return response as Promise<Response>;
     return response.then(requireResponse);
   }
 
-  #sendRequest<T>(protocolResult: ProtocolResult): Promise<T | undefined> {
-    return this.connectionPool.send<T>(asTypedSend<T>(protocolResult)).catch(async (e: unknown) => {
+  #sendRequest<T>(protocolResult: ProtocolResult, sendOptions?: BrokerSendOptions): Promise<T | undefined> {
+    const typed = asTypedSend<T>(protocolResult);
+    if (sendOptions?.requestTimeout != null) {
+      typed.requestTimeoutOverride = sendOptions.requestTimeout;
+    }
+    return this.connectionPool.send<T>(typed).catch(async (e: unknown) => {
       if (e instanceof KafkaConnectionClosedError) {
         await this.disconnect();
       }

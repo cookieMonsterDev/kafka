@@ -84,6 +84,16 @@ Dynamic members (without `groupInstanceId`) continue to leave the group
 immediately on `disconnect()`. To remove a static member permanently before its
 session timeout, call `admin.removeMembersFromConsumerGroup`.
 
+Set `leaveGroupTimeout` (ms; defaults to `requestTimeout` when
+`enforceRequestTimeout` is `true`, or unbounded when `enforceRequestTimeout` is
+`false` unless set explicitly) to cap how long `disconnect()` waits for the
+leave request (`LeaveGroup`, or the leave `ConsumerGroupHeartbeat` under
+`groupProtocol: 'consumer'`) and fetch-session close. Classic static members
+skip `LeaveGroup`, while KIP-848 static members still send a temporary leave
+with member epoch `-2`. On timeout, the consumer logs a warning and continues
+closing broker connections; the group coordinator removes the member once its
+session timeout expires.
+
 ## Rebalance callbacks
 
 `run()` accepts three optional callbacks for observing group membership

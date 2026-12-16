@@ -1213,5 +1213,53 @@ describe('network/Connection', () => {
         'SASL is configured but no SASL authenticator was provided',
       );
     });
+
+    it('aborts an in-flight connect() when disconnect() is called and destroys the pending socket', async () => {
+      const destroy = vi.fn();
+      let triggerConnect: (() => void) | undefined;
+      const fakeSocket = Object.assign(new EventEmitter(), {
+        destroy,
+        unref: vi.fn(),
+        setKeepAlive: vi.fn(),
+        write: vi.fn(),
+      }) as unknown as net.Socket;
+
+      const connection = createConnection(9092, {
+        connectionTimeout: 10_000,
+        socketFactory: ({ onConnect }) => {
+          triggerConnect = onConnect;
+          return fakeSocket;
+        },
+      });
+
+      const connecting = connection.connect();
+      await vi.waitFor(() => {
+        expect(triggerConnect).toBeDefined();
+      });
+
+      await Promise.all([connection.disconnect(), expect(connecting).rejects.toThrow(KafkaConnectionClosedError)]);
+
+      triggerConnect?.();
+      expect(destroy).toHaveBeenCalled();
+      expect(connection.isConnected()).toBe(false);
+    });
+
+    it('forwards requestTimeoutOverride from send() into requestQueue.push()', async () => {
+      const { connection } = await connectWithFakeSocket(createConnection);
+      const pushSpy = vi.spyOn(connection.requestQueue, 'push');
+      const response = { decode: async (rawData: Buffer) => rawData, parse: async (data: Buffer) => data };
+
+      const sending = connection.send({
+        request: metadataRequest(),
+        response,
+        requestTimeoutOverride: 75,
+      });
+      sending.catch(() => undefined);
+
+      await vi.waitFor(() => {
+        expect(pushSpy).toHaveBeenCalledWith(expect.objectContaining({ requestTimeoutOverride: 75 }));
+      });
+      await connection.disconnect();
+    });
   });
 });

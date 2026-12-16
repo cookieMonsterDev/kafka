@@ -267,6 +267,10 @@ export class Cluster {
     });
   }
 
+  get requestTimeout(): number {
+    return this.#requestTimeout;
+  }
+
   isConnected(): boolean {
     return this.brokerPool.hasConnectedBrokers();
   }

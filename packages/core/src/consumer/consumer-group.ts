@@ -8,7 +8,13 @@ import {
   isStaleMetadata,
   isUnknownMember,
 } from '../cluster/error-classifier';
-import { KafkaError, KafkaNonRetriableError, KafkaStaleTopicMetadataAssignment } from '../errors';
+import { INT_32_MAX_VALUE } from '../constants';
+import {
+  KafkaError,
+  KafkaNonRetriableError,
+  KafkaRequestTimeoutError,
+  KafkaStaleTopicMetadataAssignment,
+} from '../errors';
 import type { InstrumentationEventEmitter } from '../instrumentation/emitter';
 import type { Logger } from '../loggers/index';
 import type { IsolationLevel } from '../protocol/enums/isolation-level';
@@ -123,6 +129,8 @@ export interface ConsumerGroupOptions {
   rebalanceTimeout: number;
   /** Heartbeat interval in milliseconds; under the consumer protocol, only until the broker sends its own. */
   heartbeatInterval: number;
+  /** Maximum time in ms `leave()` waits for the leave request and fetch-session close before continuing shutdown. */
+  leaveGroupTimeout?: number;
   maxBytesPerPartition: number;
   minBytes: number;
   maxBytes: number;
@@ -237,6 +245,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   checkCrcs: boolean;
   rackId: string;
   metadataMaxAge: number;
+  leaveGroupTimeout: number | undefined;
   /** `serverAssignor` sent on ConsumerGroupHeartbeat; only set with the consumer group protocol. */
   readonly groupRemoteAssignor: 'uniform' | 'range' | null;
   /** `subscribedTopicRegex` sent on ConsumerGroupHeartbeat; only set with the consumer group protocol. */
@@ -276,6 +285,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     sessionTimeout,
     rebalanceTimeout,
     heartbeatInterval,
+    leaveGroupTimeout,
     maxBytesPerPartition,
     minBytes,
     maxBytes,
@@ -315,6 +325,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     this.checkCrcs = checkCrcs;
     this.rackId = rackId;
     this.metadataMaxAge = metadataMaxAge;
+    this.leaveGroupTimeout = leaveGroupTimeout;
     this.onPartitionsRevoked = onPartitionsRevoked;
     this.onPartitionsAssigned = onPartitionsAssigned;
     this.onPartitionsLost = onPartitionsLost;
@@ -420,8 +431,56 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   async leave(): Promise<void> {
-    await this.#closeFetchSessions();
-    await this.#membership.leave();
+    const memberId = this.memberId;
+    const closeFetchSessions = this.#closeFetchSessions(memberId);
+    try {
+      await this.#leaveMembership(memberId);
+    } finally {
+      await closeFetchSessions;
+    }
+  }
+
+  async #leaveMembership(memberId: string | null): Promise<void> {
+    const timeout = this.leaveGroupTimeout;
+
+    if (timeout == null || !this.#membership.isGroupMember) {
+      await this.#membership.leave();
+      return;
+    }
+
+    let timedOut = false;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const leavePromise = this.#membership.leave(timeout);
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(
+        () => {
+          timedOut = true;
+          resolve();
+        },
+        Math.min(timeout, INT_32_MAX_VALUE),
+      );
+      timeoutId.unref();
+    });
+
+    try {
+      await Promise.race([leavePromise, timeoutPromise]);
+    } catch (error) {
+      if (error instanceof KafkaRequestTimeoutError) {
+        timedOut = true;
+      } else {
+        throw error;
+      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (timedOut) {
+      this.logger.warn('Timed out waiting to leave consumer group; continuing shutdown', {
+        groupId: this.groupId,
+        memberId,
+        leaveGroupTimeout: timeout,
+      });
+    }
   }
 
   /**
@@ -800,39 +859,64 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   /** KIP-227: best-effort close of every open per-broker fetch session; the broker evicts idle sessions anyway. */
-  async #closeFetchSessions(): Promise<void> {
+  async #closeFetchSessions(memberId: string | null = this.memberId): Promise<void> {
     const handlers = [...this.#fetchSessionHandlers.entries()];
     this.#fetchSessionHandlers.clear();
+    if (handlers.length === 0) return;
 
-    await Promise.all(
+    const timeout = this.leaveGroupTimeout;
+    const sendOptions = timeout != null ? { requestTimeout: timeout } : undefined;
+    const closeAll = Promise.all(
       handlers.map(async ([nodeId, handler]) => {
         const closeRequest = handler.closeRequest();
         if (!closeRequest) return;
 
         try {
           const broker = await this.cluster.findBroker({ nodeId });
-          await broker.send(Fetch, {
-            replicaId: CONSUMER_REPLICA_ID,
-            maxWaitTime: 0,
-            minBytes: 0,
-            maxBytes: 0,
-            isolationLevel: this.isolationLevel,
-            topics: closeRequest.topics,
-            forgottenTopics: closeRequest.forgottenTopics,
-            sessionId: closeRequest.sessionId,
-            sessionEpoch: closeRequest.sessionEpoch,
-            rackId: this.rackId,
-          });
+          await broker.send(
+            Fetch,
+            {
+              replicaId: CONSUMER_REPLICA_ID,
+              maxWaitTime: 0,
+              minBytes: 0,
+              maxBytes: 0,
+              isolationLevel: this.isolationLevel,
+              topics: closeRequest.topics,
+              forgottenTopics: closeRequest.forgottenTopics,
+              sessionId: closeRequest.sessionId,
+              sessionEpoch: closeRequest.sessionEpoch,
+              rackId: this.rackId,
+            },
+            sendOptions,
+          );
         } catch (error) {
           this.logger.debug('Failed to close fetch session, the broker will evict it once idle', {
             groupId: this.groupId,
-            memberId: this.memberId,
+            memberId,
             nodeId,
             error: (error as Error).message,
           });
         }
       }),
     );
+
+    if (timeout == null) {
+      await closeAll;
+      return;
+    }
+
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closeAll,
+        new Promise<void>((resolve) => {
+          timeoutId = setTimeout(resolve, Math.min(timeout, INT_32_MAX_VALUE));
+          timeoutId.unref();
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   async recoverFromFetch(e: unknown): Promise<void> {

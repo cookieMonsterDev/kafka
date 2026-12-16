@@ -67,7 +67,19 @@ describe('createStaticHandler', () => {
     });
   });
 
-  it('returns 404 for a missing asset with a known extension, without falling back', async () => {
+  it.each(['/topics/orders.json', '/topics/app.js', '/topics/theme.css', '/groups/billing.svg', '/missing.js'])(
+    'falls back to index.html for %s, a route whose last segment ends in a file extension',
+    async (routePath) => {
+      await withServer(webRoot, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}${routePath}`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get('content-type')).toContain('text/html');
+        await expect(res.text()).resolves.toContain('index');
+      });
+    },
+  );
+
+  it('returns 404 for a missing file under /assets/, without falling back', async () => {
     await withServer(webRoot, async (baseUrl) => {
       const res = await fetch(`${baseUrl}/assets/missing.js`);
       expect(res.status).toBe(404);
@@ -91,6 +103,9 @@ describe('createStaticHandler', () => {
 
       const second = await fetch(`${baseUrl}/assets/app.js`, { headers: { 'if-none-match': etag ?? '' } });
       expect(second.status).toBe(304);
+      const policy = first.headers.get('content-security-policy');
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(second.headers.get('content-security-policy')).toBe(policy);
     });
   });
 
@@ -99,6 +114,33 @@ describe('createStaticHandler', () => {
       const res = await fetch(`${baseUrl}/..%2f..%2fetc%2fpasswd`);
       expect(res.status).toBe(404);
     });
+  });
+
+  it('rewrites relative asset URLs and injects studio-base-path meta without altering inline scripts', async () => {
+    await writeFile(
+      path.join(webRoot, 'index.html'),
+      '<html><head><link rel="icon" href="./favicon.svg" /></head><body><img src="./logo-mark.svg" /><script>var x="./keep";</script><script type="module" src="./assets/app.js"></script></body></html>',
+    );
+    const server = createStudioServer({
+      router: new Router(),
+      basePath: '/kafka',
+      fallback: createStaticHandler(webRoot, { basePath: '/kafka' }),
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const res = await fetch(`http://127.0.0.1:${String(port)}/kafka/topics/orders`);
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain('href="/kafka/favicon.svg"');
+      expect(html).toContain('src="/kafka/logo-mark.svg"');
+      expect(html).toContain('src="/kafka/assets/app.js"');
+      expect(html).toContain('<meta name="studio-base-path" content="/kafka" />');
+      expect(html).toContain('<script>var x="./keep";</script>');
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   describe('precompressed asset negotiation', () => {

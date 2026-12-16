@@ -41,6 +41,7 @@ const CONFIG_KEY_SENTINELS: { [K in keyof Required<Omit<KafkaConfig, 'config'>>]
   logCreator: true,
   metrics: true,
   enableMetricsPush: true,
+  apiVersions: true,
 };
 
 export type KafkaConfigKey = keyof typeof CONFIG_KEY_SENTINELS;

@@ -11,6 +11,7 @@ import { KafkaMetadataNotLoaded, KafkaProtocolError } from '../errors';
 import type { Logger } from '../loggers/index';
 import type { Retrier, Retryable } from '../retry/index';
 import type { MetricsRecorder } from '../instrumentation/metrics';
+import { rejectOnAbort } from '../utils/abort';
 import type { Deadline } from '../utils/deadline';
 import { createTopicData } from './create-topic-data';
 import { groupMessagesPerPartition } from './group-messages-per-partition';
@@ -99,6 +100,14 @@ export function createSendMessages({
   nodeLatencyTracker = createNodeLatencyTracker(),
   metrics,
 }: SendMessagesOptions) {
+  /**
+   * Per-topic barriers held only while an earlier send is still awaiting metadata load/refresh
+   * before acquiring its partition gates. Keeps a later send whose topics are already loaded
+   * (or while the earlier send retries `KafkaMetadataNotLoaded`) from overtaking it on a shared
+   * partition. Empty on the steady-state fast path.
+   */
+  const pendingAcquireByTopic = new Map<string, Promise<void>>();
+
   return ({
     acks,
     timeout,
@@ -117,6 +126,34 @@ export function createSendMessages({
      * queued send cannot take sequences ahead of this one's retries. Reads `assignment` once filled.
      */
     const lease = ledger.lease(assignment);
+
+    let waitForPrevious: Promise<void>[] | undefined;
+    if (pendingAcquireByTopic.size > 0) {
+      for (const topic of topicNames) {
+        const barrier = pendingAcquireByTopic.get(topic);
+        if (barrier) {
+          waitForPrevious ??= [];
+          if (!waitForPrevious.includes(barrier)) waitForPrevious.push(barrier);
+        }
+      }
+    }
+
+    let orderReleased = false;
+    let resolveOrder: (() => void) | undefined;
+    let orderBarrier: Promise<void> | undefined;
+
+    function releaseOrderBarrier(): void {
+      if (orderReleased) return;
+      orderReleased = true;
+      if (orderBarrier) {
+        for (const topic of topicNames) {
+          if (pendingAcquireByTopic.get(topic) === orderBarrier) {
+            pendingAcquireByTopic.delete(topic);
+          }
+        }
+        resolveOrder?.();
+      }
+    }
 
     function collectResponse(): RecordMetadata[] {
       if (acks === 0) return [];
@@ -170,6 +207,8 @@ export function createSendMessages({
       if (cluster.needsMetadataRefresh()) await cluster.refreshMetadataIfNecessary();
       assignMessages();
       const gateWait = lease.acquire(deadline);
+      // Gates are now acquired or queued in FIFO order, so later sends may proceed to acquire theirs.
+      releaseOrderBarrier();
       if (gateWait) await gateWait;
 
       const topicDataByBroker = new Map<Broker, ReturnType<typeof createTopicData>>();
@@ -277,6 +316,11 @@ export function createSendMessages({
     // `hasLoadedTargetTopics`, `needsMetadataRefresh` and `connectedBroker` repeat the first check of the
     // async method each guards, so a send with fresh metadata and connected leaders skips those awaits.
     const attempt: Retryable<RecordMetadata[]> = async (bail, retryCount, retryTime) => {
+      if (waitForPrevious) {
+        const previous = waitForPrevious;
+        waitForPrevious = undefined;
+        await rejectOnAbort(Promise.all(previous), deadline?.signal);
+      }
       if (!cluster.hasLoadedTargetTopics(topicNames)) await cluster.addMultipleTargetTopics(topicNames);
 
       try {
@@ -377,12 +421,26 @@ export function createSendMessages({
       }
     };
 
-    return retrier(attempt, { deadline }).then(
+    const sent = retrier(attempt, { deadline });
+    // `retrier` invokes the first `attempt` synchronously: if it reached `lease.acquire` without
+    // suspending (steady state), `orderReleased` is already true and we allocate no barrier.
+    if (!orderReleased) {
+      orderBarrier = new Promise<void>((resolve) => {
+        resolveOrder = resolve;
+      });
+      for (const topic of topicNames) {
+        pendingAcquireByTopic.set(topic, orderBarrier);
+      }
+    }
+
+    return sent.then(
       (metadata) => {
+        releaseOrderBarrier();
         lease.release();
         return metadata;
       },
       (error: unknown) => {
+        releaseOrderBarrier();
         lease.release(ackedPartitions);
         // Some partitions may already be written inside the transaction (and KIP-890's
         // TRANSACTION_ABORTABLE says so outright); a later `commit()` must not keep a partial send.

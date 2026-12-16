@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Dialog as SheetPrimitive } from 'radix-ui';
 
 import { cn } from '../../lib/utils';
+import { useReturnFocus } from './return-focus';
 
 const Sheet = SheetPrimitive.Root;
 const SheetTrigger = SheetPrimitive.Trigger;
@@ -32,8 +33,10 @@ function SheetContent({
   children,
   side = 'right',
   showClose = true,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & { side?: SheetSide; showClose?: boolean }) {
+  const returnFocus = useReturnFocus(onCloseAutoFocus);
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -44,8 +47,10 @@ function SheetContent({
           SHEET_SIDE_CLASSNAME[side],
           className,
         )}
+        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
         {...props}
       >
+        {returnFocus.captureOpener}
         {children}
         {showClose && (
           <SheetPrimitive.Close

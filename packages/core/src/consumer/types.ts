@@ -63,6 +63,19 @@ export interface ConsumerRunConfig {
   eachBatchAutoResolve?: boolean;
   /** How many partitions to process in parallel. */
   partitionsConsumedConcurrently?: number;
+  /**
+   * Max in-flight messages per partition for `eachMessage`, ordered per message key.
+   * Messages with the same key (or a `null` key) run in offset order; different keys run
+   * concurrently up to this limit, so cross-key ordering is not guaranteed. Lookahead within a
+   * fetched batch is bounded by `Math.max(maxRecords, keyConcurrency)` (default `500`).
+   * Committed offsets only advance to the highest offset below which every message has finished,
+   * preserving at-least-once delivery; higher offsets that finished ahead of a pause, seek, error,
+   * or revoke gap are redelivered on resume. Pause, seek, revoke, and handler errors stop starting
+   * new messages and wait for in-flight messages to settle.
+   *
+   * Defaults to `1` (unset keeps the single-message sequential path unchanged).
+   */
+  keyConcurrency?: number;
   /** Max queued+in-flight batches prefetched per broker node. */
   prefetchMaxBatches?: number;
   /** Max queued+in-flight record bytes prefetched per broker node. */
@@ -77,8 +90,9 @@ export interface ConsumerRunConfig {
   maxRecords?: number;
   eachBatch?: EachBatchHandler | null;
   /**
-   * Called once per message, in offset order within a partition. May return a promise, which is
-   * awaited before the next message, or nothing, which skips the per-message promise.
+   * Called once per message, in offset order within a partition (or per-key offset order when
+   * `keyConcurrency` is greater than `1`). May return a promise, which is awaited before the next
+   * message, or nothing, which skips the per-message promise.
    */
   eachMessage?: ((payload: EachMessagePayload) => void | Promise<void>) | null;
   signal?: AbortSignal;
@@ -141,6 +155,7 @@ export interface TopicPartitionOffsetAndMetadata extends TopicPartitionOffset {
 export interface PartitionOffset {
   partition: number;
   offset: bigint;
+  metadata?: string | null;
 }
 
 export interface TopicOffsets {

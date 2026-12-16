@@ -49,12 +49,59 @@ describe('parseStudioArgs', () => {
   it('rejects a positional argument', () => {
     expect(() => parseStudioArgs(['extra'])).toThrow(StudioUsageError);
   });
+
+  it('parses hosting flags (--public-url, --base-path, --auth, --user-header, --token-file)', () => {
+    expect(
+      parseStudioArgs([
+        '--public-url',
+        'https://kafka.example.com/kafka/',
+        '--public-url',
+        'http://localhost:15790/kafka/',
+        '--base-path',
+        '/kafka/',
+        '--auth',
+        'proxy',
+        '--user-header',
+        'X-Forwarded-User',
+      ]),
+    ).toMatchObject({
+      publicUrls: ['https://kafka.example.com/kafka/', 'http://localhost:15790/kafka/'],
+      basePath: '/kafka',
+      auth: 'proxy',
+      userHeader: 'X-Forwarded-User',
+    });
+    expect(parseStudioArgs(['--token-file', '/run/secrets/token'])).toMatchObject({
+      tokenFile: '/run/secrets/token',
+    });
+  });
+
+  it('rejects invalid or conflicting hosting flags', () => {
+    expect(() => parseStudioArgs(['--public-url', 'not-a-url'])).toThrow(StudioUsageError);
+    expect(() => parseStudioArgs(['--base-path', 'kafka'])).toThrow(StudioUsageError);
+    expect(() => parseStudioArgs(['--auth', 'basic'])).toThrow(StudioUsageError);
+    expect(() => parseStudioArgs(['--auth', 'proxy', '--token-file', '/tmp/tok'])).toThrow(StudioUsageError);
+    expect(() => parseStudioArgs(['--auth', 'token', '--user-header', 'X-User'])).toThrow(StudioUsageError);
+    expect(() => parseStudioArgs(['--token-file', '   '])).toThrow(StudioUsageError);
+  });
 });
 
 describe('usageText', () => {
   it('documents every flag', () => {
     const text = usageText();
-    for (const flag of ['--port', '--host', '--browser', '--no-browser', '--read-only', '--help', '--version']) {
+    for (const flag of [
+      '--port',
+      '--host',
+      '--public-url',
+      '--base-path',
+      '--auth',
+      '--user-header',
+      '--token-file',
+      '--browser',
+      '--no-browser',
+      '--read-only',
+      '--help',
+      '--version',
+    ]) {
       expect(text).toContain(flag);
     }
   });

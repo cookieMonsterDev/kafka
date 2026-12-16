@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
-import { Menu, PanelLeft, RefreshCw, Terminal } from 'lucide-react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { Menu, PanelLeft, RefreshCw, Terminal, User } from 'lucide-react';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from '@tanstack/react-router';
+import { getSessionSnapshot, subscribeToSession } from '../../lib/auth';
 import { Button } from '../ui/button';
 import { Separator } from '../ui/separator';
 import { cn } from '../../lib/utils';
@@ -17,8 +18,20 @@ interface Crumb {
 /** Detail pages of the group kinds listed on `/groups`. */
 const GROUP_DETAIL_PREFIXES = ['/groups/', '/streams-groups/'];
 
+/**
+ * The decoded path segment right after `prefix`, or `undefined` unless the path is exactly one
+ * segment deeper. A deeper path matches no route, so the not-found page owns the heading there.
+ * Router pathnames keep `/` inside a name encoded as `%2F`.
+ */
+function detailName(pathname: string, prefix: string): string | undefined {
+  if (!pathname.startsWith(prefix)) return undefined;
+  const segment = pathname.slice(prefix.length);
+  if (segment === '' || segment.includes('/')) return undefined;
+  return decodeURIComponent(segment);
+}
+
 /** `title: null` means no specific page — falls back to the bare app title, no third segment. */
-function getPageInfo(pathname: string): { readonly title: string | null; readonly crumbs: readonly Crumb[] } {
+export function getPageInfo(pathname: string): { readonly title: string | null; readonly crumbs: readonly Crumb[] } {
   if (pathname === '/') return { title: 'Overview', crumbs: [{ label: 'Cluster' }, { label: 'Overview' }] };
   if (pathname === '/topics') return { title: 'Topics', crumbs: [{ label: 'Topics' }] };
   if (pathname === '/producer') return { title: 'Producer', crumbs: [{ label: 'Producer' }] };
@@ -28,16 +41,17 @@ function getPageInfo(pathname: string): { readonly title: string | null; readonl
   if (pathname === '/groups') return { title: 'Consumer groups', crumbs: [{ label: 'Consumer groups' }] };
   if (pathname === '/console') return { title: 'Console', crumbs: [{ label: 'Console' }] };
   if (pathname === '/settings') return { title: 'Settings', crumbs: [{ label: 'Settings' }] };
-  if (pathname.startsWith('/topics/')) {
-    const name = decodeURIComponent(pathname.slice('/topics/'.length));
+  const topicName = detailName(pathname, '/topics/');
+  if (topicName !== undefined) {
     return {
-      title: name,
-      crumbs: [{ label: 'Topics', to: '/topics' }, { label: name }],
+      title: topicName,
+      crumbs: [{ label: 'Topics', to: '/topics' }, { label: topicName }],
     };
   }
-  const groupDetailPrefix = GROUP_DETAIL_PREFIXES.find((prefix) => pathname.startsWith(prefix));
-  if (groupDetailPrefix !== undefined) {
-    const groupId = decodeURIComponent(pathname.slice(groupDetailPrefix.length));
+  const groupId = GROUP_DETAIL_PREFIXES.map((prefix) => detailName(pathname, prefix)).find(
+    (name) => name !== undefined,
+  );
+  if (groupId !== undefined) {
     return {
       title: groupId,
       crumbs: [{ label: 'Consumer groups', to: '/groups' }, { label: groupId }],
@@ -57,6 +71,7 @@ export function Topbar() {
   const { toggle: toggleTerminal, mode: terminalMode } = useTerminal();
   const { isMobile, collapsed, toggleCollapsed, openMobileNav } = useAppShell();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const session = useSyncExternalStore(subscribeToSession, getSessionSnapshot);
   const queryClient = useQueryClient();
   const fetching = useIsFetching();
   const { title, crumbs } = getPageInfo(pathname);
@@ -125,6 +140,13 @@ export function Topbar() {
         </nav>
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        {session.user !== null && (
+          <span className="inline-flex max-w-28 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground sm:max-w-44">
+            <User className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Signed in as </span>
+            <span className="truncate">{session.user}</span>
+          </span>
+        )}
         <Button
           type="button"
           variant="outline"

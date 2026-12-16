@@ -215,6 +215,49 @@ describe('network/request-queue/RequestQueue', () => {
       expect(inflightRequest.entry.reject).toHaveBeenCalledWith(error);
       expect(pendingRequest.entry.reject).toHaveBeenCalledWith(error);
     });
+
+    it('preserves FIFO order across > 100 queued requests and rejects remaining pending after partial drain', () => {
+      const requestQueue = createRequestQueue({ maxInFlightRequests: 1, enforceRequestTimeout: false });
+      const sentOrder: number[] = [];
+      const requests: PushedRequest[] = [];
+      for (let i = 0; i < 150; i++) {
+        const req = createPushedRequest({
+          sendRequest: () => {
+            sentOrder.push(i);
+          },
+        });
+        requests.push(req);
+        requestQueue.push(req);
+      }
+
+      expect(requestQueue.inflight.size).toBe(1);
+      expect(requestQueue.pending.length).toBe(149);
+
+      // Drain the first 100 requests one by one, crossing the queue compaction threshold.
+      for (let i = 0; i < 100; i++) {
+        requestQueue.fulfillRequest({
+          correlationId: requests[i]!.entry.correlationId,
+          payload: Buffer.alloc(0),
+          size: 0,
+        });
+      }
+
+      expect(sentOrder).toEqual(Array.from({ length: 101 }, (_, i) => i));
+      expect(requestQueue.inflight.size).toBe(1);
+      expect(requestQueue.pending.length).toBe(49);
+
+      const error = new Error('connection reset');
+      requestQueue.rejectAll(error);
+
+      expect(requestQueue.inflight.size).toBe(0);
+      expect(requestQueue.pending.length).toBe(0);
+      for (let i = 0; i < 100; i++) {
+        expect(requests[i]!.entry.reject).not.toHaveBeenCalled();
+      }
+      for (let i = 100; i < 150; i++) {
+        expect(requests[i]!.entry.reject).toHaveBeenCalledWith(error);
+      }
+    });
   });
 
   describe('waitForPendingRequests', () => {
@@ -419,6 +462,61 @@ describe('network/request-queue/RequestQueue', () => {
       const timer = setTimeoutSpy.mock.results[0]?.value as NodeJS.Timeout;
       expect(timer.hasRef()).toBe(false);
       requestQueue.destroy();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('lets requestTimeoutOverride shorten a single request below requestTimeout and drain waitForPendingRequests', async () => {
+      vi.useFakeTimers();
+      const requestQueue = createRequestQueue({ requestTimeout: 30_000 });
+      const request = createPushedRequest({ requestTimeoutOverride: 50 });
+      requestQueue.push(request);
+
+      const drained = vi.fn();
+      void requestQueue.waitForPendingRequests(30_000).then(drained);
+
+      await vi.advanceTimersByTimeAsync(49);
+      expect(request.entry.reject).not.toHaveBeenCalled();
+      expect(drained).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(request.entry.reject).toHaveBeenCalledWith(expect.any(KafkaRequestTimeoutError));
+      expect(requestQueue.inflight.size).toBe(0);
+      expect(drained).toHaveBeenCalledOnce();
+    });
+
+    it('lets requestTimeoutOverride extend a single request beyond requestTimeout', async () => {
+      vi.useFakeTimers();
+      const requestQueue = createRequestQueue({ requestTimeout: 100 });
+      const request = createPushedRequest({ requestTimeoutOverride: 500 });
+      requestQueue.push(request);
+
+      await vi.advanceTimersByTimeAsync(499);
+      expect(request.entry.reject).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(request.entry.reject).toHaveBeenCalledWith(expect.any(KafkaRequestTimeoutError));
+    });
+
+    it('enforces requestTimeoutOverride even when enforceRequestTimeout is false, without expiring other requests', async () => {
+      vi.useFakeTimers();
+      const requestQueue = createRequestQueue({
+        requestTimeout: 100,
+        enforceRequestTimeout: false,
+        maxInFlightRequests: null,
+      });
+      const regular = createPushedRequest();
+      requestQueue.push(regular);
+
+      await vi.advanceTimersByTimeAsync(500);
+      expect(regular.entry.reject).not.toHaveBeenCalled();
+
+      const bounded = createPushedRequest({ requestTimeoutOverride: 50 });
+      requestQueue.push(bounded);
+
+      await vi.advanceTimersByTimeAsync(50);
+      expect(bounded.entry.reject).toHaveBeenCalledWith(expect.any(KafkaRequestTimeoutError));
+      expect(regular.entry.reject).not.toHaveBeenCalled();
+      expect(requestQueue.inflight.size).toBe(1);
       expect(vi.getTimerCount()).toBe(0);
     });
   });

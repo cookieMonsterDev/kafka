@@ -68,6 +68,25 @@ export function readJsonBody(req: IncomingMessage, limit = DEFAULT_MAX_BODY_BYTE
   });
 }
 
+/**
+ * Thrown by a handler to answer with a specific status and error envelope, the same one
+ * `sendError` would write. For code that can't reach the response itself, such as a stream source
+ * shared by a `GET` route and a stream channel subscription.
+ */
+export class HttpError extends Error {
+  override readonly name = 'HttpError';
+  readonly status: number;
+  readonly code: string;
+  readonly details: unknown;
+
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 export interface MappedApiError {
   readonly status: number;
   readonly code: string;
@@ -86,6 +105,12 @@ function messageOf(error: unknown, fallback: string): string {
  * un-mapped behavior.
  */
 export function mapErrorToApiError(error: unknown): MappedApiError {
+  if (error instanceof HttpError) {
+    return error.details === undefined
+      ? { status: error.status, code: error.code, message: error.message }
+      : { status: error.status, code: error.code, message: error.message, details: error.details };
+  }
+
   if (error instanceof RequestBodyTooLargeError || error instanceof InvalidJsonBodyError) {
     return { status: 400, code: 'bad_request', message: messageOf(error, 'invalid request body') };
   }

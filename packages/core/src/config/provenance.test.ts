@@ -29,10 +29,10 @@ describe('buildKafkaConfigSource', () => {
     expect(source.keys.retry).toBe('default');
   });
 
-  it('classifies every KafkaConfig key (21 keys)', () => {
+  it('classifies every KafkaConfig key (22 keys)', () => {
     const source = buildKafkaConfigSource({}, null, null);
 
-    expect(Object.keys(source.keys)).toHaveLength(21);
+    expect(Object.keys(source.keys)).toHaveLength(22);
   });
 
   it('an explicit undefined value does not shadow a file-provided value', () => {

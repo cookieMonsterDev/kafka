@@ -2,11 +2,14 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import type { RecordMetadata } from '@cookiemonsterdev/kafka-core';
 import { createStudioServer } from '../create-server';
+import { openStreamChannel } from '../create-stream-channel-client';
 import { createFakeProducer, type FakeProducerOverrides } from '../kafka/create-fake-producer';
 import { StudioEventBus } from '../kafka/events';
 import { BurstJobManager, ProducerPool } from '../kafka/produce';
 import { Router } from '../router';
+import { StreamHub } from '../stream-hub';
 import { registerProduceRoutes, type ProduceRouteContext } from './produce';
+import { registerStreamRoutes } from './streams';
 
 function metadata(overrides: Partial<RecordMetadata> = {}): RecordMetadata {
   return {
@@ -29,7 +32,9 @@ function buildContext(overrides: FakeProducerOverrides = {}): ProduceRouteContex
 
 async function withServer<T>(context: ProduceRouteContext, run: (baseUrl: string) => Promise<T>): Promise<T> {
   const router = new Router();
-  registerProduceRoutes(router, context);
+  const streams = new StreamHub();
+  registerProduceRoutes(router, { ...context, streams });
+  registerStreamRoutes(router, streams);
   const server = createStudioServer({ router });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -186,6 +191,50 @@ describe('registerProduceRoutes', () => {
     await withServer(context, async (baseUrl) => {
       const res = await fetch(`${baseUrl}/api/produce/burst/missing`, { method: 'DELETE' });
       expect(res.status).toBe(404);
+    });
+  });
+
+  it('serves burst progress on a stream channel and ends the subscription once the job finishes', async () => {
+    const context = buildContext({ send: async () => [metadata()] });
+    const job = context.jobs.start(await context.producers.get(null), {
+      topic: 'orders',
+      template: { value: 'v' },
+      count: 1,
+      ratePerSecond: 1000,
+    });
+
+    await withServer(context, async (baseUrl) => {
+      const channel = await openStreamChannel(baseUrl);
+      expect((await channel.subscribe('burst', `/api/produce/burst/${job.id}`)).status).toBe(201);
+
+      const events = [];
+      for (let event = await channel.events.next(); event !== undefined; event = await channel.events.next()) {
+        events.push(event);
+        if (event.event === 'end') break;
+      }
+      expect(events.at(-2)).toMatchObject({
+        event: 'frame',
+        data: { id: 'burst', event: 'progress', data: { status: 'completed' } },
+      });
+      expect(events.at(-1)).toEqual({ event: 'end', data: { id: 'burst' } });
+      channel.disconnect();
+    });
+  });
+
+  it('rejects a stream channel subscription to an unknown job like the direct route', async () => {
+    const context = buildContext();
+
+    await withServer(context, async (baseUrl) => {
+      const direct = await fetch(`${baseUrl}/api/produce/burst/missing`);
+      const channel = await openStreamChannel(baseUrl);
+      const subscribed = await channel.subscribe('burst', '/api/produce/burst/missing');
+
+      const body = { error: { code: 'unknown_job', message: 'unknown burst job "missing"' } };
+      expect(direct.status).toBe(404);
+      expect(subscribed.status).toBe(404);
+      expect(await direct.json()).toEqual(body);
+      expect(await subscribed.json()).toEqual(body);
+      channel.disconnect();
     });
   });
 });

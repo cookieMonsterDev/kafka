@@ -1,4 +1,10 @@
-import { measureRecordBody, writeRecord, type RecordHeaders } from '../../records/record';
+import {
+  measureRecordBody,
+  writeRecord,
+  type RecordFieldSizes,
+  type RecordHeaders,
+  type RecordMeasurement,
+} from '../../records/record';
 import { prepareRecordBatch } from '../../records/batch';
 import { COMPRESSION_TYPES, type CompressionType } from '../../compression/index';
 import { Decoder } from '../../decoder';
@@ -95,6 +101,12 @@ interface PreparedPartition {
   recordSet: SizedBytes;
 }
 
+const RECORD_SIZE_STRIDE = 4;
+const RECORD_BODY_BYTES_OFFSET = 0;
+const RECORD_HEADER_COUNT_OFFSET = 1;
+const RECORD_KEY_BYTES_OFFSET = 2;
+const RECORD_VALUE_BYTES_OFFSET = 3;
+
 function timestampDelta(timestamp: number, firstTimestamp: number): number | bigint {
   const delta = timestamp - firstTimestamp;
   return delta === (delta | 0) ? delta : BigInt(delta);
@@ -136,16 +148,20 @@ function preparePartition(
     }
   }
 
-  const bodySizes = new Int32Array(messages.length);
-  const headerCounts = new Int32Array(messages.length);
-  const headers = { count: 0, size: 0 };
+  const recordSizes = new Int32Array(messages.length * RECORD_SIZE_STRIDE);
+  let headerValueSizes: number[] | undefined;
+  const measurement: RecordMeasurement = { headerCount: 0, headersSize: 0, keyBytes: -1, valueBytes: -1 };
   let recordsBytes = 0;
   let offsetDelta = 0;
   for (const message of messages) {
     const delta = timestampDelta(message.timestamp ?? dateNow, firstTimestamp);
-    const bodyBytes = measureRecordBody(message, offsetDelta, delta, headers);
-    bodySizes[offsetDelta] = bodyBytes;
-    headerCounts[offsetDelta] = headers.count;
+    if (message.headers !== undefined && headerValueSizes === undefined) headerValueSizes = [];
+    const bodyBytes = measureRecordBody(message, offsetDelta, delta, measurement, headerValueSizes);
+    const slot = offsetDelta * RECORD_SIZE_STRIDE;
+    recordSizes[slot + RECORD_BODY_BYTES_OFFSET] = bodyBytes;
+    recordSizes[slot + RECORD_HEADER_COUNT_OFFSET] = measurement.headerCount;
+    recordSizes[slot + RECORD_KEY_BYTES_OFFSET] = measurement.keyBytes;
+    recordSizes[slot + RECORD_VALUE_BYTES_OFFSET] = measurement.valueBytes;
     recordsBytes += Encoder.sizeOfVarInt(bodyBytes) + bodyBytes;
     offsetDelta += 1;
   }
@@ -163,15 +179,24 @@ function preparePartition(
     recordCount: messages.length,
     recordsBytes,
     writeRecords: (encoder) => {
+      const fieldSizes: RecordFieldSizes = {
+        keyBytes: -1,
+        valueBytes: -1,
+        headerValues: headerValueSizes !== undefined ? { sizes: headerValueSizes, cursor: 0 } : undefined,
+      };
       let offsetDelta = 0;
       for (const message of messages) {
+        const slot = offsetDelta * RECORD_SIZE_STRIDE;
+        fieldSizes.keyBytes = recordSizes[slot + RECORD_KEY_BYTES_OFFSET];
+        fieldSizes.valueBytes = recordSizes[slot + RECORD_VALUE_BYTES_OFFSET];
         writeRecord(
           encoder,
           message,
           offsetDelta,
           timestampDelta(message.timestamp ?? dateNow, firstTimestamp),
-          bodySizes[offsetDelta] as number,
-          headerCounts[offsetDelta] as number,
+          recordSizes[slot + RECORD_BODY_BYTES_OFFSET] as number,
+          recordSizes[slot + RECORD_HEADER_COUNT_OFFSET] as number,
+          fieldSizes,
         );
         offsetDelta += 1;
       }
@@ -430,7 +455,7 @@ export function parseProduceResponse<
  * `ProduceResponse.json` and what the Java client reports for these versions.
  */
 export const produceResponseV3: ResponseDefinition<ProduceResponseV3Body> = {
-  decode: async (rawData) => {
+  decode: (rawData) => {
     const decoded = responseBodySchema.read(new Decoder(rawData));
     return {
       topics: decoded.topics.map((topic) => ({

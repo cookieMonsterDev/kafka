@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bufferPoolStats, clearBufferPool } from './buffer-pool';
 import { Decoder } from './decoder';
 import { Encoder } from './encoder';
@@ -88,6 +88,24 @@ describe('protocol/Encoder', () => {
         new Encoder().writeBuffer(B(3)),
       ];
       expect(new Encoder().writeEncoderArray(values).buffer).toEqual(B(1, 2, 3));
+    });
+  });
+
+  describe('nextPowerOfTwo', () => {
+    it.each([
+      [0, 1],
+      [1, 2],
+      [511, 512],
+      [512, 1024],
+      [2 ** 29, 2 ** 30],
+      [2 ** 30, 2 ** 31],
+      [MAX_SAFE_POSITIVE_SIGNED_INT, 2 ** 31],
+    ])('maps %i to the next power of two above it, %i', (value, expected) => {
+      expect(Encoder.nextPowerOfTwo(value)).toBe(expected);
+    });
+
+    it('throws a RangeError above the int32 maximum', () => {
+      expect(() => Encoder.nextPowerOfTwo(MAX_SAFE_POSITIVE_SIGNED_INT + 1)).toThrow(RangeError);
     });
   });
 
@@ -412,6 +430,80 @@ describe('protocol/Encoder', () => {
       const stats = bufferPoolStats();
       expect(stats.releaseCount).toBe(1); // the pre-growth buffer went back to the pool
     });
+  });
+
+  describe('writeVarIntBytes and string encodings', () => {
+    const samples = [
+      ['empty', ''],
+      ['short ASCII (< 32 B)', 'key-01'],
+      ['ASCII with NUL and DEL', '\x00abc\x7f'],
+      ['31-byte ASCII', 'a'.repeat(31)],
+      ['32-byte ASCII', 'b'.repeat(32)],
+      ['33-byte ASCII', 'c'.repeat(33)],
+      ['long ASCII (1 KiB)', 'x'.repeat(1024)],
+      ['2-byte UTF-8', 'café'],
+      ['3-byte UTF-8', '€'.repeat(20)],
+      ['4-byte UTF-8 surrogate pair', '🚀'.repeat(10)],
+      ['long ASCII with trailing non-ASCII', `${'a'.repeat(64)}é`],
+    ] as const;
+
+    it.each(samples)('round-trips %s via writeVarIntBytes with and without pre-measured length', (_label, text) => {
+      const byteLength = Buffer.byteLength(text, 'utf8');
+      const expected = Buffer.from(text, 'utf8');
+
+      const withoutHint = new Encoder().writeVarIntBytes(text).buffer;
+      const withHint = new Encoder(1).writeVarIntBytes(text, byteLength).buffer;
+
+      expect(withHint).toEqual(withoutHint);
+      expect(new Decoder(withHint).readVarIntBytes()).toEqual(expected);
+      expect(Encoder.sizeOfVarIntBytes(text)).toBe(withHint.length);
+      expect(Encoder.sizeOfVarIntBytes(expected)).toBe(withHint.length);
+    });
+
+    it('encodes lone surrogates via UTF-8 replacement identically with pre-measured length', () => {
+      const lone = '\uD800';
+      const byteLength = Buffer.byteLength(lone, 'utf8');
+      const withHint = new Encoder().writeVarIntBytes(lone, byteLength).buffer;
+      const withoutHint = new Encoder().writeVarIntBytes(lone).buffer;
+      expect(withHint).toEqual(withoutHint);
+      expect(new Decoder(withHint).readVarIntBytes()).toEqual(Buffer.from(lone, 'utf8'));
+    });
+
+    it('skips Buffer.byteLength when writeVarIntBytes receives a pre-measured length or Buffer', () => {
+      const spy = vi.spyOn(Buffer, 'byteLength');
+      try {
+        const encoder = new Encoder();
+        encoder.writeVarIntBytes('hello', 5);
+        encoder.writeVarIntBytes('a'.repeat(64), 64);
+        encoder.writeVarIntBytes('café', 5);
+        encoder.writeVarIntBytes(Buffer.from('buf'));
+        encoder.writeVarIntBytes(null);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each([123, { a: 1 }, [1, 2, 3]])('rejects malformed runtime input %j with TypeError', (badValue) => {
+      const bad = badValue as unknown as string;
+      expect(() => Encoder.sizeOfVarIntBytes(bad)).toThrow(TypeError);
+      expect(() => new Encoder().writeBytes(bad)).toThrow(TypeError);
+      expect(() => new Encoder().writeVarIntBytes(bad)).toThrow(TypeError);
+      expect(() => new Encoder().writeUVarIntBytes(bad)).toThrow(TypeError);
+    });
+
+    it.each(samples)(
+      'round-trips %s across writeString, writeVarIntString, writeUVarIntString, writeBytes',
+      (_l, s) => {
+        expect(new Decoder(new Encoder().writeString(s).buffer).readString()).toBe(s);
+        expect(new Decoder(new Encoder().writeVarIntString(s).buffer).readVarIntString()).toBe(s);
+        expect(new Decoder(new Encoder().writeUVarIntString(s).buffer).readUVarIntString()).toBe(s);
+        expect(new Decoder(new Encoder().writeBytes(s).buffer).readBytes()).toEqual(Buffer.from(s, 'utf8'));
+        expect(new Decoder(new Encoder().writeUVarIntBytes(s).buffer).readUVarIntBytes()).toEqual(
+          Buffer.from(s, 'utf8'),
+        );
+      },
+    );
   });
 
   describe('toJSON', () => {

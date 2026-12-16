@@ -46,6 +46,52 @@ describe('consumer', () => {
     ).not.toThrow();
   });
 
+  it('rejects non-positive or non-finite leaveGroupTimeout', () => {
+    for (const leaveGroupTimeout of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        createConsumer({
+          cluster: fakeCluster(),
+          logger: silentLogger,
+          groupId: 'test-group-id',
+          leaveGroupTimeout,
+        }),
+      ).toThrow(KafkaNonRetriableError);
+    }
+
+    expect(() =>
+      createConsumer({
+        cluster: fakeCluster(),
+        logger: silentLogger,
+        groupId: 'test-group-id',
+        leaveGroupTimeout: 1_000,
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects negative or non-finite commitLingerMs', () => {
+    for (const commitLingerMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() =>
+        createConsumer({
+          cluster: fakeCluster(),
+          logger: silentLogger,
+          groupId: 'test-group-id',
+          commitLingerMs,
+        }),
+      ).toThrow(KafkaNonRetriableError);
+    }
+
+    for (const commitLingerMs of [0, 25]) {
+      expect(() =>
+        createConsumer({
+          cluster: fakeCluster(),
+          logger: silentLogger,
+          groupId: 'test-group-id',
+          commitLingerMs,
+        }),
+      ).not.toThrow();
+    }
+  });
+
   it('does not require groupId at construction (assign() mode may omit it)', () => {
     expect(() =>
       createConsumer({
@@ -307,6 +353,7 @@ describe('consumer', () => {
         refreshMetadataIfNecessary: vi.fn(async () => undefined),
         getNodeIds: vi.fn(() => ['1']),
         findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+        findTopicPartitionMetadataMap: vi.fn(() => new Map([[0, { partitionId: 0, leader: 1 }]])),
         findTopicId: vi.fn(() => undefined),
         findBroker: vi.fn(async () => withSend({ fetch: vi.fn(async () => ({ responses: [], sessionId: 0 })) })),
         fetchTopicsOffset: vi.fn(async () => [{ topic: 't', partitions: [{ partition: 0, offset: 0n }] }]),
@@ -436,6 +483,45 @@ describe('consumer', () => {
         await consumer.stop();
       }
     });
+
+    it('coalesces manual commitOffsets() calls with commitLingerMs > 0 and flushes before disconnect()', async () => {
+      const order: string[] = [];
+      const offsetCommit = vi.fn(async () => {
+        order.push('offsetCommit');
+      });
+      const disconnect = vi.fn(async () => {
+        order.push('cluster.disconnect');
+      });
+      const findGroupCoordinator = vi.fn(async () => withSend({ offsetCommit, isConnected: () => true }));
+      const cluster = fakeAssignCluster({
+        findGroupCoordinator: findGroupCoordinator as never,
+        disconnect,
+      });
+      const consumer = createConsumer({
+        cluster,
+        groupId: 'my-group',
+        commitLingerMs: 10_000,
+        logger: silentLogger,
+      });
+      await consumer.assign([{ topic: 't', partition: 0 }]);
+      await consumer.run();
+
+      const p1 = consumer.commitOffsets([{ topic: 't', partition: 0, offset: 5n, metadata: 'first' }]);
+      const p2 = consumer.commitOffsets([{ topic: 't', partition: 0, offset: 9n, metadata: 'latest' }]);
+      expect(offsetCommit).not.toHaveBeenCalled();
+
+      await consumer.disconnect();
+      await Promise.all([p1, p2]);
+
+      expect(order).toEqual(['offsetCommit', 'cluster.disconnect']);
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupId: 'my-group',
+          topics: [{ topic: 't', topicId: undefined, partitions: [{ partition: 0, offset: 9n, metadata: 'latest' }] }],
+        }),
+      );
+    });
   });
 
   describe('committed', () => {
@@ -542,6 +628,43 @@ describe('consumer', () => {
       const consumer = createConsumer({ cluster: fakeCluster(), groupId: 'g', logger: silentLogger });
       expect(() => consumer.currentLag({ topic: '', partition: 0 })).toThrow('Invalid topic');
       expect(() => consumer.currentLag({ topic: 't', partition: Number.NaN })).toThrow('Invalid partition');
+    });
+  });
+
+  describe('keyConcurrency', () => {
+    it('rejects non-positive or non-integer keyConcurrency in run()', async () => {
+      for (const keyConcurrency of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const consumer = createConsumer({ cluster: fakeCluster(), groupId: 'g', logger: silentLogger });
+        await consumer.subscribe({ topic: 't' });
+        await expect(consumer.run({ keyConcurrency, eachMessage: async () => undefined })).rejects.toThrow(
+          KafkaNonRetriableError,
+        );
+      }
+    });
+
+    it('warns and ignores keyConcurrency > 1 when eachMessage is not provided', async () => {
+      const warnings: string[] = [];
+      const logger = createLogger({
+        level: LOG_LEVELS.WARN,
+        logCreator:
+          () =>
+          ({ log }) => {
+            warnings.push(log.message);
+          },
+      });
+      // Throw from connect() so run() exits right after validating options without starting a fetch loop.
+      const cluster = {
+        ...fakeCluster(),
+        connect: vi.fn(async () => {
+          throw new KafkaNonRetriableError('stop-before-connect');
+        }),
+      } as unknown as Cluster;
+      const consumer = createConsumer({ cluster, groupId: 'g', logger });
+      await consumer.subscribe({ topic: 't' });
+      await consumer.run({ keyConcurrency: 4, eachBatch: async () => undefined });
+      await consumer.stop();
+
+      expect(warnings.some((message) => message.includes('keyConcurrency only applies to eachMessage'))).toBe(true);
     });
   });
 });

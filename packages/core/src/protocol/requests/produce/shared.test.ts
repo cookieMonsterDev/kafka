@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bufferPoolStats, clearBufferPool, resetBufferPoolStats } from '../../buffer-pool';
 import { Decoder } from '../../decoder';
 import { COMPRESSION_TYPES, type CompressionType } from '../../compression/index';
@@ -97,6 +97,91 @@ describe('protocol/requests/produce/shared', () => {
     // The frame is sized up front and each batch is written into it, so no other buffer is used.
     expect(bufferPoolStats().acquireCount).toBe(1);
     encoded.release();
+  });
+
+  it('scans each string key, value, and header value only once across measure and write', async () => {
+    const sparseHeader: (Buffer | string | null)[] = ['m1', null, Buffer.from('b2')];
+    sparseHeader[5] = 'café';
+
+    const messages: ProduceMessage[] = [
+      { key: null, value: 'v0' },
+      { key: 'k1', value: 'a'.repeat(64), headers: { str: 'h1', buf: Buffer.from('b1') } },
+      { key: 'clé-2', value: '🚀'.repeat(16), headers: { multi: sparseHeader } },
+      { key: Buffer.from('bk'), value: Buffer.from('bv'), headers: {} },
+      { value: 'tail', headers: { last: 'end' } },
+    ];
+    const request = createProduceRequest(13, {
+      acks: -1,
+      timeout: 1000,
+      topicData: [{ topic: 'orders', topicId: Buffer.alloc(16, 1), partitions: [{ partition: 0, messages }] }],
+    });
+
+    const spy = vi.spyOn(Buffer, 'byteLength');
+    let encoded: Encoder;
+    try {
+      const result = request.encode();
+      if (result instanceof Promise) throw new Error('expected a synchronous encode');
+      encoded = result;
+      // 10 record strings (v0, k1, a*64, h1, clé-2, 🚀*16, m1, café, tail, end); exclude '' from
+      // the null transactionalId size hint in writeBody.
+      const recordCalls = spy.mock.calls.filter(([arg]) => arg !== '');
+      expect(recordCalls).toHaveLength(10);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const decoder = new Decoder(encoded.buffer);
+    decoder.readUVarIntString(); // transactionalId
+    decoder.readInt16(); // acks
+    decoder.readInt32(); // timeout
+    decoder.readUVarInt(); // topic count + 1
+    decoder.readBytes(16); // topicId
+    decoder.readUVarInt(); // partition count + 1
+    decoder.readInt32(); // partition
+    const recordSet = decoder.readUVarIntBytes();
+    if (recordSet === null) throw new Error('expected a record set');
+    const batch = await decodeRecordBatch(new Decoder(recordSet));
+    encoded.release();
+
+    expect(batch.records.map((r) => ({ key: r.key, value: r.value, headers: r.headers }))).toEqual([
+      { key: null, value: Buffer.from('v0'), headers: {} },
+      {
+        key: Buffer.from('k1'),
+        value: Buffer.from('a'.repeat(64)),
+        headers: { str: Buffer.from('h1'), buf: Buffer.from('b1') },
+      },
+      {
+        key: Buffer.from('clé-2'),
+        value: Buffer.from('🚀'.repeat(16)),
+        headers: { multi: [Buffer.from('m1'), null, Buffer.from('b2'), Buffer.from('café')] },
+      },
+      { key: Buffer.from('bk'), value: Buffer.from('bv'), headers: {} },
+      { key: null, value: Buffer.from('tail'), headers: { last: Buffer.from('end') } },
+    ]);
+  });
+
+  it('skips Buffer.byteLength for Buffer-only record fields in Produce v13', () => {
+    const messages: ProduceMessage[] = Array.from({ length: 5 }, (_, index) => ({
+      key: Buffer.from(`k-${index}`),
+      value: Buffer.alloc(64, index),
+      headers: { source: Buffer.from('bench') },
+    }));
+    const request = createProduceRequest(13, {
+      acks: -1,
+      timeout: 1000,
+      topicData: [{ topic: 'orders', topicId: Buffer.alloc(16, 1), partitions: [{ partition: 0, messages }] }],
+    });
+
+    const spy = vi.spyOn(Buffer, 'byteLength');
+    try {
+      const encoded = request.encode();
+      if (encoded instanceof Promise) throw new Error('expected a synchronous encode');
+      const nonEmptyCalls = spy.mock.calls.filter(([arg]) => arg !== '');
+      expect(nonEmptyCalls).toHaveLength(0);
+      encoded.release();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   describe('createProduceRequest', () => {

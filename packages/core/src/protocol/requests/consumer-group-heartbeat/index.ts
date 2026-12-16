@@ -14,7 +14,7 @@ export type { ConsumerGroupHeartbeatResponseV1Body } from './v1/response';
 export const CONSUMER_GROUP_JOIN_EPOCH = 0;
 /** Member epoch -1 leaves the group (KIP-848). */
 export const CONSUMER_GROUP_LEAVE_EPOCH = -1;
-/** Member epoch -2 is a static-member rejoin (KIP-848). */
+/** Member epoch -2 is a static-member temporary leave (KIP-848). */
 export const CONSUMER_GROUP_STATIC_LEAVE_EPOCH = -2;
 
 export interface ConsumerGroupHeartbeatOptions {

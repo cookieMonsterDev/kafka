@@ -3,14 +3,16 @@ import { burstRequestSchema, produceRequestSchema } from '../../shared/contracts
 import { sendError, sendJson } from '../create-server';
 import type { StudioEventBus } from '../kafka/events';
 import { BurstJobManager, ProducerPool, sendMessages } from '../kafka/produce';
-import { readJsonBody } from '../json';
+import { HttpError, readJsonBody } from '../json';
 import { requireParam, type Router } from '../router';
-import { openSseStream } from '../sse';
+import { registerStream, type StreamHub } from '../stream-hub';
 
 export interface ProduceRouteContext {
   readonly producers: ProducerPool;
   readonly jobs: BurstJobManager;
   readonly events: StudioEventBus;
+  /** Also serves burst progress to stream channel subscriptions. */
+  readonly streams?: StreamHub;
   getActiveProfile(): string | null;
 }
 
@@ -62,27 +64,24 @@ export function registerProduceRoutes(router: Router, context: ProduceRouteConte
     sendJson(res, 202, { jobId: job.id });
   });
 
-  router.get('/api/produce/burst/:jobId', (req, res, params) => {
+  registerStream(router, context.streams, '/api/produce/burst/:jobId', (params) => {
     const jobId = requireParam(params, 'jobId');
     const job = context.jobs.get(jobId);
-    if (job === undefined) {
-      sendError(res, 404, 'unknown_job', `unknown burst job "${jobId}"`);
-      return;
-    }
+    if (job === undefined) throw new HttpError(404, 'unknown_job', `unknown burst job "${jobId}"`);
 
-    let unsubscribe: (() => void) | undefined;
-    const stream = openSseStream(req, res, () => unsubscribe?.());
-
-    const initial = job.snapshot();
-    stream.send('progress', initial);
-    if (initial.status === 'running') {
-      unsubscribe = job.onProgress((progress) => {
+    return (stream, signal) => {
+      const initial = job.snapshot();
+      stream.send('progress', initial);
+      if (initial.status !== 'running') {
+        stream.close();
+        return;
+      }
+      const unsubscribe = job.onProgress((progress) => {
         stream.send('progress', progress);
         if (progress.status !== 'running') stream.close();
       });
-    } else {
-      stream.close();
-    }
+      signal.addEventListener('abort', unsubscribe, { once: true });
+    };
   });
 
   router.delete('/api/produce/burst/:jobId', (_req, res, params) => {

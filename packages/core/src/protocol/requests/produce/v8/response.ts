@@ -1,6 +1,6 @@
+import { Decoder } from '../../../decoder';
 import {
   array,
-  defineResponse,
   field,
   int16,
   int32,
@@ -84,14 +84,9 @@ const bodySchema = object([
   field('throttleTime', int32),
 ]);
 
-const raw = defineResponse({
-  schema: bodySchema,
-  parse: parseProduceResponse,
-});
-
 export const produceResponseV8: ResponseDefinition<ProduceResponseV8Body> = {
-  decode: async (rawData) => {
-    const decoded = await raw.decode(rawData);
+  decode: (rawData) => {
+    const decoded = bodySchema.read(new Decoder(rawData));
     return { ...decoded, throttleTime: 0, clientSideThrottleTime: decoded.throttleTime };
   },
   parse: parseProduceResponse,

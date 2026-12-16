@@ -6,6 +6,8 @@ const INT32_SIZE = 4;
 const INT64_SIZE = 8;
 const DOUBLE_SIZE = 8;
 const SET_COPY_MIN_BYTES = 32;
+// Kafka frame and field sizes are int32, so no encoded request can hold more bytes than this.
+const MAX_ENCODED_BYTES = 0x7fffffff;
 
 const MOST_SIGNIFICANT_BIT = 0x80; // 128
 const OTHER_BITS = 0x7f; // 127
@@ -59,17 +61,30 @@ export class Encoder {
   }
 
   static sizeOfVarIntBytes(value: Buffer | string | null | undefined): number {
-    const size = value == null ? -1 : Buffer.byteLength(value);
-
-    if (size < 0) {
+    if (value == null) {
       return Encoder.sizeOfVarInt(-1);
     }
 
+    const size =
+      typeof value === 'string'
+        ? Buffer.byteLength(value)
+        : ArrayBuffer.isView(value)
+          ? value.byteLength
+          : Buffer.byteLength(value);
     return Encoder.sizeOfVarInt(size) + size;
   }
 
+  /**
+   * Returns the smallest power of two greater than `value`, used as the backing buffer capacity.
+   *
+   * @throws RangeError when `value` exceeds the int32 maximum that Kafka sizes allow.
+   */
   static nextPowerOfTwo(value: number): number {
-    return 1 << (31 - Math.clz32(value) + 1);
+    if (value > MAX_ENCODED_BYTES) {
+      throw new RangeError(`Encoder size ${value} exceeds the maximum of ${MAX_ENCODED_BYTES} bytes`);
+    }
+    // Exponentiation, not a shift: `1 << 31` is negative in int32.
+    return 2 ** (32 - Math.clz32(value));
   }
 
   #buf: Buffer;
@@ -87,7 +102,7 @@ export class Encoder {
     }
   }
 
-  #writeBufferInternal(buffer: Buffer): void {
+  #writeBufferInternal(buffer: Uint8Array): void {
     const bufferLength = buffer.length;
     this.#ensureAvailable(bufferLength);
     const target = this.#buf;
@@ -103,6 +118,28 @@ export class Encoder {
       target.set(buffer, offset);
     }
     this.#offset = offset + bufferLength;
+  }
+
+  #writeUtf8String(value: string, byteLength: number): void {
+    this.#ensureAvailable(byteLength);
+    const target = this.#buf;
+    const offset = this.#offset;
+    // A string's UTF-8 byte length equals its UTF-16 length iff every code unit is 7-bit ASCII,
+    // where latin1 and UTF-8 bytes are identical. Short ASCII strings avoid a native call, matching
+    // `#writeBufferInternal`; longer ASCII strings use latin1, which measured faster than utf8 on
+    // Node.js 26 and Bun 1.4.
+    if (byteLength === value.length) {
+      if (byteLength < SET_COPY_MIN_BYTES) {
+        for (let index = 0; index < byteLength; index++) {
+          target[offset + index] = value.charCodeAt(index);
+        }
+      } else {
+        target.write(value, offset, byteLength, 'latin1');
+      }
+    } else {
+      target.write(value, offset, byteLength, 'utf8');
+    }
+    this.#offset = offset + byteLength;
   }
 
   #ensureAvailable(length: number): void {
@@ -210,8 +247,7 @@ export class Encoder {
     const byteLength = Buffer.byteLength(value, 'utf8');
     this.#ensureAvailable(INT16_SIZE + byteLength);
     this.writeInt16(byteLength);
-    this.#buf.write(value, this.#offset, byteLength, 'utf8');
-    this.#offset += byteLength;
+    this.#writeUtf8String(value, byteLength);
     return this;
   }
 
@@ -222,9 +258,7 @@ export class Encoder {
 
     const byteLength = Buffer.byteLength(value, 'utf8');
     this.writeVarInt(byteLength);
-    this.#ensureAvailable(byteLength);
-    this.#buf.write(value, this.#offset, byteLength, 'utf8');
-    this.#offset += byteLength;
+    this.#writeUtf8String(value, byteLength);
     return this;
   }
 
@@ -235,9 +269,7 @@ export class Encoder {
 
     const byteLength = Buffer.byteLength(value, 'utf8');
     this.writeUVarInt(byteLength + 1);
-    this.#ensureAvailable(byteLength);
-    this.#buf.write(value, this.#offset, byteLength, 'utf8');
-    this.#offset += byteLength;
+    this.#writeUtf8String(value, byteLength);
     return this;
   }
 
@@ -246,35 +278,43 @@ export class Encoder {
       return this.writeInt32(-1);
     }
 
-    if (Buffer.isBuffer(value)) {
+    if (typeof value === 'string') {
+      const byteLength = Buffer.byteLength(value, 'utf8');
+      this.#ensureAvailable(INT32_SIZE + byteLength);
+      this.writeInt32(byteLength);
+      this.#writeUtf8String(value, byteLength);
+    } else if (value instanceof Uint8Array) {
       this.#ensureAvailable(INT32_SIZE + value.length);
       this.writeInt32(value.length);
       this.#writeBufferInternal(value);
     } else {
-      const byteLength = Buffer.byteLength(value, 'utf8');
-      this.#ensureAvailable(INT32_SIZE + byteLength);
-      this.writeInt32(byteLength);
-      this.#buf.write(value, this.#offset, byteLength, 'utf8');
-      this.#offset += byteLength;
+      // Throw the standard Node/Bun TypeError for malformed untyped inputs.
+      Buffer.byteLength(value, 'utf8');
     }
 
     return this;
   }
 
-  writeVarIntBytes(value: Buffer | string | null | undefined): this {
+  /**
+   * Writes a varint-length-prefixed byte field (`-1` for `null`/`undefined`). When `value` is a
+   * string and the caller already computed its UTF-8 `byteLength` during a sizing pass, passing it
+   * avoids a second UTF-8 scan; passing a wrong length produces corrupt output.
+   */
+  writeVarIntBytes(value: Buffer | string | null | undefined, byteLength?: number): this {
     if (value == null) {
       return this.writeVarInt(-1);
     }
 
-    if (Buffer.isBuffer(value)) {
+    if (typeof value === 'string') {
+      const length = byteLength ?? Buffer.byteLength(value, 'utf8');
+      this.writeVarInt(length);
+      this.#writeUtf8String(value, length);
+    } else if (value instanceof Uint8Array) {
       this.writeVarInt(value.length);
       this.#writeBufferInternal(value);
     } else {
-      const byteLength = Buffer.byteLength(value, 'utf8');
-      this.writeVarInt(byteLength);
-      this.#ensureAvailable(byteLength);
-      this.#buf.write(value, this.#offset, byteLength, 'utf8');
-      this.#offset += byteLength;
+      // Throw the standard Node/Bun TypeError for malformed untyped inputs.
+      Buffer.byteLength(value, 'utf8');
     }
 
     return this;
@@ -285,15 +325,16 @@ export class Encoder {
       return this.writeVarInt(0);
     }
 
-    if (Buffer.isBuffer(value)) {
+    if (typeof value === 'string') {
+      const byteLength = Buffer.byteLength(value, 'utf8');
+      this.writeUVarInt(byteLength + 1);
+      this.#writeUtf8String(value, byteLength);
+    } else if (value instanceof Uint8Array) {
       this.writeUVarInt(value.length + 1);
       this.#writeBufferInternal(value);
     } else {
-      const byteLength = Buffer.byteLength(value, 'utf8');
-      this.writeUVarInt(byteLength + 1);
-      this.#ensureAvailable(byteLength);
-      this.#buf.write(value, this.#offset, byteLength, 'utf8');
-      this.#offset += byteLength;
+      // Throw the standard Node/Bun TypeError for malformed untyped inputs.
+      Buffer.byteLength(value, 'utf8');
     }
 
     return this;

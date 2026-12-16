@@ -14,7 +14,12 @@ server also rejects direct HTTP writes in read-only mode.
 ## Search and correlate
 
 Date-time fields use a calendar popover and separate 24-hour/minute selectors. **Now** fills the
-current local time, **Clear** removes the filter, and **Done** closes the picker.
+current local time, **Clear** removes the filter, and **Done** closes the picker. Times are in the
+browser's time zone: the field shows the UTC offset, and the popover names the zone. A local time
+that a daylight-saving change skips is marked as not valid, and a scan with it fails instead of
+moving to the next hour. When clocks go back and a local time happens twice, **Repeated time**
+chooses which occurrence to use. The same picker sets the timestamp for **Reset offsets** on a
+consumer group, which also shows the UTC instant it will send.
 
 Enter up to eight comma-separated topic names. **Scan snapshot** captures partition high
 watermarks and reads retained history, optionally starting at a local date/time. The through-time

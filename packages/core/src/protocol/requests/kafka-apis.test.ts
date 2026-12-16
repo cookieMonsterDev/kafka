@@ -9,6 +9,7 @@ describe('protocol/requests/kafka-apis', () => {
         apiKey: API_KEYS[name as keyof typeof API_KEYS],
         apiName: name,
         firstFlexibleVersion: api.firstFlexibleVersion,
+        minImplementedVersion: api.minImplementedVersion,
       });
     }
   });

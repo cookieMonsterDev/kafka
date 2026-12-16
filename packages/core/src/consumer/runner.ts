@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { isRebalancing, isRejectedMember } from '../cluster/error-classifier';
 import { INT_32_MAX_VALUE } from '../constants';
-import { isKafkaError } from '../errors';
+import { isKafkaError, KafkaNonRetriableError } from '../errors';
 import type { InstrumentationEventEmitter } from '../instrumentation/emitter';
 import type { Logger } from '../loggers/index';
 import { retrier, type RetryOptions } from '../retry/index';
@@ -10,7 +10,15 @@ import { runHooks } from '../utils/run-hooks';
 import { Batch } from './batch';
 import type { ConsumerGroupHandle } from './consumer-group';
 import { createFetchManager, type FetchManager } from './fetch-manager';
-import { END_BATCH_PROCESS, FETCH, FETCH_START, REBALANCING, START_BATCH_PROCESS } from './instrumentation-events';
+import {
+  END_BATCH_PROCESS,
+  FETCH,
+  FETCH_START,
+  REBALANCING,
+  START_BATCH_PROCESS,
+  type BatchProcessPayload,
+} from './instrumentation-events';
+import { processBatchWithKeyConcurrency } from './key-concurrency-processor';
 import type { ConsumerHooks, ConsumerRunConfig, EachBatchHandler, Offsets } from './types';
 import { DEFAULT_PREFETCH_MAX_BATCHES, DEFAULT_PREFETCH_MAX_BYTES, estimatePrefetchBytes } from './worker-queue';
 
@@ -25,12 +33,26 @@ const DEFAULT_MAX_RECORDS_EACH_MESSAGE = 500;
 /** Bound the number of records between clock reads when handlers prevent timers from running. */
 const HEARTBEAT_CLOCK_CHECK_RECORDS = 16;
 
+function createBatchProcessPayload(batch: Batch, batchSize: number): BatchProcessPayload {
+  return {
+    topic: batch.topic,
+    partition: batch.partition,
+    highWatermark: batch.highWatermark,
+    offsetLag: batch.offsetLag(),
+    offsetLagLow: batch.offsetLagLow(),
+    batchSize,
+    firstOffset: batch.firstOffset(),
+    lastOffset: batch.lastOffset(),
+  };
+}
+
 export interface RunnerOptions {
   logger: Logger;
   consumerGroup: ConsumerGroupHandle;
   instrumentationEmitter: InstrumentationEventEmitter;
   eachBatchAutoResolve?: boolean;
   concurrency: number;
+  keyConcurrency?: number;
   prefetchMaxBatches?: number;
   prefetchMaxBytes?: number;
   eachBatch?: EachBatchHandler | null;
@@ -94,6 +116,8 @@ export class Runner extends EventEmitter {
    * {@link DEFAULT_MAX_RECORDS_EACH_MESSAGE}; `eachBatch` stays unlimited.
    */
   maxRecords: number | null;
+  /** Max in-flight messages per partition for `eachMessage`, ordered per key. `1` keeps the sequential path. */
+  readonly keyConcurrency: number;
   fetchManager: FetchManager<Batch>;
   running = false;
   shuttingDown = false;
@@ -110,6 +134,7 @@ export class Runner extends EventEmitter {
     instrumentationEmitter,
     eachBatchAutoResolve = true,
     concurrency,
+    keyConcurrency = 1,
     prefetchMaxBatches = DEFAULT_PREFETCH_MAX_BATCHES,
     prefetchMaxBytes = DEFAULT_PREFETCH_MAX_BYTES,
     eachBatch,
@@ -122,6 +147,9 @@ export class Runner extends EventEmitter {
     maxRecords,
   }: RunnerOptions) {
     super();
+    if (!Number.isInteger(keyConcurrency) || keyConcurrency < 1) {
+      throw new KafkaNonRetriableError('Consumer keyConcurrency must be a positive integer.');
+    }
     this.logger = logger.namespace('Runner');
     this.consumerGroup = consumerGroup;
     this.instrumentationEmitter = instrumentationEmitter;
@@ -134,6 +162,7 @@ export class Runner extends EventEmitter {
     this.hasAutoCommitCadence = hasAutoCommitCadence;
     this.hooks = hooks;
     this.maxRecords = maxRecords ?? null;
+    this.keyConcurrency = keyConcurrency;
     this.fetchManager = createFetchManager<Batch>({
       logger: this.logger,
       getNodeIds: () => this.consumerGroup.getNodeIds(),
@@ -290,9 +319,11 @@ export class Runner extends EventEmitter {
     });
 
     try {
+      await this.consumerGroup.flushPendingCommits?.();
       await this.fetchManager.stop();
       await this.waitForConsumer();
       try {
+        await this.consumerGroup.flushPendingCommits?.();
         await this.autoCommitOffsets();
       } catch {
         // Best-effort final commit so interval/threshold users do not lose offsets on disconnect.
@@ -328,6 +359,7 @@ export class Runner extends EventEmitter {
       await this.consumerGroup.heartbeat();
     } catch (e) {
       if (isRebalancing(e)) {
+        await this.consumerGroup.flushPendingCommits?.();
         await this.autoCommitOffsets();
       }
       throw e;
@@ -378,6 +410,33 @@ export class Runner extends EventEmitter {
     // untouched). With `autoCommitInterval` or `autoCommitThreshold` set, a commit can happen
     // between slices; otherwise `handleBatch` commits once after the whole batch.
     const maxRecords = this.maxRecords ?? DEFAULT_MAX_RECORDS_EACH_MESSAGE;
+
+    if (this.keyConcurrency > 1) {
+      const windowSize = Math.max(maxRecords, this.keyConcurrency);
+      await processBatchWithKeyConcurrency({
+        batch,
+        keyConcurrency: this.keyConcurrency,
+        maxRecords,
+        windowSize,
+        eachMessage,
+        hooks: this.hooks,
+        logger: this.logger,
+        isRunning: () => this.running && !this.shuttingDown,
+        resolveOffset,
+        pause,
+        heartbeat,
+        heartbeatIfDue: () => this.heartbeatIfDue(),
+        isHeartbeatDue: () => this.#heartbeatDue,
+        commitBetweenSlices: () => this.autoCommitOffsetsBetweenSlices(),
+        autoCommitOnError: () => this.autoCommitOffsets(),
+        registerActiveDrain: partitionState
+          ? (waitUntilDrained) =>
+              this.consumerGroup.partitionPipeline.registerActiveDrain(partitionState, waitUntilDrained)
+          : undefined,
+      });
+      return;
+    }
+
     let recordsInCurrentSlice = 0;
     let handledMessages = 0;
     let recordsUntilHeartbeatCheck = HEARTBEAT_CLOCK_CHECK_RECORDS;
@@ -577,40 +636,36 @@ export class Runner extends EventEmitter {
       return;
     }
 
-    const startBatchProcess = Date.now();
-    const payload = {
-      topic: batch.topic,
-      partition: batch.partition,
-      highWatermark: batch.highWatermark,
-      offsetLag: batch.offsetLag(),
-      offsetLagLow: batch.offsetLagLow(),
-      batchSize: batch.messages.length,
-      firstOffset: batch.firstOffset(),
-      lastOffset: batch.lastOffset(),
-    };
+    const isEmptyDueToFiltering = batch.isEmptyDueToFiltering();
+    if (!isEmptyDueToFiltering && batch.isEmpty()) {
+      await this.heartbeatIfDue();
+      return;
+    }
 
-    if (batch.isEmptyDueToFiltering()) {
-      this.instrumentationEmitter.emit(START_BATCH_PROCESS, payload);
+    const startBatchProcess = Date.now();
+    const batchSize = batch.messages.length;
+    const payload = this.instrumentationEmitter.hasListeners(START_BATCH_PROCESS)
+      ? createBatchProcessPayload(batch, batchSize)
+      : undefined;
+
+    if (isEmptyDueToFiltering) {
+      if (payload) {
+        this.instrumentationEmitter.emit(START_BATCH_PROCESS, payload);
+      }
       this.consumerGroup.resolveOffset({
         topic: batch.topic,
         partition: batch.partition,
         offset: batch.lastOffset(),
       });
       await this.autoCommitOffsetsIfNecessary();
-      this.instrumentationEmitter.emit(END_BATCH_PROCESS, {
-        ...payload,
-        duration: Date.now() - startBatchProcess,
-      });
+      this.#emitEndBatchProcess(batch, batchSize, payload, startBatchProcess);
       await this.heartbeatIfDue();
       return;
     }
 
-    if (batch.isEmpty()) {
-      await this.heartbeatIfDue();
-      return;
+    if (payload) {
+      this.instrumentationEmitter.emit(START_BATCH_PROCESS, payload);
     }
-
-    this.instrumentationEmitter.emit(START_BATCH_PROCESS, payload);
 
     if (this.eachMessage) {
       await this.processEachMessage(batch);
@@ -618,14 +673,34 @@ export class Runner extends EventEmitter {
       await this.processEachBatch(batch);
     }
 
+    this.#emitEndBatchProcess(batch, batchSize, payload, startBatchProcess);
+
+    // With `keyConcurrency > 1`, when the partition is revoking or was unassigned during
+    // processing, `changeAssignment` owns the revoked partition's commit and reconciliation
+    // (or the partition was lost and must not be committed).
+    if (
+      this.keyConcurrency <= 1 ||
+      (batch.partitionState?.isRevoking !== true && batch.partitionState?.isAssigned !== false)
+    ) {
+      // With neither autoCommitInterval nor autoCommitThreshold set, this is the batch's only commit.
+      await this.autoCommitOffsetsIfNecessary();
+      await this.heartbeatIfDue();
+    }
+  }
+
+  #emitEndBatchProcess(
+    batch: Batch,
+    batchSize: number,
+    payload: BatchProcessPayload | undefined,
+    startBatchProcess: number,
+  ): void {
+    if (!this.instrumentationEmitter.hasListeners(END_BATCH_PROCESS)) return;
+    // `offsetLag`, `firstOffset`, and `lastOffset` read `messagesWithinOffset`, so building the
+    // END-only payload after the handler runs is unaffected by handler mutations to `batch.messages`.
     this.instrumentationEmitter.emit(END_BATCH_PROCESS, {
-      ...payload,
+      ...(payload ?? createBatchProcessPayload(batch, batchSize)),
       duration: Date.now() - startBatchProcess,
     });
-
-    // With neither autoCommitInterval nor autoCommitThreshold set, this is the batch's only commit.
-    await this.autoCommitOffsetsIfNecessary();
-    await this.heartbeatIfDue();
   }
 
   autoCommitOffsets(): Promise<void> | undefined {
@@ -662,6 +737,19 @@ export class Runner extends EventEmitter {
       return undefined;
     }
 
+    if (this.consumerGroup.commitLingerMs && this.consumerGroup.enqueueCommitOffsets) {
+      if (offsets.topics.length === 0) {
+        return (this.consumerGroup.flushPendingCommits?.() ?? Promise.resolve()).then(() =>
+          this.#commitOffsetsWithRetry(offsets),
+        );
+      }
+      return this.consumerGroup.enqueueCommitOffsets(offsets);
+    }
+
+    return this.#commitOffsetsWithRetry(offsets);
+  }
+
+  #commitOffsetsWithRetry(offsets: Offsets): Promise<void> {
     return this.retrier(async (bail, retryCount, retryTime) => {
       try {
         await this.consumerGroup.commitOffsets(offsets);

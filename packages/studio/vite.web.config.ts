@@ -62,11 +62,19 @@ export function spaPlugins(): PluginOption[] {
 // core/config, while this one targets browsers and bundles everything it needs.
 export default defineConfig({
   root: 'src/web',
+  // Relative base lets one build serve under any `--base-path`; `src/server/static.ts` rewrites
+  // `./` references in `index.html` to `${basePath}/` at serve time so deep links resolve too.
+  base: './',
   plugins: [...spaPlugins(), precompressAssets()],
   build: {
     outDir: '../../dist/web',
+    // `src/server/static.ts` answers a miss under `/assets/` with a 404 instead of the SPA, so a
+    // stale chunk URL fails loudly. Keep the two in step.
+    assetsDir: 'assets',
     emptyOutDir: true,
     sourcemap: true,
     target: 'es2022',
   },
+  // The stream SharedWorker is created with `type: 'module'` (src/web/lib/streams/index.ts).
+  worker: { format: 'es' },
 });

@@ -18,7 +18,7 @@ describe('protocol/requests/fetch/v1/response', () => {
         headers: {},
       }),
     );
-    await expect(fetchResponseV1().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV1().parse(data)).toBeTruthy();
   });
 
   it('decodes a gzip MessageSet fixture', async () => {

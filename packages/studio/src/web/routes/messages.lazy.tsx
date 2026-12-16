@@ -1,8 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { Download, Inbox, Play } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { createLazyRoute } from '@tanstack/react-router';
-import type { MessageRecord } from '../../shared/contracts/message';
 import { downloadMessagesAsJsonl } from '../components/messages/export';
 import { MessageDetailRail } from '../components/messages/detail-rail';
 import { MessageFilters, type MessageFiltersValue } from '../components/messages/filters';
@@ -13,7 +12,7 @@ import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
 import { ErrorState } from '../components/ui/error-state';
 import { Skeleton } from '../components/ui/skeleton';
-import { decodeMessageField } from '../lib/decode';
+import { matchesSearch } from '../lib/decoded-message';
 import { listMessages, messagesQueryKeys, tailUrl } from '../lib/messages-api';
 import { useMessageTail } from '../lib/sse';
 import { getTopic, topicQueryKeys } from '../lib/topics-api';
@@ -25,20 +24,6 @@ export const Route = createLazyRoute('/messages')({
 const HISTORY_LIMIT = 200;
 
 type Mode = 'history' | 'live';
-
-function matchesSearch(message: MessageRecord, search: string, decoder: MessageFiltersValue['decoder']): boolean {
-  const query = search.trim().toLowerCase();
-  if (query === '') return true;
-
-  const key = message.key === null ? '' : decodeMessageField(message.key, decoder).text;
-  const value = message.value === null ? '' : decodeMessageField(message.value, decoder).text;
-  if (key.toLowerCase().includes(query) || value.toLowerCase().includes(query)) return true;
-
-  return Object.entries(message.headers).some(([headerKey, headerValue]) => {
-    if (headerKey.toLowerCase().includes(query)) return true;
-    return headerValue !== null && decodeMessageField(headerValue, decoder).text.toLowerCase().includes(query);
-  });
-}
 
 function MessagesPage() {
   const { topic: initialTopic } = Route.useSearch();
@@ -82,9 +67,11 @@ function MessagesPage() {
   );
 
   const messages = mode === 'history' ? (historyQuery.data?.messages ?? []) : tail.messages;
+  // Typing re-renders the search field right away; filtering by the new text follows in a render React can interrupt.
+  const search = useDeferredValue(filters.search);
   const filtered = useMemo(
-    () => messages.filter((message) => matchesSearch(message, filters.search, filters.decoder)),
-    [messages, filters.search, filters.decoder, matchesSearch],
+    () => messages.filter((message) => matchesSearch(message, search, filters.decoder)),
+    [messages, search, filters.decoder],
   );
   const selected = filtered.find((message) => messageKey(message) === selectedKey) ?? null;
 
@@ -129,7 +116,7 @@ function MessagesPage() {
         size="sm"
         className="ml-auto shrink-0"
         disabled={filtered.length === 0}
-        onClick={() => downloadMessagesAsJsonl(filtered, filters.decoder, `${topic ?? 'messages'}.jsonl`)}
+        onClick={() => void downloadMessagesAsJsonl(filtered, filters.decoder, `${topic ?? 'messages'}.jsonl`)}
       >
         <Download className="size-4" aria-hidden="true" />
         <span className="max-sm:sr-only">Export</span>
@@ -187,6 +174,7 @@ function MessagesPage() {
             selectedKey={selectedKey}
             onSelectKey={setSelectedKey}
             droppedCount={tail.droppedCount}
+            missedRanges={tail.missedRanges}
           />
         )}
       </section>

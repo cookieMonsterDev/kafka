@@ -1,4 +1,4 @@
-import { isStaleCoordinator, isStaleMetadata } from '../../cluster/error-classifier';
+import { isStaleCoordinator, isStaleMemberEpoch, isStaleMetadata } from '../../cluster/error-classifier';
 import type { Cluster } from '../../cluster/index';
 import { KafkaNonRetriableError } from '../../errors';
 import type { InstrumentationEventEmitter } from '../../instrumentation/emitter';
@@ -21,7 +21,7 @@ import type {
   TopicOffsets,
   TopicPartitionOffset,
 } from '../types';
-import type { CommitTarget } from './commit-target';
+import type { CommitIdentity, CommitTarget } from './commit-target';
 import { initializeConsumerOffsets } from './initialize-consumer-offsets';
 import { isInvalidOffset } from './is-invalid-offset';
 import { ResolvedOffsets } from './resolved-offsets';
@@ -40,6 +40,11 @@ export interface OffsetTrackerOptions {
   logger: Logger;
   /** Ordered async `onCommit` hook. See {@link ConsumerHooks}. */
   hooks?: ConsumerHooks;
+}
+
+interface CommitPayload extends CommitIdentity {
+  groupId: string;
+  topics: TopicOffsets[];
 }
 
 /**
@@ -62,6 +67,10 @@ export class OffsetTracker {
   readonly #hooks: ConsumerHooks | undefined;
   readonly #resolvedOffsets = new ResolvedOffsets();
   #assignment: MemberAssignment = Object.create(null) as MemberAssignment;
+  /** Monotonic counter bumped on each `updateAssignment`; tracks continuous partition ownership. */
+  #assignmentSeq = 0;
+  /** The `#assignmentSeq` when each currently-owned partition was most recently gained. */
+  #ownedTerm: Record<string, Record<number, number>> = Object.create(null) as Record<string, Record<number, number>>;
   #lastCommit = Date.now();
 
   constructor({
@@ -86,6 +95,22 @@ export class OffsetTracker {
     this.#hooks = hooks;
   }
 
+  /** Whether this tracker commits as a group member (rather than in assign mode). */
+  get isGroupMember(): boolean {
+    return this.#target.isGroupMember;
+  }
+
+  /** Monotonic sequence incremented on every `updateAssignment` call. */
+  get assignmentSeq(): number {
+    return this.#assignmentSeq;
+  }
+
+  /** Whether `topic`/`partition` has been continuously owned since `sinceAssignmentSeq`. */
+  isContinuouslyOwned(topic: string, partition: number, sinceAssignmentSeq: number): boolean {
+    const term = this.#ownedTerm[topic]?.[partition];
+    return term !== undefined && term <= sinceAssignmentSeq;
+  }
+
   /**
    * Installs the member's new assignment. Partitions in both the old and the new assignment keep
    * their offsets. Revoked partitions lose theirs, and gained ones look their committed offset up
@@ -94,9 +119,28 @@ export class OffsetTracker {
    */
   updateAssignment(assignment: MemberAssignment): void {
     const previousAssignment = this.#assignment;
+    const previousOwnedTerm = this.#ownedTerm;
+    const nextSeq = ++this.#assignmentSeq;
     this.#assignment = assignment;
     const isRetained = (topic: string, partition: number): boolean =>
       previousAssignment[topic]?.includes(partition) === true && assignment[topic]?.includes(partition) === true;
+
+    const nextOwnedTerm: Record<string, Record<number, number>> = Object.create(null) as Record<
+      string,
+      Record<number, number>
+    >;
+    for (const topic of Object.keys(assignment)) {
+      const partitions = assignment[topic] ?? [];
+      if (partitions.length === 0) continue;
+      const topicTerms: Record<number, number> = Object.create(null) as Record<number, number>;
+      for (const partition of partitions) {
+        topicTerms[partition] = isRetained(topic, partition)
+          ? (previousOwnedTerm[topic]?.[partition] ?? nextSeq)
+          : nextSeq;
+      }
+      nextOwnedTerm[topic] = topicTerms;
+    }
+    this.#ownedTerm = nextOwnedTerm;
 
     for (const changedAssignment of [previousAssignment, assignment]) {
       for (const topic of Object.keys(changedAssignment)) {
@@ -266,17 +310,23 @@ export class OffsetTracker {
       return;
     }
 
-    const payload = { groupId, ...this.#target.commitIdentity(), topics };
+    const identity = this.#target.commitIdentity();
+    let payload: CommitPayload = { groupId, ...identity, topics };
 
     try {
-      const coordinator = await this.#target.coordinator();
-      await coordinator.send(OffsetCommit, { ...payload, topics: this.#withTopicIds(topics) });
-      this.#instrumentationEmitter.emit(COMMIT_OFFSETS, payload);
-      this.#markCommitted(topics);
+      const committed = await this.#sendOffsetCommit(groupId, identity, topics, (attempt) => {
+        payload = attempt;
+      });
+      if (committed === null) {
+        return;
+      }
+
+      this.#instrumentationEmitter.emit(COMMIT_OFFSETS, committed);
+      this.#markCommitted(committed.topics);
 
       this.#lastCommit = Date.now();
       if (this.#hooks?.onCommit?.length) {
-        await runHooks(this.#hooks.onCommit, payload, 'onCommit', this.#logger);
+        await runHooks(this.#hooks.onCommit, committed, 'onCommit', this.#logger);
       }
     } catch (e) {
       // A topic id the coordinator does not know (UNKNOWN_TOPIC_ID) means the metadata is stale.
@@ -369,12 +419,87 @@ export class OffsetTracker {
    * offsets, so it is not reported through `COMMIT_OFFSETS` or `onCommit`.
    */
   async #sendCommit(groupId: string, topics: TopicOffsets[]): Promise<void> {
-    const coordinator = await this.#target.coordinator();
-    await coordinator.send(OffsetCommit, {
-      groupId,
-      ...this.#target.commitIdentity(),
-      topics: this.#withTopicIds(topics),
-    });
+    await this.#sendOffsetCommit(groupId, this.#target.commitIdentity(), topics);
+  }
+
+  /**
+   * Sends one `OffsetCommit` and, on `STALE_MEMBER_EPOCH` (KIP-848), waits for a newer member
+   * epoch and resends once for the partitions this member still continuously owns. Returns the
+   * committed payload, or `null` when none of the requested partitions remained owned after the
+   * refresh.
+   */
+  async #sendOffsetCommit(
+    groupId: string,
+    identity: CommitIdentity,
+    topics: TopicOffsets[],
+    onAttempt?: (payload: CommitPayload) => void,
+  ): Promise<CommitPayload | null> {
+    const sentAssignmentSeq = this.#assignmentSeq;
+    const payload: CommitPayload = { groupId, ...identity, topics };
+    onAttempt?.(payload);
+
+    try {
+      const coordinator = await this.#target.coordinator();
+      await coordinator.send(OffsetCommit, { ...payload, topics: this.#withTopicIds(topics) });
+      return payload;
+    } catch (e) {
+      if (!isStaleMemberEpoch(e)) {
+        throw e;
+      }
+
+      if (!(await this.#target.refreshMemberEpoch(identity))) {
+        throw e;
+      }
+
+      const { ownedTopics, droppedPartitions } = this.#partitionContinuouslyOwned(topics, sentAssignmentSeq);
+      if (droppedPartitions.length > 0) {
+        this.#logger.debug(
+          'Dropping partitions no longer continuously owned before retrying STALE_MEMBER_EPOCH commit',
+          {
+            groupId,
+            memberId: identity.memberId,
+            droppedPartitions,
+          },
+        );
+      }
+      if (ownedTopics.length === 0) {
+        return null;
+      }
+
+      const retryPayload: CommitPayload = { groupId, ...this.#target.commitIdentity(), topics: ownedTopics };
+      onAttempt?.(retryPayload);
+      const coordinator = await this.#target.coordinator();
+      await coordinator.send(OffsetCommit, { ...retryPayload, topics: this.#withTopicIds(ownedTopics) });
+      return retryPayload;
+    }
+  }
+
+  /**
+   * Splits `topics` into partitions that have remained continuously owned since `sentAssignmentSeq`
+   * (never revoked or lost and re-gained in between) and those dropped from the retry.
+   */
+  #partitionContinuouslyOwned(
+    topics: readonly TopicOffsets[],
+    sentAssignmentSeq: number,
+  ): { ownedTopics: TopicOffsets[]; droppedPartitions: TopicPartition[] } {
+    const ownedTopics: TopicOffsets[] = [];
+    const droppedPartitions: TopicPartition[] = [];
+
+    for (const { topic, partitions } of topics) {
+      const ownedPartitions = [];
+      for (const entry of partitions) {
+        if (this.isContinuouslyOwned(topic, entry.partition, sentAssignmentSeq)) {
+          ownedPartitions.push(entry);
+        } else {
+          droppedPartitions.push({ topic, partition: entry.partition });
+        }
+      }
+      if (ownedPartitions.length > 0) {
+        ownedTopics.push({ topic, partitions: ownedPartitions });
+      }
+    }
+
+    return { ownedTopics, droppedPartitions };
   }
 
   /** Adds each topic's id from the cluster metadata, where it has one, so the request can address it by id. */

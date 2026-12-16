@@ -19,9 +19,10 @@ import { createMetricsRecorder, type MetricsRecorder } from './instrumentation/m
 import { consoleLogCreator } from './loggers/console';
 import { createLogger, LOG_LEVELS, type Logger } from './loggers/index';
 import { createDefaultSocketFactory } from './network/socket-factory';
-import { createProducer, type Producer } from './producer/index';
+import { createProducer, DEFAULT_MAX_IN_FLIGHT_REQUESTS, type Producer } from './producer/index';
 import { createShareConsumer, type ShareConsumer } from './share-consumer/index';
 import { ISOLATION_LEVEL, type IsolationLevel } from './protocol/enums/isolation-level';
+import { normalizeApiVersionCaps } from './protocol/requests/api-version-caps';
 import type { AdminConfig, ConsumerConfig, KafkaConfig, ProducerConfig, ShareConsumerConfig } from './types/index';
 import { once } from './utils/once';
 
@@ -68,6 +69,7 @@ export class Kafka {
   readonly #metrics: MetricsRecorder | null;
   readonly #fileConfig: KafkaFileConfig | null;
   readonly #configSource: KafkaConfigSource;
+  readonly #enforceRequestTimeout: boolean;
 
   /**
    * @param explicit Options passed directly to this call. Anything left unset is filled from a
@@ -103,9 +105,12 @@ export class Kafka {
       reconnectBackoffMs,
       reconnectBackoffMaxMs,
       enableMetricsPush,
+      apiVersions,
     } = resolved.config;
+    const apiVersionCaps = normalizeApiVersionCaps(apiVersions);
     this.#fileConfig = resolved.fileConfig;
     this.#configSource = buildKafkaConfigSource(explicit, resolved.fileConfig, resolved.path);
+    this.#enforceRequestTimeout = enforceRequestTimeout;
     this.#logger = createLogger({ level: logLevel, logCreator });
     this.#clusterRetry = retry;
     this.#metrics = createMetricsRecorder(metrics);
@@ -156,6 +161,7 @@ export class Kafka {
         reconnectBackoffMs,
         reconnectBackoffMaxMs,
         enableMetricsPush,
+        apiVersionCaps,
       });
   }
 
@@ -172,7 +178,7 @@ export class Kafka {
       idempotent,
       transactionalId,
       transactionTimeout,
-      maxInFlightRequests = 5,
+      maxInFlightRequests = DEFAULT_MAX_IN_FLIGHT_REQUESTS,
       acks,
       compression,
       compressionLevel,
@@ -205,6 +211,7 @@ export class Kafka {
       idempotent,
       transactionalId,
       transactionTimeout,
+      maxInFlightRequests,
       instrumentationEmitter,
       acks,
       compression,
@@ -232,6 +239,8 @@ export class Kafka {
       sessionTimeout,
       rebalanceTimeout,
       heartbeatInterval,
+      leaveGroupTimeout,
+      commitLingerMs,
       maxBytesPerPartition,
       minBytes,
       maxBytes,
@@ -268,6 +277,8 @@ export class Kafka {
       sessionTimeout,
       rebalanceTimeout,
       heartbeatInterval,
+      leaveGroupTimeout: leaveGroupTimeout ?? (this.#enforceRequestTimeout ? cluster.requestTimeout : undefined),
+      commitLingerMs,
       maxBytesPerPartition,
       minBytes,
       maxBytes,

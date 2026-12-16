@@ -53,6 +53,7 @@ export async function benchProduceLinger(): Promise<BenchStats | null> {
     bufferMemory: undefined,
     deliveryTimeoutMs: 120_000,
     maxRequestSize: 1_048_576,
+    maxInFlightRequests: 5,
     mergeWhileInFlight: true,
   });
   const call = {

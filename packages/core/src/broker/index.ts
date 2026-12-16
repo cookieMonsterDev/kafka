@@ -8,6 +8,7 @@ import { isRebootstrapRequired, isUnsupportedVersion } from '../cluster/error-cl
 import type { Logger } from '../loggers/index';
 import type { ConnectionPool } from '../network/connection-pool';
 import { asTypedSend } from '../network/connection';
+import { API_KEYS } from '../protocol/requests/api-keys';
 import { ApiVersions } from '../protocol/requests/api-versions/index';
 import {
   finalizedFeatureLevels,
@@ -16,10 +17,11 @@ import {
 } from '../protocol/requests/api-versions/feature-fields';
 import type { ApiVersionsResponseV1Body } from '../protocol/requests/api-versions/v1/response';
 import type { ApiVersionsResponseV3Body } from '../protocol/requests/api-versions/v3/response';
-import { lookup } from '../protocol/requests/index';
+import { applyApiVersionCaps, lookup } from '../protocol/requests/index';
 import type {
   BrokerVersions,
   LazyRequestFamily,
+  NormalizedApiVersionCaps,
   ProtocolFactory,
   ProtocolResult,
   RequestFamily,
@@ -40,6 +42,14 @@ function isApiVersionsNegotiationFallback(error: unknown): boolean {
   return error instanceof RangeError || error instanceof KafkaInvalidVarIntError;
 }
 
+export interface BrokerSendOptions {
+  /**
+   * Exact timeout in ms for this single request, overriding the connection's `requestTimeout`
+   * (may be shorter or longer) and enforced even when `enforceRequestTimeout` is false.
+   */
+  requestTimeout?: number;
+}
+
 export interface BrokerOptions {
   connectionPool: ConnectionPool;
   logger: Logger;
@@ -50,6 +60,8 @@ export interface BrokerOptions {
    */
   clusterId?: string | null;
   versions?: BrokerVersions | null;
+  /** Validated per-apiKey maximum version caps from `KafkaConfig.apiVersions`. */
+  apiVersionCaps?: NormalizedApiVersionCaps;
   /** The finalized feature levels that came with cached `versions`. */
   finalizedFeatures?: FinalizedFeatureLevels;
   authenticationTimeout?: number;
@@ -66,7 +78,12 @@ export class Broker {
   clusterId: string | null;
   rootLogger: Logger;
   logger: Logger;
+  /** Effective per-apiKey version ranges, after applying any `apiVersionCaps`. */
   versions: BrokerVersions | null;
+  /** Raw per-apiKey version ranges advertised by the broker, before `apiVersionCaps`. */
+  advertisedVersions: BrokerVersions | null;
+  /** Validated per-apiKey maximum version caps from `KafkaConfig.apiVersions`. */
+  readonly apiVersionCaps: NormalizedApiVersionCaps | undefined;
   /**
    * The finalized feature levels, such as `transaction.version`, from the same ApiVersions
    * response as `versions`; empty before ApiVersions v3.
@@ -84,6 +101,7 @@ export class Broker {
     nodeId = null,
     clusterId = null,
     versions = null,
+    apiVersionCaps,
     finalizedFeatures = {},
     authenticationTimeout = 10_000,
     allowAutoTopicCreation = true,
@@ -93,7 +111,9 @@ export class Broker {
     this.clusterId = clusterId;
     this.rootLogger = logger;
     this.logger = logger.namespace('Broker');
-    this.versions = versions;
+    this.apiVersionCaps = apiVersionCaps;
+    this.advertisedVersions = versions;
+    this.versions = versions == null ? null : applyApiVersionCaps(versions, apiVersionCaps);
     this.finalizedFeatures = finalizedFeatures;
     this.authenticationTimeout = authenticationTimeout;
     this.allowAutoTopicCreation = allowAutoTopicCreation;
@@ -135,7 +155,8 @@ export class Broker {
       ) {
         try {
           const negotiated = await this.#negotiateApiVersions();
-          this.versions = negotiated.versions;
+          this.advertisedVersions = negotiated.versions;
+          this.versions = applyApiVersionCaps(negotiated.versions, this.apiVersionCaps);
           this.finalizedFeatures = negotiated.finalizedFeatures;
         } catch (e) {
           // The socket leads to another broker or cluster; keep nothing open on it.
@@ -145,13 +166,16 @@ export class Broker {
       }
       this.connectionPool.setVersions(this.versions);
 
-      this.lookupRequest = lookup(this.versions);
+      this.lookupRequest = lookup(this.advertisedVersions ?? this.versions, this.apiVersionCaps);
 
       if (connection.getSupportAuthenticationProtocol() === null) {
         let supportAuthenticationProtocol = false;
         try {
           this.lookupRequest(SaslAuthenticate);
-          supportAuthenticationProtocol = true;
+          const handshakeMax = this.versions[API_KEYS.SaslHandshake]?.maxVersion;
+          // KIP-152: SaslAuthenticate framing requires SaslHandshake v1+. When SaslHandshake is
+          // advertised or capped at v0, the broker expects raw SASL framing instead.
+          supportAuthenticationProtocol = handshakeMax === undefined || handshakeMax >= 1;
         } catch {
           supportAuthenticationProtocol = false;
         }
@@ -186,7 +210,10 @@ export class Broker {
   async #negotiateApiVersions(): Promise<{ versions: BrokerVersions; finalizedFeatures: FinalizedFeatureLevels }> {
     let response: (ApiVersionsResponseV1Body & Partial<ApiVersionsFeatureFields>) | undefined;
     const requestOptions = this.#expectedIdentity() ?? {};
-    const availableVersions = [...ApiVersions.versions].sort((a, b) => b - a);
+    const apiVersionsCap = this.apiVersionCaps?.[ApiVersions.apiKey];
+    const availableVersions = ApiVersions.versions
+      .filter((version) => apiVersionsCap === undefined || version <= apiVersionsCap)
+      .sort((a, b) => b - a);
     const oldestVersion = availableVersions[availableVersions.length - 1];
 
     // Find the best version implemented by the server. Flexible ApiVersions (v3+) uses a v2
@@ -236,8 +263,13 @@ export class Broker {
     const brokerMax = advertised?.maxVersion ?? 0;
     const featureVersions = ApiVersions.versions.filter((version) => version >= 3 && version <= brokerMax);
     if (featureVersions.length === 0) {
+      const cap = this.apiVersionCaps?.[ApiVersions.apiKey];
+      const message =
+        cap != null && cap < 3
+          ? `DescribeFeatures requires ApiVersions v3 or newer (capped at ${cap})`
+          : 'DescribeFeatures requires ApiVersions v3 or newer on the broker';
       throw new KafkaProtocolError({
-        message: 'DescribeFeatures requires ApiVersions v3 or newer on the broker',
+        message,
         retriable: false,
       });
     }
@@ -259,19 +291,20 @@ export class Broker {
   send<Options, Response>(
     family: RequestFamily<Options, Response> | LazyRequestFamily<Options, Response>,
     options: NoInfer<Options>,
+    sendOptions?: BrokerSendOptions,
   ): Promise<Response> {
     if ('load' in family) {
-      return family.load().then((loaded) => this.send(loaded, options));
+      return family.load().then((loaded) => this.send(loaded, options, sendOptions));
     }
 
     try {
-      const response = this.#sendOnce(family, options);
+      const response = this.#sendOnce(family, options, sendOptions);
       if (family.retryOptions === undefined) return response;
 
       return response.catch((error: unknown) => {
         const retryOptions = family.retryOptions?.(error, options);
         if (retryOptions === undefined) throw error;
-        return this.#sendOnce(family, retryOptions);
+        return this.#sendOnce(family, retryOptions, sendOptions);
       });
     } catch (e) {
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- forward the failure as-is
@@ -279,7 +312,11 @@ export class Broker {
     }
   }
 
-  #sendOnce<Options, Response>(family: RequestFamily<Options, Response>, callerOptions: Options): Promise<Response> {
+  #sendOnce<Options, Response>(
+    family: RequestFamily<Options, Response>,
+    callerOptions: Options,
+    sendOptions?: BrokerSendOptions,
+  ): Promise<Response> {
     const options = family.prepareOptions === undefined ? callerOptions : family.prepareOptions(callerOptions);
     let protocol = this.lookupRequest(family)(options);
 
@@ -295,15 +332,19 @@ export class Broker {
 
     if (family.parseResponse !== undefined) protocol = withParseResponse(protocol, family, options);
 
-    const response = this.#sendRequest<Response>(protocol);
+    const response = this.#sendRequest<Response>(protocol, sendOptions);
     // Only a request that may expect no response (Produce, with `acks: 0`) resolves without one; its
     // family's response type includes `undefined`. Every other response is checked here once.
     if (protocol.request.expectResponse !== undefined) return response as Promise<Response>;
     return response.then(requireResponse);
   }
 
-  #sendRequest<T>(protocolResult: ProtocolResult): Promise<T | undefined> {
-    return this.connectionPool.send<T>(asTypedSend<T>(protocolResult)).catch(async (e: unknown) => {
+  #sendRequest<T>(protocolResult: ProtocolResult, sendOptions?: BrokerSendOptions): Promise<T | undefined> {
+    const typed = asTypedSend<T>(protocolResult);
+    if (sendOptions?.requestTimeout != null) {
+      typed.requestTimeoutOverride = sendOptions.requestTimeout;
+    }
+    return this.connectionPool.send<T>(typed).catch(async (e: unknown) => {
       if (e instanceof KafkaConnectionClosedError) {
         await this.disconnect();
       }

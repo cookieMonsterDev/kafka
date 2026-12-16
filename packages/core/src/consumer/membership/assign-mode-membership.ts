@@ -35,4 +35,8 @@ export class AssignModeMembership implements GroupMembership {
   async leave(): Promise<void> {}
 
   resetRejectedMember(): void {}
+
+  async refreshMemberEpoch(): Promise<boolean> {
+    return false;
+  }
 }

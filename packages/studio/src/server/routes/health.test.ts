@@ -25,6 +25,18 @@ describe('registerHealthRoutes', () => {
     startedAt: new Date(Date.now() - 5000),
   };
 
+  it('serves /healthz with only status ok and no-store', async () => {
+    const router = new Router();
+    registerHealthRoutes(router, context);
+
+    await withServer(router, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/healthz`, { headers: { host: '10.0.0.12:5757' } });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      await expect(res.json()).resolves.toEqual({ status: 'ok' });
+    });
+  });
+
   it('serves /api/health with version, readOnly, and uptime', async () => {
     const router = new Router();
     registerHealthRoutes(router, context);

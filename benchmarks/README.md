@@ -296,10 +296,15 @@ The [Benchmarks page](../packages/docs/src/content/docs/core/reference/benchmark
 
 ```sh
 pnpm docs:benchmarks --competitors benchmarks/results/raw/<session> --core benchmarks/results/raw/<session>
+pnpm docs:benchmarks --competitors <new session> --core <new session> --competitors-fallback <older session>
 pnpm docs:benchmarks --crc benchmarks/results/raw/<session>   # a session run with --crc-ab
 pnpm docs:benchmarks           # re-render from the committed packages/docs/src/data/benchmarks/comparison.json
 pnpm docs:benchmarks --check   # fail if the page or the JSON is out of date
 ```
+
+`--competitors-fallback` keeps the cells of every competitor the new session did not run, for example a
+session run with `--clients kafka-core,platformatic` after a Platformatic bump: KafkaJS and Confluent then come from
+the older session, and the Environment table names both sessions.
 
 The page shows the payload shape and an example record, planned counts, measured time, wire settings, and the
 broker and client resource limits. Its CRC32C verification section shows the reproduction command and settings

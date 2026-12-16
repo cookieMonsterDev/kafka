@@ -115,6 +115,8 @@ export interface ConsumerOptions {
   sessionTimeout?: number;
   rebalanceTimeout?: number;
   heartbeatInterval?: number;
+  leaveGroupTimeout?: number;
+  commitLingerMs?: number;
   maxBytesPerPartition?: number;
   minBytes?: number;
   maxBytes?: number;
@@ -172,7 +174,9 @@ export interface Consumer {
   stop: () => Promise<void>;
   run: (config?: ConsumerRunConfig) => Promise<void>;
   /** Async iteration over fetched batches. Cannot run alongside {@link Consumer.run}. */
-  stream: (config?: Omit<ConsumerRunConfig, 'eachBatch' | 'eachMessage'>) => AsyncIterableIterator<Batch>;
+  stream: (
+    config?: Omit<ConsumerRunConfig, 'eachBatch' | 'eachMessage' | 'keyConcurrency'>,
+  ) => AsyncIterableIterator<Batch>;
   commitOffsets: (topicPartitions: readonly TopicPartitionOffsetAndMetadata[]) => Promise<void>;
   seek: (topicPartitionOffset: { topic: string; partition: number; offset: bigint | number | string }) => void;
   describeGroup: () => Promise<GroupDescription>;
@@ -241,6 +245,8 @@ export function createConsumer({
   sessionTimeout = 30_000,
   rebalanceTimeout = 60_000,
   heartbeatInterval = 3_000,
+  leaveGroupTimeout,
+  commitLingerMs = 0,
   maxBytesPerPartition = 1_048_576,
   minBytes = 1,
   maxBytes = 10_485_760,
@@ -287,6 +293,14 @@ export function createConsumer({
     throw new KafkaNonRetriableError(
       `Consumer heartbeatInterval (${heartbeatInterval}) must be lower than sessionTimeout (${sessionTimeout}). It is recommended to set heartbeatInterval to approximately a third of the sessionTimeout.`,
     );
+  }
+
+  if (leaveGroupTimeout !== undefined && (!Number.isFinite(leaveGroupTimeout) || leaveGroupTimeout <= 0)) {
+    throw new KafkaNonRetriableError('Consumer leaveGroupTimeout must be a positive finite number.');
+  }
+
+  if (!Number.isFinite(commitLingerMs) || commitLingerMs < 0) {
+    throw new KafkaNonRetriableError('Consumer commitLingerMs must be a non-negative finite number.');
   }
 
   const connect = async ({ signal }: ConnectOptions = {}): Promise<void> => {
@@ -548,6 +562,7 @@ export function createConsumer({
     autoCommitThreshold = null,
     eachBatchAutoResolve = true,
     partitionsConsumedConcurrently: concurrency = 1,
+    keyConcurrency,
     prefetchMaxBatches,
     prefetchMaxBytes,
     maxRecords,
@@ -569,6 +584,14 @@ export function createConsumer({
 
     if (mode === 'unset') {
       throw new KafkaNonRetriableError('Consumer must call subscribe() or assign() before run().');
+    }
+
+    if (keyConcurrency !== undefined && (!Number.isInteger(keyConcurrency) || keyConcurrency < 1)) {
+      throw new KafkaNonRetriableError('Consumer keyConcurrency must be a positive integer.');
+    }
+
+    if (keyConcurrency !== undefined && keyConcurrency > 1 && !eachMessage) {
+      logger.warn('keyConcurrency only applies to eachMessage; ignoring', { groupId, keyConcurrency });
     }
 
     // assign() mode never auto-commits: there is no consumer group to own the offsets, so
@@ -600,6 +623,8 @@ export function createConsumer({
               sessionTimeout,
               rebalanceTimeout,
               heartbeatInterval,
+              leaveGroupTimeout,
+              commitLingerMs,
               maxBytesPerPartition,
               minBytes,
               maxBytes,
@@ -633,6 +658,8 @@ export function createConsumer({
               sessionTimeout,
               rebalanceTimeout,
               heartbeatInterval,
+              leaveGroupTimeout,
+              commitLingerMs,
               maxBytesPerPartition,
               minBytes,
               maxBytes,
@@ -668,6 +695,7 @@ export function createConsumer({
         eachMessage,
         onCrash,
         concurrency,
+        keyConcurrency,
         prefetchMaxBatches,
         prefetchMaxBytes,
         hooks,
@@ -754,7 +782,7 @@ export function createConsumer({
   };
 
   async function* stream(
-    config: Omit<ConsumerRunConfig, 'eachBatch' | 'eachMessage'> = {},
+    config: Omit<ConsumerRunConfig, 'eachBatch' | 'eachMessage' | 'keyConcurrency'> = {},
   ): AsyncIterableIterator<Batch> {
     if (consumerGroup) {
       throw new KafkaNonRetriableError('Cannot stream while the consumer is already running');

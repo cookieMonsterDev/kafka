@@ -2,9 +2,9 @@ import { API_KEYS } from './api-keys';
 
 /**
  * What a request family states about its Kafka API before any of its codecs load: the api key,
- * the protocol's name for it, and the first flexible version (KIP-482), from which the API uses
- * compact types, tagged fields, request header v2 and response header v1. `null` means the API
- * never becomes flexible.
+ * the protocol's name for it, the first flexible version (KIP-482), from which the API uses
+ * compact types, tagged fields, request header v2 and response header v1 (`null` means the API
+ * never becomes flexible), and the lowest version this client implements (`minImplementedVersion`).
  *
  * @see https://kafka.apache.org/44/design/protocol/
  */
@@ -12,10 +12,16 @@ export interface KafkaApi {
   readonly apiKey: number;
   readonly apiName: string;
   readonly firstFlexibleVersion: number | null;
+  /** Lowest version of this API that this client implements. */
+  readonly minImplementedVersion: number;
 }
 
-function kafkaApi(apiName: keyof typeof API_KEYS, firstFlexibleVersion: number | null): KafkaApi {
-  return Object.freeze({ apiKey: API_KEYS[apiName], apiName, firstFlexibleVersion });
+function kafkaApi(
+  apiName: keyof typeof API_KEYS,
+  firstFlexibleVersion: number | null,
+  minImplementedVersion = 0,
+): KafkaApi {
+  return Object.freeze({ apiKey: API_KEYS[apiName], apiName, firstFlexibleVersion, minImplementedVersion });
 }
 
 /**
@@ -28,7 +34,7 @@ export const KAFKA_APIS = Object.freeze({
   ListOffsets: kafkaApi('ListOffsets', 6),
   Metadata: kafkaApi('Metadata', 9),
   OffsetCommit: kafkaApi('OffsetCommit', 8),
-  OffsetFetch: kafkaApi('OffsetFetch', 6),
+  OffsetFetch: kafkaApi('OffsetFetch', 6, 1),
   GroupCoordinator: kafkaApi('GroupCoordinator', 3),
   JoinGroup: kafkaApi('JoinGroup', 6),
   Heartbeat: kafkaApi('Heartbeat', 4),
@@ -46,7 +52,7 @@ export const KAFKA_APIS = Object.freeze({
   AddPartitionsToTxn: kafkaApi('AddPartitionsToTxn', 3),
   AddOffsetsToTxn: kafkaApi('AddOffsetsToTxn', 3),
   EndTxn: kafkaApi('EndTxn', 3),
-  WriteTxnMarkers: kafkaApi('WriteTxnMarkers', 1),
+  WriteTxnMarkers: kafkaApi('WriteTxnMarkers', 1, 1),
   TxnOffsetCommit: kafkaApi('TxnOffsetCommit', 3),
   DescribeAcls: kafkaApi('DescribeAcls', 2),
   CreateAcls: kafkaApi('CreateAcls', 2),
@@ -85,10 +91,10 @@ export const KAFKA_APIS = Object.freeze({
   AssignReplicasToDirs: kafkaApi('AssignReplicasToDirs', 0),
   ListConfigResources: kafkaApi('ListConfigResources', 0),
   DescribeTopicPartitions: kafkaApi('DescribeTopicPartitions', 0),
-  ShareGroupHeartbeat: kafkaApi('ShareGroupHeartbeat', 0),
-  ShareGroupDescribe: kafkaApi('ShareGroupDescribe', 0),
-  ShareFetch: kafkaApi('ShareFetch', 0),
-  ShareAcknowledge: kafkaApi('ShareAcknowledge', 0),
+  ShareGroupHeartbeat: kafkaApi('ShareGroupHeartbeat', 0, 1),
+  ShareGroupDescribe: kafkaApi('ShareGroupDescribe', 0, 1),
+  ShareFetch: kafkaApi('ShareFetch', 0, 1),
+  ShareAcknowledge: kafkaApi('ShareAcknowledge', 0, 1),
   AddRaftVoter: kafkaApi('AddRaftVoter', 0),
   RemoveRaftVoter: kafkaApi('RemoveRaftVoter', 0),
   StreamsGroupDescribe: kafkaApi('StreamsGroupDescribe', 0),

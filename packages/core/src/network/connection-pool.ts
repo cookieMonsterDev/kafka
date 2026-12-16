@@ -1,3 +1,4 @@
+import { KafkaConnectionClosedError } from '../errors';
 import { API_KEYS } from '../protocol/requests/api-keys';
 import type { BrokerVersions } from '../protocol/requests/index';
 import { Connection } from './connection';
@@ -40,6 +41,8 @@ export class ConnectionPool {
   readonly #socketConnectionSetupTimeoutMs: number;
   readonly #socketConnectionSetupTimeoutMaxMs: number;
   #reconnectFailures = 0;
+  #disconnectGeneration = 0;
+  #cancelBackoffs = new Set<() => void>();
 
   constructor(options: ConnectionOptions) {
     this.host = options.host;
@@ -90,6 +93,7 @@ export class ConnectionPool {
     const connection = this.pool[index]!;
 
     if (!connection.isConnected()) {
+      const generation = this.#disconnectGeneration;
       const delay = exponentialBackoffMs(
         this.#reconnectFailures,
         this.#reconnectBackoffMs,
@@ -97,8 +101,20 @@ export class ConnectionPool {
       );
       if (delay > 0) {
         await new Promise<void>((resolve) => {
-          setTimeout(resolve, delay);
+          const done = (): void => {
+            clearTimeout(timer);
+            this.#cancelBackoffs.delete(done);
+            resolve();
+          };
+          const timer = setTimeout(done, delay);
+          this.#cancelBackoffs.add(done);
         });
+        if (generation !== this.#disconnectGeneration) {
+          throw new KafkaConnectionClosedError('Connection closed during reconnect backoff', {
+            host: this.host,
+            port: this.port,
+          });
+        }
       }
 
       const setupTimeout = Math.max(
@@ -123,6 +139,9 @@ export class ConnectionPool {
   }
 
   async destroy(): Promise<void> {
+    this.#disconnectGeneration += 1;
+    for (const cancel of this.#cancelBackoffs) cancel();
+    this.#cancelBackoffs.clear();
     await Promise.all(this.#map((c) => c.disconnect()));
   }
 }

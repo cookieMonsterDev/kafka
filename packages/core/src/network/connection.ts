@@ -161,6 +161,7 @@ export interface SendOptions<T> {
   request: AnyRequestDefinition;
   response: ConnectionResponseDefinition<T>;
   requestTimeout?: number | null;
+  requestTimeoutOverride?: number | null;
   logResponseError?: boolean;
 }
 
@@ -250,6 +251,8 @@ export class Connection {
       return true;
     },
   };
+
+  #abortPendingConnect: (() => void) | null = null;
 
   #authenticate = sharedPromiseTo(async (): Promise<void> => {
     if (this.sasl && !this.isAuthenticated()) {
@@ -382,14 +385,22 @@ export class Connection {
         for (const timeoutId of timeouts) clearTimeout(timeoutId);
       };
 
-      const fail = (error: KafkaConnectionError): void => {
+      const fail = (error: Error): void => {
         if (settled) return;
         settled = true;
+        if (this.#abortPendingConnect === onDisconnect) this.#abortPendingConnect = null;
         abort.abort();
         clearSetupTimeout();
         this.#clearIdleTimer();
         reject(error);
       };
+
+      const onDisconnect = (): void => {
+        fail(
+          new KafkaConnectionClosedError('Connection closed while connecting', { host: this.host, port: this.port }),
+        );
+      };
+      this.#abortPendingConnect = onDisconnect;
 
       const succeed = (socket: Socket): void => {
         if (settled) {
@@ -397,6 +408,7 @@ export class Connection {
           return;
         }
         settled = true;
+        if (this.#abortPendingConnect === onDisconnect) this.#abortPendingConnect = null;
         abort.abort();
         clearSetupTimeout();
         this.#socket = socket;
@@ -435,8 +447,8 @@ export class Connection {
 
           this.#logError(error.message);
           this.#rejectRequests(error);
-          await this.disconnect();
           fail(error);
+          await this.disconnect();
         })();
       };
 
@@ -539,6 +551,7 @@ export class Connection {
   }
 
   async disconnect(): Promise<boolean> {
+    this.#abortPendingConnect?.();
     this.#clearIdleTimer();
     this.#authenticatedAt = null;
     this.#connectionStatus = CONNECTION_STATUS.DISCONNECTING;
@@ -678,7 +691,13 @@ export class Connection {
   }
 
   #queueRequest<T>(
-    { request, response, requestTimeout = null, logResponseError = true }: SendOptions<T>,
+    {
+      request,
+      response,
+      requestTimeout = null,
+      requestTimeoutOverride = null,
+      logResponseError = true,
+    }: SendOptions<T>,
     correlationId: number,
     requestPayload: Encoder,
   ): Promise<T | undefined> {
@@ -692,6 +711,15 @@ export class Connection {
     }
 
     return new Promise((resolve, reject) => {
+      // Once written, the socket's write callback owns the framing buffer. A request rejected
+      // before the write returns it here.
+      let isWritten = false;
+      const rejectAndReleaseUnwritten = (error: unknown): void => {
+        if (!isWritten) requestPayload.release();
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- forward the rejection as-is
+        reject(error);
+      };
+
       const { apiKey, apiName, apiVersion } = request;
       const entry: RequestEntry = {
         apiKey,
@@ -705,7 +733,7 @@ export class Connection {
           }
           this.#settleResponse({ entry, response, size, payload: payload!, logResponseError, resolve, reject });
         },
-        reject,
+        reject: rejectAndReleaseUnwritten,
       };
 
       try {
@@ -715,16 +743,17 @@ export class Connection {
           entry,
           expectResponse,
           requestTimeout,
+          requestTimeoutOverride,
           sendRequest: () => {
             this.#touchActivity();
             // A stream may keep reading a chunk until its write callback runs, so pool the
-            // framing buffer only then. A request that is never sent leaves it to the GC.
+            // framing buffer only then.
             this.#socket!.write(requestPayload.buffer, 'binary', () => requestPayload.release());
+            isWritten = true;
           },
         });
       } catch (e) {
-        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- forward the enqueue failure as-is
-        reject(e);
+        rejectAndReleaseUnwritten(e);
       }
     });
   }

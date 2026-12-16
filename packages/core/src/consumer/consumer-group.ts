@@ -8,7 +8,13 @@ import {
   isStaleMetadata,
   isUnknownMember,
 } from '../cluster/error-classifier';
-import { KafkaError, KafkaNonRetriableError, KafkaStaleTopicMetadataAssignment } from '../errors';
+import { INT_32_MAX_VALUE } from '../constants';
+import {
+  KafkaError,
+  KafkaNonRetriableError,
+  KafkaRequestTimeoutError,
+  KafkaStaleTopicMetadataAssignment,
+} from '../errors';
 import type { InstrumentationEventEmitter } from '../instrumentation/emitter';
 import type { Logger } from '../loggers/index';
 import type { IsolationLevel } from '../protocol/enums/isolation-level';
@@ -27,6 +33,7 @@ import {
   type GroupMembership,
   type MembershipHost,
 } from './membership/group-membership';
+import { CommitCoalescer } from './offset-manager/commit-coalescer';
 import { AssignModeCommitTarget, GroupMemberCommitTarget } from './offset-manager/commit-target';
 import { OffsetTracker } from './offset-manager/offset-tracker';
 import type { TopicOffsetConfiguration } from './offset-reset';
@@ -38,6 +45,7 @@ import type {
   Offsets,
   OffsetsByTopicPartition,
   RebalanceListener,
+  TopicOffsets,
   TopicPartition,
   TopicPartitionOffset,
   TopicPartitions,
@@ -123,6 +131,10 @@ export interface ConsumerGroupOptions {
   rebalanceTimeout: number;
   /** Heartbeat interval in milliseconds; under the consumer protocol, only until the broker sends its own. */
   heartbeatInterval: number;
+  /** Maximum time in ms `leave()` waits for the leave request and fetch-session close before continuing shutdown. */
+  leaveGroupTimeout?: number;
+  /** Window in ms to coalesce manual `commitOffsets()` calls into one `OffsetCommit`. Default `0` (disabled). */
+  commitLingerMs?: number;
   maxBytesPerPartition: number;
   minBytes: number;
   maxBytes: number;
@@ -191,6 +203,7 @@ export interface ConsumerGroupHandle {
    * When the next heartbeat is due, in epoch milliseconds, or `Infinity` when none is.
    */
   readonly nextHeartbeatAt: number;
+  readonly commitLingerMs?: number;
   shuttingDown?: boolean;
   /** Each partition's fetch state: whether a batch is current, settling, and processing. */
   readonly partitionPipeline: PartitionPipeline;
@@ -202,6 +215,8 @@ export interface ConsumerGroupHandle {
   resolveOffset: (topicPartitionOffset: TopicPartitionOffset) => void;
   resolvePartitionOffset: (topic: string, partition: number) => (offset: bigint) => void;
   commitOffsets: (offsets?: Offsets) => Promise<void>;
+  enqueueCommitOffsets?: (offsets: Offsets) => Promise<void>;
+  flushPendingCommits?: () => Promise<void>;
   commitOffsetsIfNecessary: () => Promise<void>;
   uncommittedOffsets: () => OffsetsByTopicPartition;
   /** Sends a heartbeat when one is due. */
@@ -237,6 +252,8 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   checkCrcs: boolean;
   rackId: string;
   metadataMaxAge: number;
+  leaveGroupTimeout: number | undefined;
+  readonly commitLingerMs: number;
   /** `serverAssignor` sent on ConsumerGroupHeartbeat; only set with the consumer group protocol. */
   readonly groupRemoteAssignor: 'uniform' | 'range' | null;
   /** `subscribedTopicRegex` sent on ConsumerGroupHeartbeat; only set with the consumer group protocol. */
@@ -255,7 +272,11 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   });
 
   readonly #membership: GroupMembership;
+  readonly #autoCommit: boolean;
+  readonly #commitCoalescer: CommitCoalescer | null;
   readonly #sharedHeartbeat: () => Promise<void>;
+  /** While `onPartitionsRevoked` runs, manual commits bypass the linger window so callbacks do not stall. */
+  #revoking = false;
   #adaptiveMaxBytes: number;
   /** KIP-320: the leader epoch each assigned partition was last fetched under, for truncation detection. */
   #lastFetchedLeaderEpoch: Record<string, Record<number, number>> = {};
@@ -276,6 +297,8 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     sessionTimeout,
     rebalanceTimeout,
     heartbeatInterval,
+    leaveGroupTimeout,
+    commitLingerMs = 0,
     maxBytesPerPartition,
     minBytes,
     maxBytes,
@@ -315,6 +338,9 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     this.checkCrcs = checkCrcs;
     this.rackId = rackId;
     this.metadataMaxAge = metadataMaxAge;
+    this.leaveGroupTimeout = leaveGroupTimeout;
+    this.commitLingerMs = commitLingerMs;
+    this.#autoCommit = autoCommit;
     this.onPartitionsRevoked = onPartitionsRevoked;
     this.onPartitionsAssigned = onPartitionsAssigned;
     this.onPartitionsLost = onPartitionsLost;
@@ -337,12 +363,14 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     }
     this.subscribedTopicRegex = useConsumerProtocol ? (subscribedTopicRegex ?? null) : null;
 
+    const normalizedGroupInstanceId = groupInstanceId || null;
+
     if (assignedPartitions != null) {
       this.#membership = new AssignModeMembership(this, assignedPartitions);
     } else if (useConsumerProtocol) {
       this.#membership = new ConsumerProtocolMembership(this, {
         rebalanceTimeout,
-        groupInstanceId: groupInstanceId ?? null,
+        groupInstanceId: normalizedGroupInstanceId,
         rackId,
         serverAssignor: this.groupRemoteAssignor,
         subscribedTopicRegex: this.subscribedTopicRegex,
@@ -353,7 +381,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       this.#membership = new ClassicMembership(this, {
         sessionTimeout,
         rebalanceTimeout,
-        groupInstanceId: groupInstanceId ?? null,
+        groupInstanceId: normalizedGroupInstanceId,
         heartbeatInterval,
       });
     }
@@ -377,6 +405,25 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       logger: this.logger,
       hooks,
     });
+
+    this.#commitCoalescer =
+      this.commitLingerMs > 0
+        ? new CommitCoalescer({
+            lingerMs: this.commitLingerMs,
+            currentAssignmentSeq: () => this.offsetTracker.assignmentSeq,
+            isOwned: this.offsetTracker.isGroupMember
+              ? (entry) => this.offsetTracker.isContinuouslyOwned(entry.topic, entry.partition, entry.enqueuedSeq)
+              : undefined,
+            onDrop: (droppedPartitions) => {
+              this.logger.debug('Dropping revoked partitions from coalesced commit batch', {
+                groupId: this.groupId,
+                memberId: this.memberId,
+                droppedPartitions,
+              });
+            },
+            send: (resolveTopics) => this.#commitCoalescedBatch(resolveTopics),
+          })
+        : null;
   }
 
   get coordinator(): Broker | null {
@@ -418,8 +465,57 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   async leave(): Promise<void> {
-    await this.#closeFetchSessions();
-    await this.#membership.leave();
+    await this.flushPendingCommits();
+    const memberId = this.memberId;
+    const closeFetchSessions = this.#closeFetchSessions(memberId);
+    try {
+      await this.#leaveMembership(memberId);
+    } finally {
+      await closeFetchSessions;
+    }
+  }
+
+  async #leaveMembership(memberId: string | null): Promise<void> {
+    const timeout = this.leaveGroupTimeout;
+
+    if (timeout == null || !this.#membership.isGroupMember) {
+      await this.#membership.leave();
+      return;
+    }
+
+    let timedOut = false;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const leavePromise = this.#membership.leave(timeout);
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(
+        () => {
+          timedOut = true;
+          resolve();
+        },
+        Math.min(timeout, INT_32_MAX_VALUE),
+      );
+      timeoutId.unref();
+    });
+
+    try {
+      await Promise.race([leavePromise, timeoutPromise]);
+    } catch (error) {
+      if (error instanceof KafkaRequestTimeoutError) {
+        timedOut = true;
+      } else {
+        throw error;
+      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (timedOut) {
+      this.logger.warn('Timed out waiting to leave consumer group; continuing shutdown', {
+        groupId: this.groupId,
+        memberId,
+        leaveGroupTimeout: timeout,
+      });
+    }
   }
 
   /**
@@ -475,10 +571,55 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   async changeAssignment({ assignment, revoked, gained, onInstalled }: AssignmentChange): Promise<void> {
-    await this.#notify(this.onPartitionsRevoked, revoked, 'onPartitionsRevoked');
-    const partitionsByTopic = await this.#installAssignment(assignment);
-    onInstalled?.(partitionsByTopic);
-    await this.#notify(this.onPartitionsAssigned, gained, 'onPartitionsAssigned');
+    const drainedRevoking = await this.partitionPipeline.drainRevoking(revoked);
+    try {
+      await this.flushPendingCommits();
+      if (drainedRevoking && this.#autoCommit && this.offsetTracker.isGroupMember) {
+        await this.#commitRevokedOffsets(revoked);
+      }
+      this.#revoking = true;
+      try {
+        await this.#notify(this.onPartitionsRevoked, revoked, 'onPartitionsRevoked');
+      } finally {
+        this.#revoking = false;
+      }
+      await this.flushPendingCommits();
+      const partitionsByTopic = await this.#installAssignment(assignment);
+      onInstalled?.(partitionsByTopic);
+      await this.#notify(this.onPartitionsAssigned, gained, 'onPartitionsAssigned');
+    } finally {
+      this.partitionPipeline.clearRevoking(revoked);
+    }
+  }
+
+  /**
+   * Best-effort auto-commit of uncommitted resolved offsets for `revoked` partitions only,
+   * leaving retained partitions untouched. Failures are logged and ignored so revocation
+   * reconciliation (`onPartitionsRevoked`, assignment install, and broker ack) always completes.
+   */
+  async #commitRevokedOffsets(revoked: readonly TopicPartitions[]): Promise<void> {
+    if (revoked.length === 0) return;
+    const revokedByTopic = new Map(revoked.map(({ topic, partitions }) => [topic, new Set(partitions)] as const));
+    const topics = this.offsetTracker
+      .uncommittedOffsets()
+      .topics.map(({ topic, partitions }) => {
+        const revokedPartitions = revokedByTopic.get(topic);
+        if (!revokedPartitions) return { topic, partitions: [] };
+        return { topic, partitions: partitions.filter(({ partition }) => revokedPartitions.has(partition)) };
+      })
+      .filter(({ partitions }) => partitions.length > 0);
+    if (topics.length === 0) return;
+    try {
+      await this.offsetTracker.commitOffsets({ topics });
+    } catch (e) {
+      const error = e as Error;
+      this.logger.warn('Failed to auto-commit offsets for revoked partitions; continuing rebalance', {
+        groupId: this.groupId,
+        memberId: this.memberId,
+        error: error.message,
+        stack: error.stack,
+      });
+    }
   }
 
   /** Installs the member's new assignment and returns it keyed by topic. */
@@ -524,6 +665,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     this.partitionPipeline.assign(assignment);
     const memberAssignment = toPartitionsByTopic(assignment);
     this.offsetTracker.updateAssignment(memberAssignment);
+    this.#commitCoalescer?.pruneRevoked();
     return memberAssignment;
   }
 
@@ -546,6 +688,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       if (this.shuttingDown) return;
 
       try {
+        await this.flushPendingCommits();
         await this.#membership.join();
         if (this.shuttingDown || !this.#membership.isGroupMember) return;
 
@@ -628,6 +771,55 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     await this.offsetTracker.commitOffsets(offsets);
   }
 
+  enqueueCommitOffsets(offsets: Offsets): Promise<void> {
+    if (!this.#commitCoalescer) {
+      return this.commitOffsets(offsets);
+    }
+
+    return this.#commitCoalescer.enqueue(offsets, this.#revoking ? { immediate: true } : undefined);
+  }
+
+  async flushPendingCommits(): Promise<void> {
+    await this.#commitCoalescer?.flush();
+  }
+
+  async #commitCoalescedBatch(resolveTopics: () => TopicOffsets[]): Promise<void> {
+    if (this.shuttingDown) {
+      const topics = resolveTopics();
+      if (topics.length === 0) return;
+      await this.offsetTracker.commitOffsets({ topics });
+      return;
+    }
+
+    await this.retrier(async (bail, retryCount, retryTime) => {
+      const topics = resolveTopics();
+      if (topics.length === 0) return;
+
+      try {
+        await this.offsetTracker.commitOffsets({ topics });
+      } catch (e) {
+        const error = e as Error;
+
+        if (error.name === 'KafkaNotImplemented' || this.shuttingDown) {
+          bail(error);
+          return;
+        }
+
+        this.logger.debug('Error while committing offsets, trying again...', {
+          groupId: this.groupId,
+          memberId: this.memberId,
+          error: error.message,
+          stack: error.stack,
+          retryCount,
+          retryTime,
+          topics,
+        });
+
+        throw error;
+      }
+    });
+  }
+
   uncommittedOffsets(): OffsetsByTopicPartition {
     return this.offsetTracker.uncommittedOffsets();
   }
@@ -648,16 +840,26 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       const { topics, hasHeldBackPartition } = this.partitionPipeline.planFetch(topicPartitions, (topic, partition) =>
         this.offsetTracker.hasCommittedOffset(topic, partition),
       );
+      const fetchOffsetsByTopic = new Map<string, Map<number, bigint>>();
       const requests = topics.map(({ topic, partitions }) => {
-        const partitionMetadata = this.cluster.findTopicPartitionMetadata(topic);
+        const partitionMetadataById = this.cluster.findTopicPartitionMetadataMap(topic);
+        let lastFetchedForTopic = this.#lastFetchedLeaderEpoch[topic];
+        const fetchOffsetsByPartition = new Map<number, bigint>();
+        if (!fetchOffsetsByTopic.has(topic)) {
+          fetchOffsetsByTopic.set(topic, fetchOffsetsByPartition);
+        }
 
         return {
           topic,
           topicId: this.cluster.findTopicId(topic),
           partitions: partitions.map(({ partition, fetchOffset }) => {
-            const leaderEpoch = partitionMetadata.find((p) => p.partitionId === partition)?.leaderEpoch;
+            if (!fetchOffsetsByPartition.has(partition)) {
+              fetchOffsetsByPartition.set(partition, fetchOffset);
+            }
+            const leaderEpoch = partitionMetadataById.get(partition)?.leaderEpoch;
             if (leaderEpoch != null && leaderEpoch >= 0) {
-              (this.#lastFetchedLeaderEpoch[topic] ??= {})[partition] = leaderEpoch;
+              lastFetchedForTopic ??= this.#lastFetchedLeaderEpoch[topic] = {};
+              lastFetchedForTopic[partition] = leaderEpoch;
             }
 
             return {
@@ -696,24 +898,25 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       // Fetch sessions (KIP-227) start at v7; an older response has no session id.
       fetchSession.handleResponse('sessionId' in response ? response.sessionId : 0);
 
-      const batches = response.responses.flatMap(({ topicName, partitions }) => {
-        const topicRequestData = requests.find(({ topic }) => topic === topicName);
-
+      const batches: Batch[] = [];
+      for (const { topicName, partitions } of response.responses) {
+        const fetchOffsetsByPartition = fetchOffsetsByTopic.get(topicName);
         let preferredReadReplicas = this.preferredReadReplicasPerTopicPartition[topicName];
-        if (!preferredReadReplicas) {
-          preferredReadReplicas = {};
-          this.preferredReadReplicasPerTopicPartition[topicName] = preferredReadReplicas;
-        }
+        let highWatermarksForTopic = this.#highWatermarks[topicName];
 
-        return partitions.flatMap((partitionData) => {
+        for (const partitionData of partitions) {
           const { partition } = partitionData;
           // Fetching from a follower (KIP-392) starts at v11.
           const preferredReadReplica =
             'preferredReadReplica' in partitionData ? partitionData.preferredReadReplica : undefined;
           const partitionState = this.partitionPipeline.stateForFetchedPartition(topicName, partition);
-          if (partitionState === null) return [];
+          if (partitionState === null) continue;
 
           if (preferredReadReplica != null && preferredReadReplica !== -1) {
+            if (!preferredReadReplicas) {
+              preferredReadReplicas = {};
+              this.preferredReadReplicasPerTopicPartition[topicName] = preferredReadReplicas;
+            }
             const currentPreferredReadReplica = preferredReadReplicas[partition]?.nodeId;
             if (currentPreferredReadReplica !== preferredReadReplica) {
               this.logger.info(`Preferred read replica is now ${preferredReadReplica}`, {
@@ -729,14 +932,15 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
             };
           }
 
-          const partitionRequestData = topicRequestData?.partitions.find(({ partition: id }) => id === partition);
-          if (!partitionRequestData) return [];
+          const fetchOffset = fetchOffsetsByPartition?.get(partition);
+          if (fetchOffset === undefined) continue;
 
-          (this.#highWatermarks[topicName] ??= {})[partition] = partitionData.highWatermark;
+          highWatermarksForTopic ??= this.#highWatermarks[topicName] = {};
+          highWatermarksForTopic[partition] = partitionData.highWatermark;
 
-          return [new Batch(topicName, partitionRequestData.fetchOffset, partitionData, partitionState)];
-        });
-      });
+          batches.push(new Batch(topicName, fetchOffset, partitionData, partitionState));
+        }
+      }
 
       for (const batch of batches) {
         this.partitionPipeline.track(batch);
@@ -786,39 +990,64 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   /** KIP-227: best-effort close of every open per-broker fetch session; the broker evicts idle sessions anyway. */
-  async #closeFetchSessions(): Promise<void> {
+  async #closeFetchSessions(memberId: string | null = this.memberId): Promise<void> {
     const handlers = [...this.#fetchSessionHandlers.entries()];
     this.#fetchSessionHandlers.clear();
+    if (handlers.length === 0) return;
 
-    await Promise.all(
+    const timeout = this.leaveGroupTimeout;
+    const sendOptions = timeout != null ? { requestTimeout: timeout } : undefined;
+    const closeAll = Promise.all(
       handlers.map(async ([nodeId, handler]) => {
         const closeRequest = handler.closeRequest();
         if (!closeRequest) return;
 
         try {
           const broker = await this.cluster.findBroker({ nodeId });
-          await broker.send(Fetch, {
-            replicaId: CONSUMER_REPLICA_ID,
-            maxWaitTime: 0,
-            minBytes: 0,
-            maxBytes: 0,
-            isolationLevel: this.isolationLevel,
-            topics: closeRequest.topics,
-            forgottenTopics: closeRequest.forgottenTopics,
-            sessionId: closeRequest.sessionId,
-            sessionEpoch: closeRequest.sessionEpoch,
-            rackId: this.rackId,
-          });
+          await broker.send(
+            Fetch,
+            {
+              replicaId: CONSUMER_REPLICA_ID,
+              maxWaitTime: 0,
+              minBytes: 0,
+              maxBytes: 0,
+              isolationLevel: this.isolationLevel,
+              topics: closeRequest.topics,
+              forgottenTopics: closeRequest.forgottenTopics,
+              sessionId: closeRequest.sessionId,
+              sessionEpoch: closeRequest.sessionEpoch,
+              rackId: this.rackId,
+            },
+            sendOptions,
+          );
         } catch (error) {
           this.logger.debug('Failed to close fetch session, the broker will evict it once idle', {
             groupId: this.groupId,
-            memberId: this.memberId,
+            memberId,
             nodeId,
             error: (error as Error).message,
           });
         }
       }),
     );
+
+    if (timeout == null) {
+      await closeAll;
+      return;
+    }
+
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closeAll,
+        new Promise<void>((resolve) => {
+          timeoutId = setTimeout(resolve, Math.min(timeout, INT_32_MAX_VALUE));
+          timeoutId.unref();
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   async recoverFromFetch(e: unknown): Promise<void> {
@@ -964,7 +1193,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     const lastFetchedEpoch = this.#lastFetchedLeaderEpoch[topic]?.[partition];
     if (lastFetchedEpoch == null || lastFetchedEpoch < 0) return false;
 
-    const partitionMetadata = this.cluster.findTopicPartitionMetadata(topic).find((p) => p.partitionId === partition);
+    const partitionMetadata = this.cluster.findTopicPartitionMetadataMap(topic).get(partition);
     if (!partitionMetadata || partitionMetadata.leader == null) return false;
 
     try {
@@ -1074,12 +1303,14 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
    * otherwise the leader. Each partition appears in the result exactly once.
    */
   findReadReplicaForPartitions(topic: string, partitions: readonly number[]): Record<string, number[]> {
-    const partitionMetadata = this.cluster.findTopicPartitionMetadata(topic);
+    const partitionMetadataById = this.cluster.findTopicPartitionMetadataMap(topic);
     const preferredReadReplicas = this.preferredReadReplicasPerTopicPartition[topic];
+    const result: Record<string, number[]> = {};
+    let now: number | undefined;
 
-    return partitions.reduce<Record<string, number[]>>((result, partitionId) => {
-      const metadata = partitionMetadata.find((p) => p.partitionId === partitionId);
-      if (!metadata) return result;
+    for (const partitionId of partitions) {
+      const metadata = partitionMetadataById.get(partitionId);
+      if (!metadata) continue;
 
       if (metadata.leader == null) {
         throw new KafkaError('Invalid partition metadata', { cause: { topic, partitionId, metadata } });
@@ -1091,7 +1322,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
         const expireAt = preferred?.expireAt;
         const preferredReadReplica = preferred?.nodeId;
 
-        if (expireAt != null && Date.now() >= expireAt) {
+        if (expireAt != null && (now ??= Date.now()) >= expireAt) {
           this.logger.debug('Preferred read replica information has expired, using leader', {
             topic,
             partitionId,
@@ -1119,9 +1350,15 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       }
 
       const key = String(nodeId);
-      const current = result[key] ?? [];
-      return { ...result, [key]: [...current, partitionId] };
-    }, {});
+      const bucket = result[key];
+      if (bucket) {
+        bucket.push(partitionId);
+      } else {
+        result[key] = [partitionId];
+      }
+    }
+
+    return result;
   }
 
   filterPartitionsByNode(nodeId: string, topicPartitions: readonly TopicPartitions[]): TopicPartitions[] {

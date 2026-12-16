@@ -13,7 +13,10 @@ from your workload and broker configuration; the local demo is not a production 
 Create one `Kafka` instance per process. Connect producers and consumers during startup,
 stop accepting new work during shutdown, wait for accepted work to settle, then disconnect.
 Handle both SIGINT and SIGTERM. Keep the shutdown timeout long enough for normal delivery;
-forced termination can interrupt in-flight sends. The quickstart contains a runnable shutdown example.
+forced termination can interrupt in-flight sends. Set `leaveGroupTimeout` on consumers when
+shutdown must fit inside an orchestrator grace period (such as Kubernetes
+`terminationGracePeriodSeconds`), so an unreachable group coordinator does not hold
+`consumer.disconnect()` for the full `requestTimeout`. The quickstart contains a runnable shutdown example.
 
 ## Delivery and commits
 

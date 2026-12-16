@@ -59,6 +59,7 @@ function createAccumulator(dispatch: RecordAccumulatorOptions['dispatch'], optio
     bufferMemory: undefined,
     deliveryTimeoutMs: 0,
     maxRequestSize: 1_048_576,
+    maxInFlightRequests: 5,
     mergeWhileInFlight: true,
     ...options,
   });
@@ -255,9 +256,9 @@ describe('producer/RecordAccumulator', () => {
       expect(dispatch).toHaveBeenCalledOnce();
     });
 
-    it('sends the chunks of a flush over maxRequestSize one after another, none over the cap', async () => {
+    it('sends the chunks of a flush over maxRequestSize one after another when maxInFlightRequests is 1', async () => {
       const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
-      const accumulator = createAccumulator(dispatch, { lingerMs: 50, maxRequestSize: 12 });
+      const accumulator = createAccumulator(dispatch, { lingerMs: 50, maxRequestSize: 12, maxInFlightRequests: 1 });
 
       for (const value of ['abcde', 'fghij', 'klmno']) void accumulator.append(call(value));
       await vi.advanceTimersByTimeAsync(50);
@@ -269,9 +270,219 @@ describe('producer/RecordAccumulator', () => {
       expect(values(1)).toEqual(['klmno']);
     });
 
-    it('keeps one flush in flight, so a later flush cannot overtake it', async () => {
+    it('pipelines separate linger windows in parallel up to maxInFlightRequests', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, { lingerMs: 50, maxInFlightRequests: 3 });
+
+      const first = accumulator.append(call('a'));
+      await vi.advanceTimersByTimeAsync(50);
+      const second = accumulator.append(call('b'));
+      await vi.advanceTimersByTimeAsync(50);
+      const third = accumulator.append(call('c'));
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(dispatched).toHaveLength(3);
+      expect([0, 1, 2].map(values)).toEqual([['a'], ['b'], ['c']]);
+
+      for (const item of dispatched) item.resolve();
+      await Promise.all([first, second, third]);
+    });
+
+    it('caps concurrent flushes at maxInFlightRequests and flushes only forced entries when a slot opens', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        maxRequestSize: 5,
+        maxInFlightRequests: 2,
+      });
+
+      // Fill both in-flight slots.
+      const first = accumulator.append(call('aaaaa'));
+      const second = accumulator.append(call('bbbbb'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(2);
+
+      // 'cccc' (4B < maxRequestSize 5) arrives and its linger window expires while both slots are busy.
+      const forced = accumulator.append(call('cccc'));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(dispatched).toHaveLength(2);
+
+      // 'dd' arrives AFTER the linger expiry — it does not fit with 'cccc' and must not be forced.
+      const fresh = accumulator.append(call('dd'));
+      await vi.advanceTimersByTimeAsync(10);
+
+      // Releasing slot 0 drains forced 'cccc' immediately; 'dd' stays pending for its own linger.
+      dispatched[0]?.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(3);
+      expect(values(2)).toEqual(['cccc']);
+
+      // Releasing slot 1 frees a slot, but 'dd' still lingers for its 50 ms window.
+      dispatched[1]?.resolve();
+      await vi.advanceTimersByTimeAsync(49);
+      expect(dispatched).toHaveLength(3);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(dispatched).toHaveLength(4);
+      expect(values(3)).toEqual(['dd']);
+
+      dispatched[2]?.resolve();
+      dispatched[3]?.resolve();
+      await Promise.all([first, second, forced, fresh]);
+    });
+
+    it('pipelines maxRequestSize chunks concurrently up to maxInFlightRequests', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        batchSize: 4,
+        maxRequestSize: 5,
+        maxInFlightRequests: 5,
+      });
+
+      const sends = ['aaaaa', 'bbbbb', 'ccccc', 'ddddd', 'eeeee', 'fffff'].map((value) =>
+        accumulator.append(call(value)),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      // 5 full chunks dispatch concurrently; the 6th waits for a slot.
+      expect(dispatched).toHaveLength(5);
+      expect([0, 1, 2, 3, 4].map(values)).toEqual([['aaaaa'], ['bbbbb'], ['ccccc'], ['ddddd'], ['eeeee']]);
+
+      dispatched[0]?.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(6);
+      expect(values(5)).toEqual(['fffff']);
+
+      for (const item of dispatched.slice(1)) item.resolve();
+      await Promise.all(sends);
+    });
+
+    it('allows unlimited concurrent flushes when maxInFlightRequests is null', async () => {
       const { dispatch, dispatched } = recordingDispatch({ hold: true });
-      const accumulator = createAccumulator(dispatch, { lingerMs: 50 });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        maxRequestSize: 4,
+        maxInFlightRequests: null,
+      });
+
+      const sends = Array.from({ length: 8 }, (_, index) => accumulator.append(call(`msg${index}`)));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(dispatched).toHaveLength(8);
+      for (const item of dispatched) item.resolve();
+      await Promise.all(sends);
+    });
+
+    it('coalesces synchronous calls in one turn before size-flushing, up to maxRequestSize', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        batchSize: 4,
+        maxRequestSize: 12,
+        maxInFlightRequests: 5,
+      });
+
+      const sends = ['abcd', 'efgh', 'ijkl'].map((value) => accumulator.append(call(value)));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(dispatched).toHaveLength(1);
+      expect(values(0)).toEqual(['abcd', 'efgh', 'ijkl']);
+      dispatched[0]?.resolve();
+      await Promise.all(sends);
+    });
+
+    it('lets a sub-threshold remainder linger after a maxRequestSize chunk flushes', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        batchSize: 0,
+        maxRequestSize: 12,
+        maxInFlightRequests: 5,
+      });
+
+      const sends = ['abcde', 'fghij', 'klmno'].map((value) => accumulator.append(call(value)));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(1);
+      expect(values(0)).toEqual(['abcde', 'fghij']);
+
+      // The 5-byte remainder stays in pending until linger expires, then pipelines in parallel.
+      await vi.advanceTimersByTimeAsync(49);
+      expect(dispatched).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(dispatched).toHaveLength(2);
+      expect(values(1)).toEqual(['klmno']);
+
+      dispatched[0]?.resolve();
+      dispatched[1]?.resolve();
+      await Promise.all(sends);
+    });
+
+    it('counts only pending bytes against batchSize while an earlier flush is in flight', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        batchSize: 4,
+        maxInFlightRequests: 5,
+      });
+
+      const first = accumulator.append(call('abcd'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(1);
+
+      // With 'abcd' (4 bytes) in flight, a 1-byte send must still linger until lingerMs or batchSize.
+      const second = accumulator.append(call('x'));
+      await vi.advanceTimersByTimeAsync(49);
+      expect(dispatched).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(dispatched).toHaveLength(2);
+      expect(values(1)).toEqual(['x']);
+
+      dispatched[0]?.resolve();
+      dispatched[1]?.resolve();
+      await Promise.all([first, second]);
+    });
+
+    it('flush() drains pending records and waits for all pipelined flushes to settle', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 10_000,
+        maxRequestSize: 4,
+        maxInFlightRequests: 2,
+      });
+
+      const sends = ['aaaa', 'bbbb', 'cccc'].map((value) => accumulator.append(call(value)));
+      let flushed = false;
+      const flushing = accumulator.flush().then(() => {
+        flushed = true;
+      });
+
+      // Only 2 slots are available at first; 'cccc' waits in pending.
+      expect(dispatched).toHaveLength(2);
+      expect([0, 1].map(values)).toEqual([['aaaa'], ['bbbb']]);
+      expect(flushed).toBe(false);
+
+      // Resolving one slot lets flush() dispatch 'cccc' immediately without waiting out lingerMs.
+      dispatched[0]?.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(3);
+      expect(values(2)).toEqual(['cccc']);
+      expect(flushed).toBe(false);
+
+      dispatched[1]?.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flushed).toBe(false);
+
+      dispatched[2]?.resolve();
+      await flushing;
+      expect(flushed).toBe(true);
+      await Promise.all(sends);
+    });
+
+    it('keeps one flush in flight when maxInFlightRequests is 1', async () => {
+      const { dispatch, dispatched } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, { lingerMs: 50, maxInFlightRequests: 1 });
 
       void accumulator.append(call('a'));
       await vi.advanceTimersByTimeAsync(50);
@@ -280,8 +491,134 @@ describe('producer/RecordAccumulator', () => {
       expect(dispatched).toHaveLength(1);
 
       dispatched[0]?.resolve();
-      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(0);
       expect(dispatched).toHaveLength(2);
+    });
+
+    it.each([0, -1, Number.NaN])('clamps invalid maxInFlightRequests (%s) to 1 instead of deadlocking', async (cap) => {
+      const { dispatch, dispatched } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        maxRequestSize: 4,
+        maxInFlightRequests: cap,
+      });
+
+      const first = accumulator.append(call('aaaa'));
+      const second = accumulator.append(call('bbbb'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(1);
+
+      dispatched[0]?.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(2);
+
+      dispatched[1]?.resolve();
+      await Promise.all([first, second]);
+    });
+
+    it('releases the in-flight slot and bufferMemory when a pipelined flush rejects', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        maxRequestSize: 4,
+        bufferMemory: 8,
+        maxInFlightRequests: 2,
+      });
+      const boom = new KafkaNonRetriableError('broker error');
+
+      const first = accumulator.append(call('aaaa'));
+      const second = accumulator.append(call('bbbb'));
+      const third = accumulator.append(call('cccc'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(2);
+
+      // eslint-disable-next-line vitest/valid-expect -- attach matcher before rejecting the held request
+      const firstRejection = expect(first).rejects.toBe(boom);
+      dispatched[0]?.reject(boom);
+      await firstRejection;
+      await vi.advanceTimersByTimeAsync(0);
+
+      // The failed flush freed both its in-flight slot and its 4 bytes of bufferMemory.
+      expect(dispatched).toHaveLength(3);
+      expect(values(2)).toEqual(['cccc']);
+
+      dispatched[1]?.resolve();
+      dispatched[2]?.resolve();
+      await Promise.all([second, third]);
+    });
+
+    it('sends mixed request settings within one pipelined chunk without blocking the next chunk', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 50,
+        maxRequestSize: 4,
+        maxInFlightRequests: 2,
+      });
+
+      const sends = [
+        accumulator.append(call('aa', { acks: 1 })),
+        accumulator.append(call('bb', { acks: -1 })),
+        accumulator.append(call('cccc', { acks: -1 })),
+      ];
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Chunk 0 holds ['aa', 'bb'] (2 settings groups in 1 slot); Chunk 1 holds ['cccc'] in slot 2.
+      expect(dispatched).toHaveLength(3);
+      expect([0, 1, 2].map(values)).toEqual([['aa'], ['bb'], ['cccc']]);
+
+      for (const item of dispatched) item.resolve();
+      await Promise.all(sends);
+    });
+
+    it('flush() drains immediately when a size-flush microtask is already scheduled', async () => {
+      const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+      const accumulator = createAccumulator(dispatch, {
+        lingerMs: 10_000,
+        batchSize: 4,
+        maxInFlightRequests: 5,
+      });
+
+      const send = accumulator.append(call('abcd'));
+      // sizeFlushScheduled is true now; flush() drains synchronously before the microtask runs.
+      const flushing = accumulator.flush();
+      expect(dispatched).toHaveLength(1);
+      expect(values(0)).toEqual(['abcd']);
+
+      // Let the queued runSizeFlush microtask run while pending is already empty.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(dispatched).toHaveLength(1);
+
+      dispatched[0]?.resolve();
+      await flushing;
+      await expect(send).resolves.toHaveLength(1);
+    });
+
+    it('handles re-entrant append during dispatch without double-sending entries', async () => {
+      const dispatchedValues: unknown[][] = [];
+      const resolvers: (() => void)[] = [];
+      let reentered = false;
+      const accumulator = createAccumulator(
+        (request) => {
+          dispatchedValues.push(request.topicMessages.flatMap(({ messages }) => messages.map(({ value }) => value)));
+          if (!reentered) {
+            reentered = true;
+            void accumulator.append(call('cccc'));
+          }
+          return new Promise<RecordMetadata[]>((resolve) => {
+            resolvers.push(() => resolve(metadataFor(request)));
+          });
+        },
+        { lingerMs: 50, maxRequestSize: 4, maxInFlightRequests: 5 },
+      );
+
+      const first = accumulator.append(call('aaaa'));
+      const second = accumulator.append(call('bbbb'));
+      await vi.advanceTimersByTimeAsync(0);
+      // 'aaaa' and 'bbbb' dispatched in the first drain; re-entrant 'cccc' dispatched once on its microtask.
+      expect(dispatchedValues).toEqual([['aaaa'], ['bbbb'], ['cccc']]);
+
+      for (const resolve of resolvers) resolve();
+      await Promise.all([first, second]);
     });
 
     describe('bufferMemory', () => {
@@ -307,6 +644,70 @@ describe('producer/RecordAccumulator', () => {
         await vi.advanceTimersByTimeAsync(50);
         dispatched[1]?.resolve();
         await expect(second).resolves.toHaveLength(1);
+      });
+
+      it('releases bufferMemory per completed pipelined flush rather than waiting for all in-flight flushes', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, {
+          lingerMs: 50,
+          maxRequestSize: 4,
+          bufferMemory: 8,
+          maxInFlightRequests: 5,
+        });
+
+        const first = accumulator.append(call('aaaa'));
+        const second = accumulator.append(call('bbbb'));
+        const third = accumulator.append(call('cccc'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(dispatched).toHaveLength(2);
+
+        // Resolving only the first flush frees 4 bytes, enough to admit and flush 'cccc'.
+        dispatched[0]?.resolve();
+        await expect(first).resolves.toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(dispatched).toHaveLength(3);
+        expect(values(2)).toEqual(['cccc']);
+
+        dispatched[1]?.resolve();
+        dispatched[2]?.resolve();
+        await Promise.all([second, third]);
+      });
+
+      it('forces pending flush through bufferMemory waiters once a busy in-flight slot opens', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, {
+          lingerMs: 10_000,
+          bufferMemory: 8,
+          maxInFlightRequests: 1,
+        });
+
+        // Occupy the single in-flight slot with 4 bytes.
+        const first = accumulator.append(call('aaaa'));
+        const flushingFirst = accumulator.flush();
+        expect(dispatched).toHaveLength(1);
+
+        // Buffer 4 more bytes (fills bufferMemory=8), then block a waiter behind it.
+        const second = accumulator.append(call('bbbb'));
+        const third = accumulator.append(call('c'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(dispatched).toHaveLength(1);
+
+        // Finishing 'aaaa' frees the slot so 'bbbb' flushes immediately despite 10s linger, and admits 'c'.
+        dispatched[0]?.resolve();
+        await expect(first).resolves.toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(dispatched).toHaveLength(2);
+        expect(values(1)).toEqual(['bbbb']);
+
+        dispatched[1]?.resolve();
+        await expect(second).resolves.toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(dispatched).toHaveLength(3);
+        expect(values(2)).toEqual(['c']);
+
+        dispatched[2]?.resolve();
+        await flushingFirst;
+        await expect(third).resolves.toHaveLength(1);
       });
 
       it('rejects a call that waits for bufferMemory longer than its timeout', async () => {
@@ -335,9 +736,13 @@ describe('producer/RecordAccumulator', () => {
         expect(dispatched[0]?.request.deadline?.reason).toBeInstanceOf(KafkaDeliveryTimeoutError);
       });
 
-      it('holds the next flush until a timed-out request settles', async () => {
+      it('holds the next flush at the maxInFlightRequests cap until a timed-out request settles', async () => {
         const { dispatch, dispatched } = recordingDispatch({ hold: true });
-        const accumulator = createAccumulator(dispatch, { lingerMs: 50, deliveryTimeoutMs: 500 });
+        const accumulator = createAccumulator(dispatch, {
+          lingerMs: 50,
+          deliveryTimeoutMs: 500,
+          maxInFlightRequests: 1,
+        });
 
         void accumulator.append(call('a')).catch(() => {});
         await vi.advanceTimersByTimeAsync(450);
@@ -347,10 +752,113 @@ describe('producer/RecordAccumulator', () => {
         expect(dispatched).toHaveLength(1);
 
         dispatched[0]?.reject(new KafkaDeliveryTimeoutError(500));
-        await vi.advanceTimersByTimeAsync(50);
+        await vi.advanceTimersByTimeAsync(0);
         expect(dispatched).toHaveLength(2);
         dispatched[1]?.resolve();
         await expect(later).resolves.toHaveLength(1);
+      });
+
+      it('drops expired pending entries, releases their bufferMemory, and still sends live entries behind them', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, {
+          lingerMs: 50,
+          deliveryTimeoutMs: 500,
+          bufferMemory: 12,
+          maxInFlightRequests: 1,
+        });
+
+        // Occupy the single in-flight slot so later entries sit in pending.
+        void accumulator.append(call('aaaa')).catch(() => {});
+        await vi.advanceTimersByTimeAsync(50);
+        expect(dispatched).toHaveLength(1);
+
+        const expired = accumulator.append(call('bbbb'));
+        // eslint-disable-next-line vitest/valid-expect -- attach matcher before deadline timer fires
+        const expiredAssertion = expect(expired).rejects.toBeInstanceOf(KafkaDeliveryTimeoutError);
+        await vi.advanceTimersByTimeAsync(400);
+        const live = accumulator.append(call('cccc'));
+        // 'bbbb' expires at t=550 while 'cccc' is still live until t=950.
+        await vi.advanceTimersByTimeAsync(150);
+        await expiredAssertion;
+
+        dispatched[0]?.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(dispatched).toHaveLength(2);
+        expect(values(1)).toEqual(['cccc']);
+
+        // Both 'aaaa' (4B) and expired 'bbbb' (4B) released their reserved bytes, so 8B more fits in bufferMemory=12.
+        const admitted = accumulator.append(call('dddddddd'));
+        dispatched[1]?.resolve();
+        await expect(live).resolves.toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(dispatched).toHaveLength(3);
+        dispatched[2]?.resolve();
+        await expect(admitted).resolves.toHaveLength(1);
+      });
+
+      it('immediately releases bufferMemory of expired pending entries even while all in-flight slots are full', async () => {
+        const { dispatch, dispatched, values } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, {
+          lingerMs: 10_000,
+          deliveryTimeoutMs: 500,
+          bufferMemory: 8,
+          maxInFlightRequests: 1,
+        });
+
+        // Occupy the single in-flight slot with 4 bytes.
+        void accumulator.append(call('aaaa')).catch(() => {});
+        const firstFlush = accumulator.flush();
+        expect(dispatched).toHaveLength(1);
+
+        // Fill the remaining 4 bytes of bufferMemory with 'bbbb' (expires at t=600).
+        await vi.advanceTimersByTimeAsync(100);
+        const expired = accumulator.append(call('bbbb'));
+        // eslint-disable-next-line vitest/valid-expect -- attach matcher before deadline timer fires
+        const expiredAssertion = expect(expired).rejects.toBeInstanceOf(KafkaDeliveryTimeoutError);
+
+        // At t=400, queue waiter 'cccc' (delivery deadline at t=900, buffer timeout at t=650).
+        await vi.advanceTimersByTimeAsync(300);
+        const waiter = accumulator.append(call('cccc', { timeout: 250 }));
+
+        // At t=600, 'bbbb' expires while 'aaaa' STILL occupies the single in-flight slot.
+        // Its 4 bytes must be freed immediately so 'cccc' is admitted before its t=650 buffer timeout.
+        await vi.advanceTimersByTimeAsync(260);
+        await expiredAssertion;
+
+        // Finish 'aaaa' and flush 'cccc' — 'cccc' did NOT time out waiting for bufferMemory.
+        dispatched[0]?.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        const secondFlush = accumulator.flush();
+        expect(dispatched).toHaveLength(2);
+        expect(values(1)).toEqual(['cccc']);
+        dispatched[1]?.resolve();
+        await Promise.all([firstFlush, secondFlush]);
+        await expect(waiter).resolves.toHaveLength(1);
+      });
+
+      it('flush() settles cleanly when all in-flight slots are full and pending entries have expired', async () => {
+        const { dispatch, dispatched } = recordingDispatch({ hold: true });
+        const accumulator = createAccumulator(dispatch, {
+          lingerMs: 10_000,
+          deliveryTimeoutMs: 500,
+          maxInFlightRequests: 1,
+        });
+
+        void accumulator.append(call('aaaa')).catch(() => {});
+        const firstFlush = accumulator.flush();
+        expect(dispatched).toHaveLength(1);
+
+        const expired = accumulator.append(call('bbbb'));
+        // eslint-disable-next-line vitest/valid-expect -- attach matcher before deadline timer fires
+        const expiredAssertion = expect(expired).rejects.toBeInstanceOf(KafkaDeliveryTimeoutError);
+        await vi.advanceTimersByTimeAsync(500);
+        await expiredAssertion;
+
+        const secondFlush = accumulator.flush();
+        dispatched[0]?.resolve();
+        await Promise.all([firstFlush, secondFlush]);
+        // Only 'aaaa' was ever dispatched; expired 'bbbb' was dropped without hanging flush().
+        expect(dispatched).toHaveLength(1);
       });
 
       it('stops a merged request at its earliest caller deadline', async () => {
@@ -492,10 +1000,15 @@ describe('producer/RecordAccumulator', () => {
 
       /** Settles in the check phase, after the I/O and timer callbacks of this loop iteration. */
       const nextCheckPhase = () => new Promise<void>((resolve) => setImmediate(resolve));
-      /** Runs each callback as its own macrotask, as separate I/O callbacks would, and waits for them. */
+      /**
+       * Runs each callback as its own macrotask (with a microtask checkpoint after each) in one
+       * event-loop turn, before any `setImmediate` queued by those callbacks runs. Uses
+       * `setImmediate` rather than `setTimeout(cb, 0)` so a 1 ms clock tick between scheduling
+       * calls cannot split them across separate timer turns and flush early.
+       */
       const runAsSeparateCallbacks = async (callbacks: (() => void)[]) => {
-        for (const callback of callbacks) setTimeout(callback, 0);
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        for (const callback of callbacks) setImmediate(callback);
+        await new Promise<void>((resolve) => setImmediate(resolve));
       };
 
       it('sends sequential calls on a microtask when no request is in flight', async () => {

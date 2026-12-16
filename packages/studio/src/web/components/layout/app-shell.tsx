@@ -1,9 +1,10 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { TooltipProvider } from '../ui/tooltip';
 import { MobileNavSheet } from './mobile-nav-sheet';
 import { Sidebar } from './sidebar';
 import { useTerminal } from '../terminal/terminal-context';
 import { Topbar } from './topbar';
+import { useFocusMainOnNavigation } from './use-focus-main-on-navigation';
 
 const TerminalDock = lazy(() =>
   import('../terminal/terminal-dock').then((module) => ({ default: module.TerminalDock })),
@@ -81,6 +82,8 @@ export function AppShell({ children }: AppShellProps) {
 
   const [collapsed, setCollapsed] = useState(() => readStoredCollapsed() ?? !isDesktop);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  useFocusMainOnNavigation(mainRef);
 
   // A resize across the mobile breakpoint shouldn't leave the off-canvas drawer open underneath
   // the now-visible fixed sidebar. Adjusted here, during render, rather than in an effect: storing
@@ -135,7 +138,12 @@ export function AppShell({ children }: AppShellProps) {
           <MobileNavSheet />
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             <Topbar />
-            <main tabIndex={-1} id="main-content" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <main
+              ref={mainRef}
+              tabIndex={-1}
+              id="main-content"
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            >
               <div
                 hidden={mode === 'expanded'}
                 className="min-h-0 flex-1 flex-col overflow-y-auto"

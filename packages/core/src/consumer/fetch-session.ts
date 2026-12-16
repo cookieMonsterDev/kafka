@@ -22,11 +22,14 @@ interface SessionPartitionState {
   lastFetchedEpoch: number;
   logStartOffset: bigint;
   maxBytes: number;
+  generation: number;
 }
 
 interface SessionTopicState {
   topicId?: Buffer;
   partitions: Map<number, SessionPartitionState>;
+  generation: number;
+  seenCount: number;
 }
 
 export interface FetchSessionRequest {
@@ -36,34 +39,15 @@ export interface FetchSessionRequest {
   forgottenTopics: ForgottenTopic[];
 }
 
-function toState(partition: FetchPartitionRequest): SessionPartitionState {
+function createPartitionState(partition: FetchPartitionRequest, generation: number): SessionPartitionState {
   return {
     currentLeaderEpoch: partition.currentLeaderEpoch ?? -1,
     fetchOffset: partition.fetchOffset,
     lastFetchedEpoch: partition.lastFetchedEpoch ?? -1,
     logStartOffset: partition.logStartOffset ?? -1n,
     maxBytes: partition.maxBytes,
+    generation,
   };
-}
-
-function statesEqual(a: SessionPartitionState, b: SessionPartitionState): boolean {
-  return (
-    a.currentLeaderEpoch === b.currentLeaderEpoch &&
-    a.fetchOffset === b.fetchOffset &&
-    a.lastFetchedEpoch === b.lastFetchedEpoch &&
-    a.logStartOffset === b.logStartOffset &&
-    a.maxBytes === b.maxBytes
-  );
-}
-
-function toTopicMap(desired: readonly FetchTopicRequest[]): Map<string, SessionTopicState> {
-  const map = new Map<string, SessionTopicState>();
-  for (const { topic, topicId, partitions } of desired) {
-    const partitionStates = new Map<number, SessionPartitionState>();
-    for (const partition of partitions) partitionStates.set(partition.partition, toState(partition));
-    map.set(topic, { topicId, partitions: partitionStates });
-  }
-  return map;
 }
 
 /**
@@ -78,6 +62,7 @@ function toTopicMap(desired: readonly FetchTopicRequest[]): Map<string, SessionT
 export class FetchSessionHandler {
   #sessionId = 0;
   #epoch = FETCH_SESSION_INITIAL_EPOCH;
+  #generation = 0;
   #topics = new Map<string, SessionTopicState>();
 
   hasSession(): boolean {
@@ -87,34 +72,133 @@ export class FetchSessionHandler {
   /** Build the next Fetch request patch for the full set of topic-partitions the caller wants. */
   buildRequest(desired: readonly FetchTopicRequest[]): FetchSessionRequest {
     if (!this.hasSession()) {
-      this.#topics = toTopicMap(desired);
+      this.#reconcile(desired, null, null);
       return { sessionId: 0, sessionEpoch: FETCH_SESSION_INITIAL_EPOCH, topics: [...desired], forgottenTopics: [] };
     }
 
-    const desiredTopics = toTopicMap(desired);
     const topics: FetchTopicRequest[] = [];
     const forgottenTopics: ForgottenTopic[] = [];
+    this.#reconcile(desired, topics, forgottenTopics);
+
+    this.#epoch = nextSessionEpoch(this.#epoch);
+    return { sessionId: this.#sessionId, sessionEpoch: this.#epoch, topics, forgottenTopics };
+  }
+
+  #reconcile(
+    desired: readonly FetchTopicRequest[],
+    topics: FetchTopicRequest[] | null,
+    forgottenTopics: ForgottenTopic[] | null,
+  ): void {
+    const generation = ++this.#generation;
+    const collectDiff = topics !== null;
+    let seenTopics = 0;
+    let hasRemovedPartitions = false;
+    let previousTopicIds: Map<string, Buffer | undefined> | null = null;
 
     for (const { topic, topicId, partitions } of desired) {
-      const previous = this.#topics.get(topic);
-      const changed = partitions.filter((partitionRequest) => {
-        const previousState = previous?.partitions.get(partitionRequest.partition);
-        return !previousState || !statesEqual(previousState, toState(partitionRequest));
-      });
-      if (changed.length > 0) topics.push({ topic, topicId, partitions: changed });
-    }
+      const topicState = this.#topics.get(topic);
+      if (!topicState) {
+        const partitionStates = new Map<number, SessionPartitionState>();
+        for (const p of partitions) {
+          partitionStates.set(p.partition, createPartitionState(p, generation));
+        }
+        this.#topics.set(topic, {
+          topicId,
+          partitions: partitionStates,
+          generation,
+          seenCount: partitionStates.size,
+        });
+        seenTopics += 1;
+        if (collectDiff && partitions.length > 0) {
+          topics.push({ topic, topicId, partitions: [...partitions] });
+        }
+        continue;
+      }
 
-    for (const [topic, previous] of this.#topics) {
-      const nextPartitions = desiredTopics.get(topic)?.partitions;
-      const removedPartitions = [...previous.partitions.keys()].filter((partition) => !nextPartitions?.has(partition));
-      if (removedPartitions.length > 0) {
-        forgottenTopics.push({ topic, topicId: previous.topicId, partitions: removedPartitions });
+      if (topicState.generation !== generation) {
+        topicState.generation = generation;
+        topicState.seenCount = 0;
+        seenTopics += 1;
+      }
+      if (topicState.topicId !== topicId) {
+        if (forgottenTopics !== null && !previousTopicIds?.has(topic)) {
+          (previousTopicIds ??= new Map()).set(topic, topicState.topicId);
+        }
+        topicState.topicId = topicId;
+      }
+
+      let changed: FetchPartitionRequest[] | null = null;
+      const partitionStates = topicState.partitions;
+
+      for (const p of partitions) {
+        const state = partitionStates.get(p.partition);
+        if (!state) {
+          partitionStates.set(p.partition, createPartitionState(p, generation));
+          topicState.seenCount += 1;
+          if (collectDiff) (changed ??= []).push(p);
+          continue;
+        }
+
+        if (state.generation !== generation) {
+          state.generation = generation;
+          topicState.seenCount += 1;
+        }
+
+        const currentLeaderEpoch = p.currentLeaderEpoch ?? -1;
+        const fetchOffset = p.fetchOffset;
+        const lastFetchedEpoch = p.lastFetchedEpoch ?? -1;
+        const logStartOffset = p.logStartOffset ?? -1n;
+        const maxBytes = p.maxBytes;
+
+        if (
+          state.currentLeaderEpoch !== currentLeaderEpoch ||
+          state.fetchOffset !== fetchOffset ||
+          state.lastFetchedEpoch !== lastFetchedEpoch ||
+          state.logStartOffset !== logStartOffset ||
+          state.maxBytes !== maxBytes
+        ) {
+          state.currentLeaderEpoch = currentLeaderEpoch;
+          state.fetchOffset = fetchOffset;
+          state.lastFetchedEpoch = lastFetchedEpoch;
+          state.logStartOffset = logStartOffset;
+          state.maxBytes = maxBytes;
+          if (collectDiff) (changed ??= []).push(p);
+        }
+      }
+
+      if (topicState.seenCount < partitionStates.size) {
+        hasRemovedPartitions = true;
+      }
+      if (topics !== null && changed !== null) {
+        topics.push({ topic, topicId, partitions: changed });
       }
     }
 
-    this.#topics = desiredTopics;
-    this.#epoch = nextSessionEpoch(this.#epoch);
-    return { sessionId: this.#sessionId, sessionEpoch: this.#epoch, topics, forgottenTopics };
+    if (seenTopics < this.#topics.size || hasRemovedPartitions) {
+      for (const [topic, topicState] of this.#topics) {
+        if (topicState.generation !== generation) {
+          if (forgottenTopics !== null && topicState.partitions.size > 0) {
+            forgottenTopics.push({ topic, topicId: topicState.topicId, partitions: [...topicState.partitions.keys()] });
+          }
+          this.#topics.delete(topic);
+          continue;
+        }
+
+        if (topicState.seenCount < topicState.partitions.size) {
+          let removedPartitions: number[] | null = null;
+          for (const [partition, state] of topicState.partitions) {
+            if (state.generation !== generation) {
+              if (forgottenTopics !== null) (removedPartitions ??= []).push(partition);
+              topicState.partitions.delete(partition);
+            }
+          }
+          if (forgottenTopics !== null && removedPartitions !== null) {
+            const forgottenTopicId = previousTopicIds?.has(topic) ? previousTopicIds.get(topic) : topicState.topicId;
+            forgottenTopics.push({ topic, topicId: forgottenTopicId, partitions: removedPartitions });
+          }
+        }
+      }
+    }
   }
 
   /** Adopt the session id the broker returned; 0 means it didn't grant one (stay sessionless). */
@@ -126,7 +210,7 @@ export class FetchSessionHandler {
   reset(): void {
     this.#sessionId = 0;
     this.#epoch = FETCH_SESSION_INITIAL_EPOCH;
-    this.#topics = new Map();
+    this.#topics.clear();
   }
 
   /** A final, empty incremental request telling the broker to evict the session now, or `null` if none is open. */

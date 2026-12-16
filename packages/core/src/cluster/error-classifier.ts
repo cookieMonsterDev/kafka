@@ -87,6 +87,7 @@ const REBALANCE_ERRORS: ReadonlySet<string> = new Set([
 ]);
 const UNKNOWN_MEMBER_ERRORS: ReadonlySet<string> = new Set(['UNKNOWN_MEMBER_ID']);
 const REJECTED_MEMBER_ERRORS: ReadonlySet<string> = new Set(['UNKNOWN_MEMBER_ID', 'FENCED_MEMBER_EPOCH']);
+const STALE_MEMBER_EPOCH_ERRORS: ReadonlySet<string> = new Set(['STALE_MEMBER_EPOCH']);
 const PRODUCER_FENCED_ERRORS: ReadonlySet<string> = new Set(['PRODUCER_FENCED', 'INVALID_PRODUCER_EPOCH']);
 const UNKNOWN_PRODUCER_ID_ERRORS: ReadonlySet<string> = new Set(['UNKNOWN_PRODUCER_ID']);
 const TOPIC_EXISTS_ERRORS: ReadonlySet<string> = new Set(['TOPIC_ALREADY_EXISTS']);
@@ -210,6 +211,11 @@ export function isUnknownMember(error: unknown): boolean {
 /** The member is unknown to the coordinator or was fenced by a newer member epoch. */
 export function isRejectedMember(error: unknown): boolean {
   return hasType(error, REJECTED_MEMBER_ERRORS);
+}
+
+/** The request carried an older member epoch than the coordinator's (KIP-848); resend with the current one. */
+export function isStaleMemberEpoch(error: unknown): boolean {
+  return hasType(error, STALE_MEMBER_EPOCH_ERRORS);
 }
 
 /** A newer instance holds the producer's transactional id. */

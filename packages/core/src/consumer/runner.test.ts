@@ -9,7 +9,7 @@ import { TIMESTAMP_TYPES } from '../protocol/enums/timestamp-types';
 import { sleep, waitFor } from '../utils/wait';
 import { Batch } from './batch';
 import { ConsumerGroup, type ConsumerGroupHandle } from './consumer-group';
-import { REBALANCING } from './instrumentation-events';
+import { END_BATCH_PROCESS, REBALANCING, START_BATCH_PROCESS } from './instrumentation-events';
 import { PartitionPipeline, type PartitionState } from './partition-pipeline';
 import { Runner } from './runner';
 import type { ConsumerRunConfig, EachBatchHandler, EachMessagePayload, KafkaMessage, OnConsumeEvent } from './types';
@@ -1333,6 +1333,991 @@ describe('consumer/runner', () => {
       // (owned by `ConsumerGroup`, not `Runner`) are never altered by it.
       expect(consumerGroup.fetch).toHaveBeenCalledWith('1');
       expect(consumerGroup.fetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('batch instrumentation', () => {
+    it('skips computing batch payload fields when no start/end listeners are attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachBatch: async () => undefined,
+        eachBatchAutoResolve: false,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+      const offsetLagLowSpy = vi.spyOn(batch, 'offsetLagLow');
+      const firstOffsetSpy = vi.spyOn(batch, 'firstOffset');
+      const lastOffsetSpy = vi.spyOn(batch, 'lastOffset');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).not.toHaveBeenCalled();
+      expect(offsetLagLowSpy).not.toHaveBeenCalled();
+      expect(firstOffsetSpy).not.toHaveBeenCalled();
+      expect(lastOffsetSpy).not.toHaveBeenCalled();
+    });
+
+    it('emits START_BATCH_PROCESS and END_BATCH_PROCESS once each when both listeners are attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startEvents: unknown[] = [];
+      const endEvents: unknown[] = [];
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, (event) => startEvents.push(event.payload));
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => endEvents.push(event.payload));
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).toHaveBeenCalledTimes(1);
+      expect(startEvents).toEqual([
+        {
+          topic: topicName,
+          partition,
+          highWatermark: 10n,
+          offsetLag: 7n,
+          offsetLagLow: 8n,
+          batchSize: 2,
+          firstOffset: 1n,
+          lastOffset: 2n,
+        },
+      ]);
+      expect(endEvents).toEqual([
+        {
+          topic: topicName,
+          partition,
+          highWatermark: 10n,
+          offsetLag: 7n,
+          offsetLagLow: 8n,
+          batchSize: 2,
+          firstOffset: 1n,
+          lastOffset: 2n,
+          duration: expect.any(Number),
+        },
+      ]);
+    });
+
+    it('preserves original batchSize for END_BATCH_PROCESS-only listeners even if eachBatch mutates batch.messages', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const endEvents: unknown[] = [];
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => endEvents.push(event.payload));
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachBatch: async ({ batch }) => {
+          batch.messages.length = 0;
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+
+      await runner.handleBatch(batch);
+
+      expect(endEvents).toEqual([
+        {
+          topic: topicName,
+          partition,
+          highWatermark: 10n,
+          offsetLag: 7n,
+          offsetLagLow: 8n,
+          batchSize: 2,
+          firstOffset: 1n,
+          lastOffset: 2n,
+          duration: expect.any(Number),
+        },
+      ]);
+    });
+
+    it('skips payload computation for empty batches even when listeners are attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startListener = vi.fn();
+      const endListener = vi.fn();
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, startListener);
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, endListener);
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, { partition, highWatermark: 10n, messages: [] });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).not.toHaveBeenCalled();
+      expect(startListener).not.toHaveBeenCalled();
+      expect(endListener).not.toHaveBeenCalled();
+    });
+
+    it('emits start and end events for batches empty due to filtering only when listeners exist', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const controlRecord: KafkaMessage = { ...kafkaMessage(4n), isControlRecord: true };
+      const unmonitoredBatch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 5n,
+        messages: [controlRecord],
+      });
+      const offsetLagSpy = vi.spyOn(unmonitoredBatch, 'offsetLag');
+      await runner.handleBatch(unmonitoredBatch);
+      expect(offsetLagSpy).not.toHaveBeenCalled();
+
+      const startEvents: unknown[] = [];
+      const endEvents: unknown[] = [];
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, (event) => startEvents.push(event.payload));
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => endEvents.push(event.payload));
+
+      const monitoredBatch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 5n,
+        messages: [controlRecord],
+      });
+      await runner.handleBatch(monitoredBatch);
+
+      expect(startEvents).toHaveLength(1);
+      expect(endEvents).toHaveLength(1);
+      expect(endEvents[0]).toMatchObject({
+        topic: topicName,
+        partition,
+        batchSize: 0,
+        lastOffset: 4n,
+        duration: expect.any(Number),
+      });
+    });
+
+    it('emits START_BATCH_PROCESS once and skips END_BATCH_PROCESS when only a start listener is attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startEvents: unknown[] = [];
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, (event) => startEvents.push(event.payload));
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).toHaveBeenCalledTimes(1);
+      expect(startEvents).toHaveLength(1);
+    });
+
+    it('reports elapsed duration when an END_BATCH_PROCESS listener is attached while the batch is running', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const endEvents: { duration: number }[] = [];
+      let now = 1_000;
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+
+      try {
+        runner = new Runner({
+          consumerGroup,
+          onCrash: vi.fn(),
+          instrumentationEmitter,
+          logger: silentLogger,
+          eachBatch: async () => {
+            now = 1_250;
+            instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => {
+              endEvents.push(event.payload as { duration: number });
+            });
+          },
+          concurrency: 1,
+        });
+        runner.scheduleFetchManager = vi.fn();
+        await runner.start();
+
+        const batch = new Batch(topicName, 0n, {
+          partition,
+          highWatermark: 10n,
+          messages: [kafkaMessage(1n)],
+        });
+        await runner.handleBatch(batch);
+
+        expect(endEvents).toHaveLength(1);
+        expect(endEvents[0]?.duration).toBe(250);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it('does not emit END_BATCH_PROCESS when the handler throws', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startListener = vi.fn();
+      const endListener = vi.fn();
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, startListener);
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, endListener);
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachBatch: async () => {
+          throw new Error('boom');
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n)],
+      });
+      await expect(runner.handleBatch(batch)).rejects.toThrow('boom');
+
+      expect(startListener).toHaveBeenCalledTimes(1);
+      expect(endListener).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('commitLingerMs', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('routes manual commitOffsets through enqueueCommitOffsets when commitLingerMs > 0 and flushes before empty commit', async () => {
+      const order: string[] = [];
+      const enqueueCommitOffsets = vi.fn(async () => {
+        order.push('enqueue');
+      });
+      const flushPendingCommits = vi.fn(async () => {
+        order.push('flush');
+      });
+      const commitOffsets = vi.fn(async () => {
+        order.push('directCommit');
+      });
+      const consumerGroup = fakeConsumerGroup({
+        commitLingerMs: 25,
+        enqueueCommitOffsets,
+        flushPendingCommits,
+        commitOffsets,
+      });
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachBatch: vi.fn(async () => undefined),
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const offsets = { topics: [{ topic: topicName, partitions: [{ partition, offset: 1n }] }] };
+      await runner.commitOffsets(offsets);
+      expect(enqueueCommitOffsets).toHaveBeenCalledExactlyOnceWith(offsets);
+      expect(commitOffsets).not.toHaveBeenCalled();
+
+      await runner.commitOffsets({ topics: [] });
+      expect(order).toEqual(['enqueue', 'flush', 'directCommit']);
+    });
+
+    it('flushes pending coalesced commits before autoCommitOffsets when heartbeat hits REBALANCE_IN_PROGRESS', async () => {
+      const order: string[] = [];
+      const consumerGroup = fakeConsumerGroup({
+        commitLingerMs: 50,
+        heartbeat: vi.fn(async () => {
+          throw rebalancingError();
+        }),
+        flushPendingCommits: vi.fn(async () => {
+          order.push('flushPendingCommits');
+        }),
+        commitOffsets: vi.fn(async () => {
+          order.push('autoCommitOffsets');
+        }),
+      });
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachBatch: vi.fn(async () => undefined),
+        concurrency: 1,
+        autoCommit: true,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      await expect(runner.heartbeat()).rejects.toThrow(/rebalancing/i);
+      expect(order).toEqual(['flushPendingCommits', 'autoCommitOffsets']);
+    });
+
+    it('stop() flushes pending coalesced commits to unblock an awaiting eachMessage and before leave()', async () => {
+      vi.useFakeTimers();
+      const order: string[] = [];
+      const offsetCommit = vi.fn(async () => {
+        order.push('offsetCommit');
+      });
+      const leaveGroup = vi.fn(async () => {
+        order.push('leaveGroup');
+      });
+      const coordinator = withSend({
+        nodeId: 1,
+        isConnected: () => true,
+        joinGroup: vi.fn(async () => ({
+          generationId: 1,
+          leaderId: 'other-member',
+          memberId: 'member-1',
+          members: [],
+          groupProtocol: 'eager',
+        })),
+        syncGroup: vi.fn(async () => ({
+          memberAssignment: Buffer.from([
+            0,
+            0, // version 0
+            0,
+            0,
+            0,
+            1, // 1 topic
+            0,
+            10,
+            ...Buffer.from(topicName), // topicName ('topic-test')
+            0,
+            0,
+            0,
+            1, // 1 partition
+            0,
+            0,
+            0,
+            0, // partition 0
+            0,
+            0,
+            0,
+            0, // userData
+          ]),
+        })),
+        offsetCommit,
+        leaveGroup,
+      });
+      const consumerGroup = new ConsumerGroup({
+        logger: silentLogger,
+        topics: [topicName],
+        topicConfigurations: {},
+        cluster: withSend({
+          connect: vi.fn(async () => undefined),
+          refreshMetadataIfNecessary: vi.fn(async () => undefined),
+          refreshMetadata: vi.fn(async () => undefined),
+          getNodeIds: vi.fn(() => ['1']),
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          findBroker: vi.fn(async () => coordinator),
+          findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+          findTopicPartitionMetadataMap: vi.fn(() => new Map([[0, { partitionId: 0, leader: 1 }]])),
+          findTopicId: vi.fn(() => undefined),
+          committedOffset: vi.fn(() => undefined),
+          markOffsetAsCommitted: vi.fn(),
+          forgetCommittedOffset: vi.fn(),
+        }) as unknown as Cluster,
+        groupId: 'group',
+        assigners: [
+          {
+            name: 'eager',
+            version: 0,
+            protocolType: 'eager',
+            assign: vi.fn(async () => []),
+            protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+          },
+        ],
+        sessionTimeout: 30_000,
+        rebalanceTimeout: 60_000,
+        heartbeatInterval: 3_000,
+        commitLingerMs: 10_000,
+        maxBytesPerPartition: 1024,
+        minBytes: 1,
+        maxBytes: 1024,
+        maxWaitTimeInMs: 100,
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        isolationLevel: ISOLATION_LEVEL.READ_COMMITTED,
+        rackId: '',
+        metadataMaxAge: 300_000,
+        autoCommit: false,
+        autoCommitInterval: null,
+        autoCommitThreshold: null,
+      });
+
+      let handlerStarted!: () => void;
+      const startedPromise = new Promise<void>((resolve) => {
+        handlerStarted = resolve;
+      });
+      let handlerCommitResolved = false;
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        autoCommit: false,
+        eachMessage: async ({ topic, partition: p, message }) => {
+          handlerStarted();
+          await runner!.commitOffsets({
+            topics: [{ topic, partitions: [{ partition: p, offset: message.offset + 1n }] }],
+          });
+          handlerCommitResolved = true;
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition: 0,
+        highWatermark: 5n,
+        messages: [kafkaMessage(7n)],
+      });
+      const handling = runner.handleBatch(batch);
+      await startedPromise;
+
+      // Without advancing the 10_000ms linger timer, stop() must flush immediately and unblock eachMessage.
+      await runner.stop();
+      await handling;
+
+      expect(handlerCommitResolved).toBe(true);
+      expect(order).toEqual(['offsetCommit', 'leaveGroup']);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topics: [{ topic: topicName, topicId: undefined, partitions: [{ partition: 0, offset: 8n }] }],
+        }),
+      );
+    });
+  });
+
+  describe('keyConcurrency', () => {
+    it('rejects non-positive or non-integer keyConcurrency', () => {
+      const consumerGroup = fakeConsumerGroup();
+      for (const keyConcurrency of [0, -2, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(
+          () =>
+            new Runner({
+              consumerGroup,
+              onCrash: vi.fn(),
+              instrumentationEmitter: new InstrumentationEventEmitter(),
+              logger: silentLogger,
+              eachMessage: async () => undefined,
+              concurrency: 1,
+              keyConcurrency,
+            }),
+        ).toThrow('Consumer keyConcurrency must be a positive integer.');
+      }
+    });
+
+    it('processes distinct keys concurrently and commits between maxRecords slices when cadence is set', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      let active = 0;
+      let peak = 0;
+      const perKey: Record<string, bigint[]> = {};
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachMessage: async ({ message }) => {
+          const key = message.key!.toString('utf8');
+          active += 1;
+          peak = Math.max(peak, active);
+          await sleep(key === 'a' ? 5 : 1);
+          (perKey[key] ??= []).push(message.offset);
+          active -= 1;
+        },
+        concurrency: 1,
+        keyConcurrency: 3,
+        maxRecords: 4,
+        hasAutoCommitCadence: true,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const keys = ['a', 'b', 'c', 'a', 'b', 'c', 'a', 'b', 'c'];
+      const messages = keys.map((key, index) => ({
+        ...kafkaMessage(BigInt(index + 1)),
+        key: Buffer.from(key),
+      }));
+      const batch = new Batch(topicName, 0n, { partition, highWatermark: 10n, messages });
+
+      await runner.handleBatch(batch);
+
+      expect(peak).toBe(3);
+      expect(perKey).toEqual({
+        a: [1n, 4n, 7n],
+        b: [2n, 5n, 8n],
+        c: [3n, 6n, 9n],
+      });
+      // After 4 and 8 resolved messages, plus the end-of-batch commit check.
+      expect(consumerGroup.commitOffsetsIfNecessary).toHaveBeenCalledTimes(3);
+    });
+
+    it('drains in-flight messages and commits revoked partition offsets before KIP-848 onPartitionsRevoked', async () => {
+      const topicId = Buffer.from('0123456789abcdef');
+      const events: string[] = [];
+      const offsetCommit = vi.fn(async (payload: { topics: unknown[] }) => {
+        events.push(
+          `commit:${JSON.stringify(payload.topics, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))}`,
+        );
+      });
+      const heartbeatResponse = (memberEpoch: number, partitions?: number[]) => ({
+        memberId: 'member',
+        memberEpoch,
+        heartbeatIntervalMs: 1,
+        assignment: partitions ? { topicPartitions: [{ topicId, partitions }] } : null,
+      });
+      const consumerGroupHeartbeat = vi
+        .fn()
+        .mockResolvedValueOnce(heartbeatResponse(1, [0, 1]))
+        .mockResolvedValueOnce(heartbeatResponse(1))
+        // Revoke partition 0 while retaining partition 1.
+        .mockResolvedValueOnce(heartbeatResponse(1, [1]))
+        .mockResolvedValue(heartbeatResponse(2));
+
+      const committed = new Map<string, bigint>();
+      const cluster = withSend({
+        connect: vi.fn(async () => undefined),
+        refreshMetadataIfNecessary: vi.fn(async () => undefined),
+        refreshMetadata: vi.fn(async () => undefined),
+        getNodeIds: vi.fn(() => ['1']),
+        findGroupCoordinator: vi.fn(async () =>
+          withSend({ consumerGroupHeartbeat, offsetCommit, isConnected: () => true }),
+        ),
+        findTopicId: vi.fn(() => topicId),
+        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }, { partitionId: 1 }]),
+        committedOffset: vi.fn(({ topic, partition: p }: { topic: string; partition: number }) =>
+          committed.get(`${topic}:${p}`),
+        ),
+        markOffsetAsCommitted: vi.fn(
+          ({ topic, partition: p, offset }: { topic: string; partition: number; offset: bigint }) => {
+            committed.set(`${topic}:${p}`, offset);
+          },
+        ),
+        forgetCommittedOffset: vi.fn(({ topic, partition: p }: { topic: string; partition: number }) => {
+          committed.delete(`${topic}:${p}`);
+        }),
+      }) as unknown as Cluster;
+
+      const consumerGroup = new ConsumerGroup({
+        logger: silentLogger,
+        topics: [topicName],
+        topicConfigurations: {},
+        cluster,
+        groupId: 'group',
+        assigners: [],
+        sessionTimeout: 30_000,
+        rebalanceTimeout: 60_000,
+        heartbeatInterval: 1,
+        maxBytesPerPartition: 1024,
+        minBytes: 1,
+        maxBytes: 1024,
+        maxWaitTimeInMs: 100,
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        isolationLevel: ISOLATION_LEVEL.READ_COMMITTED,
+        rackId: '',
+        metadataMaxAge: 300_000,
+        autoCommit: true,
+        autoCommitInterval: null,
+        autoCommitThreshold: null,
+        groupProtocol: 'consumer',
+        onPartitionsRevoked: (revoked) => {
+          events.push(`revoked:${revoked.map((r) => r.partition).join(',')}`);
+        },
+        retry: { retries: 0 },
+      });
+
+      const releaseA = { resolve: () => {} };
+      const gateA = new Promise<void>((resolve) => {
+        releaseA.resolve = resolve;
+      });
+      const releaseB = { resolve: () => {} };
+      const gateB = new Promise<void>((resolve) => {
+        releaseB.resolve = resolve;
+      });
+
+      const started: bigint[] = [];
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachMessage: async ({ message }) => {
+          started.push(message.offset);
+          if (message.offset === 0n) {
+            await gateA;
+          } else if (message.offset === 1n) {
+            await gateB;
+          }
+          events.push(`done:${message.offset}`);
+        },
+        concurrency: 1,
+        keyConcurrency: 2,
+        autoCommit: true,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const state = consumerGroup.partitionPipeline.state(topicName, 0)!;
+      const batch = new Batch(
+        topicName,
+        0n,
+        {
+          partition: 0,
+          highWatermark: 4n,
+          messages: [
+            { ...kafkaMessage(0n), key: Buffer.from('a') },
+            { ...kafkaMessage(1n), key: Buffer.from('b') },
+            { ...kafkaMessage(2n), key: Buffer.from('c') },
+          ],
+        },
+        state,
+      );
+
+      const handlePromise = runner.handleBatch(batch);
+      expect(started).toEqual([0n, 1n]);
+
+      // Force the next heartbeat to be due deterministically and trigger revocation of partition 0.
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(consumerGroup.nextHeartbeatAt);
+      const heartbeatPromise = consumerGroup.heartbeat();
+      nowSpy.mockRestore();
+
+      await vi.waitFor(() => expect(state.isRevoking).toBe(true));
+
+      // onPartitionsRevoked must NOT have fired yet while offsets 0 and 1 are in flight.
+      expect(events).toEqual([]);
+
+      releaseB.resolve();
+      await vi.waitFor(() => expect(events).toEqual(['done:1']));
+
+      releaseA.resolve();
+      await Promise.all([heartbeatPromise, handlePromise]);
+
+      // Both in-flight messages finished, revoked partition's offset (2n) was committed, THEN onPartitionsRevoked ran.
+      // Offset 2 was never started.
+      expect(started).toEqual([0n, 1n]);
+      expect(events[0]).toBe('done:1');
+      expect(events[1]).toBe('done:0');
+      expect(events[2]).toContain('"partition":0,"offset":"2"');
+      expect(events[3]).toBe('revoked:0');
+    });
+
+    it('continues KIP-848 revocation reconciliation when auto-committing revoked partition offsets fails', async () => {
+      const topicId = Buffer.from('0123456789abcdef');
+      const offsetCommit = vi.fn(async () => {
+        throw createErrorFromCode(ERROR_CODES.find((entry) => entry.type === 'STALE_MEMBER_EPOCH')!.code);
+      });
+      const heartbeatResponse = (memberEpoch: number, partitions?: number[]) => ({
+        memberId: 'member',
+        memberEpoch,
+        heartbeatIntervalMs: 5_000,
+        assignment: partitions ? { topicPartitions: [{ topicId, partitions }] } : null,
+      });
+      const consumerGroupHeartbeat = vi
+        .fn()
+        .mockResolvedValueOnce(heartbeatResponse(1, [0, 1]))
+        .mockResolvedValueOnce(heartbeatResponse(1))
+        .mockResolvedValueOnce(heartbeatResponse(1, [1]))
+        .mockResolvedValue(heartbeatResponse(2));
+
+      const committed = new Map<string, bigint>();
+      const cluster = withSend({
+        connect: vi.fn(async () => undefined),
+        refreshMetadataIfNecessary: vi.fn(async () => undefined),
+        refreshMetadata: vi.fn(async () => undefined),
+        getNodeIds: vi.fn(() => ['1']),
+        findGroupCoordinator: vi.fn(async () =>
+          withSend({ consumerGroupHeartbeat, offsetCommit, isConnected: () => true }),
+        ),
+        findTopicId: vi.fn(() => topicId),
+        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }, { partitionId: 1 }]),
+        committedOffset: vi.fn(({ topic, partition: p }: { topic: string; partition: number }) =>
+          committed.get(`${topic}:${p}`),
+        ),
+        markOffsetAsCommitted: vi.fn(
+          ({ topic, partition: p, offset }: { topic: string; partition: number; offset: bigint }) => {
+            committed.set(`${topic}:${p}`, offset);
+          },
+        ),
+        forgetCommittedOffset: vi.fn(({ topic, partition: p }: { topic: string; partition: number }) => {
+          committed.delete(`${topic}:${p}`);
+        }),
+      }) as unknown as Cluster;
+
+      const revokedCalls: number[][] = [];
+      const consumerGroup = new ConsumerGroup({
+        logger: silentLogger,
+        topics: [topicName],
+        topicConfigurations: {},
+        cluster,
+        groupId: 'group',
+        assigners: [],
+        sessionTimeout: 30_000,
+        rebalanceTimeout: 60_000,
+        heartbeatInterval: 5_000,
+        maxBytesPerPartition: 1024,
+        minBytes: 1,
+        maxBytes: 1024,
+        maxWaitTimeInMs: 100,
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        isolationLevel: ISOLATION_LEVEL.READ_COMMITTED,
+        rackId: '',
+        metadataMaxAge: 300_000,
+        autoCommit: true,
+        autoCommitInterval: null,
+        autoCommitThreshold: null,
+        groupProtocol: 'consumer',
+        onPartitionsRevoked: (revoked) => {
+          revokedCalls.push(revoked.map((r) => r.partition));
+        },
+        retry: { retries: 0 },
+      });
+
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachMessage: async () => {
+          await gate;
+        },
+        concurrency: 1,
+        keyConcurrency: 2,
+        autoCommit: true,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const state = consumerGroup.partitionPipeline.state(topicName, 0)!;
+      const batch = new Batch(
+        topicName,
+        0n,
+        { partition: 0, highWatermark: 2n, messages: [{ ...kafkaMessage(0n), key: Buffer.from('a') }] },
+        state,
+      );
+      const handlePromise = runner.handleBatch(batch);
+
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(consumerGroup.nextHeartbeatAt);
+      const heartbeatPromise = consumerGroup.heartbeat();
+      nowSpy.mockRestore();
+
+      await vi.waitFor(() => expect(state.isRevoking).toBe(true));
+      release();
+      await Promise.all([heartbeatPromise, handlePromise]);
+
+      // Commit failed, but revocation still completed and installed the new assignment.
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(revokedCalls).toEqual([[0]]);
+      expect(consumerGroup.assigned()).toEqual([{ topic: topicName, partitions: [1] }]);
+    });
+
+    it('commits a just-finished keyConcurrency batch when its own trailing background heartbeat revokes the partition', async () => {
+      const topicId = Buffer.from('0123456789abcdef');
+      const offsetCommit = vi.fn(async () => undefined);
+      const heartbeatResponse = (memberEpoch: number, partitions?: number[]) => ({
+        memberId: 'member',
+        memberEpoch,
+        heartbeatIntervalMs: 5_000,
+        assignment: partitions ? { topicPartitions: [{ topicId, partitions }] } : null,
+      });
+      const consumerGroupHeartbeat = vi
+        .fn()
+        .mockResolvedValueOnce(heartbeatResponse(1, [0, 1]))
+        .mockResolvedValueOnce(heartbeatResponse(1))
+        .mockResolvedValueOnce(heartbeatResponse(1, [1]))
+        .mockResolvedValue(heartbeatResponse(2));
+
+      const committed = new Map<string, bigint>();
+      const cluster = withSend({
+        connect: vi.fn(async () => undefined),
+        refreshMetadataIfNecessary: vi.fn(async () => undefined),
+        refreshMetadata: vi.fn(async () => undefined),
+        getNodeIds: vi.fn(() => ['1']),
+        findGroupCoordinator: vi.fn(async () =>
+          withSend({ consumerGroupHeartbeat, offsetCommit, isConnected: () => true }),
+        ),
+        findTopicId: vi.fn(() => topicId),
+        findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }, { partitionId: 1 }]),
+        committedOffset: vi.fn(({ topic, partition: p }: { topic: string; partition: number }) =>
+          committed.get(`${topic}:${p}`),
+        ),
+        markOffsetAsCommitted: vi.fn(
+          ({ topic, partition: p, offset }: { topic: string; partition: number; offset: bigint }) => {
+            committed.set(`${topic}:${p}`, offset);
+          },
+        ),
+        forgetCommittedOffset: vi.fn(({ topic, partition: p }: { topic: string; partition: number }) => {
+          committed.delete(`${topic}:${p}`);
+        }),
+      }) as unknown as Cluster;
+
+      const consumerGroup = new ConsumerGroup({
+        logger: silentLogger,
+        topics: [topicName],
+        topicConfigurations: {},
+        cluster,
+        groupId: 'group',
+        assigners: [],
+        sessionTimeout: 30_000,
+        rebalanceTimeout: 60_000,
+        heartbeatInterval: 5_000,
+        maxBytesPerPartition: 1024,
+        minBytes: 1,
+        maxBytes: 1024,
+        maxWaitTimeInMs: 100,
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        isolationLevel: ISOLATION_LEVEL.READ_COMMITTED,
+        rackId: '',
+        metadataMaxAge: 300_000,
+        autoCommit: true,
+        autoCommitInterval: null,
+        autoCommitThreshold: null,
+        groupProtocol: 'consumer',
+        retry: { retries: 0 },
+      });
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        // Synchronous handler: all messages finish before the background heartbeat resolves.
+        eachMessage: () => undefined,
+        concurrency: 1,
+        keyConcurrency: 2,
+        autoCommit: true,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const state = consumerGroup.partitionPipeline.state(topicName, 0)!;
+      const batch = new Batch(
+        topicName,
+        0n,
+        {
+          partition: 0,
+          highWatermark: 3n,
+          messages: [
+            { ...kafkaMessage(0n), key: Buffer.from('a') },
+            { ...kafkaMessage(1n), key: Buffer.from('b') },
+          ],
+        },
+        state,
+      );
+
+      // Make the heartbeat due right when the batch runs so the processor launches a background heartbeat.
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(consumerGroup.nextHeartbeatAt);
+      try {
+        await runner.handleBatch(batch);
+      } finally {
+        nowSpy.mockRestore();
+      }
+
+      // Even though all sync handlers finished before the heartbeat response arrived, the drain
+      // stayed registered through the background heartbeat and committed offset 2n before revoke.
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topics: [{ topic: topicName, topicId, partitions: [{ partition: 0, offset: 2n }] }],
+        }),
+      );
+      expect(consumerGroup.assigned()).toEqual([{ topic: topicName, partitions: [1] }]);
+    });
+
+    it('keeps sequential handleBatch commit and heartbeat behavior unchanged when keyConcurrency is unset', async () => {
+      const pipeline = assignedPipeline();
+      const state = partitionState(pipeline);
+      const consumerGroup = fakeConsumerGroup({ partitionPipeline: pipeline });
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachMessage: async () => {
+          // Simulate a concurrent revocation occurring during sequential processing.
+          await pipeline.drainRevoking([{ topic: topicName, partitions: [partition] }]);
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, { partition, highWatermark: 2n, messages: [kafkaMessage(0n)] }, state);
+      await runner.handleBatch(batch);
+
+      // Default sequential path: drainRevoking does not mark isRevoking and handleBatch still commits.
+      expect(state.isRevoking).toBe(false);
+      expect(consumerGroup.commitOffsetsIfNecessary).toHaveBeenCalledTimes(1);
     });
   });
 });

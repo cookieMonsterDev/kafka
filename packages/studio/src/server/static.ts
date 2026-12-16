@@ -54,16 +54,40 @@ function etagFor(size: number, mtimeMs: number): string {
     .digest('hex')}"`;
 }
 
+function etagForBuffer(body: Buffer): string {
+  return `"${createHash('sha1').update(body).digest('hex')}"`;
+}
+
+function escapeHtmlAttribute(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 /**
- * Whether a miss should 404 instead of falling back to the SPA.
- *
- * Only extensions the web build actually emits count. Treating *any* dot as an extension breaks
- * client-side routes that carry a dot in a path segment — and Kafka topic names conventionally do
- * (`/topics/orders.created`), so that heuristic made every such topic un-deep-linkable.
+ * Rewrites the built SPA shell's relative `./` asset URLs to `${basePath}/` and injects a
+ * `<meta name="studio-base-path">` tag so deep links (`/kafka/topics/orders` or `/topics/orders`)
+ * resolve assets and API calls under the active prefix without modifying the inline scripts or
+ * loosening `base-uri 'none'` in the Content Security Policy.
  */
-function looksLikeAssetPath(pathname: string): boolean {
-  const extension = path.extname(pathname).toLowerCase();
-  return extension !== '' && extension in CONTENT_TYPES;
+export function renderIndexHtml(html: string, basePath: string): string {
+  const prefix = `${basePath}/`;
+  const rewritten = html.replace(/(href|src)="\.\//g, `$1="${escapeHtmlAttribute(prefix)}`);
+  const metaTag = `<meta name="studio-base-path" content="${escapeHtmlAttribute(basePath)}" />`;
+  if (rewritten.includes('</head>')) {
+    return rewritten.replace('</head>', `    ${metaTag}\n  </head>`);
+  }
+  return `${metaTag}${rewritten}`;
+}
+
+/** `build.assetsDir` in `vite.web.config.ts`, where every content-hashed chunk, stylesheet, and source map lands. */
+const ASSETS_PREFIX = '/assets/';
+
+/**
+ * Whether a miss should 404 instead of falling back to the SPA: only inside the build's asset
+ * directory, where a miss means a stale chunk URL. Judging by extension instead breaks deep links,
+ * because a topic name can end in one (`/topics/orders.json`).
+ */
+function isBuildAssetPath(pathname: string): boolean {
+  return pathname.startsWith(ASSETS_PREFIX);
 }
 
 async function statPrecompressedVariant(
@@ -81,6 +105,31 @@ async function statPrecompressedVariant(
     }
   }
   return null;
+}
+
+async function serveIndexHtml(
+  indexPath: string,
+  basePath: string,
+  res: ServerResponse,
+  req: IncomingMessage,
+): Promise<void> {
+  const rawHtml = await readFile(indexPath, 'utf8');
+  const body = Buffer.from(renderIndexHtml(rawHtml, basePath), 'utf8');
+  const etag = etagForBuffer(body);
+
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { etag });
+    res.end();
+    return;
+  }
+
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-length': body.length,
+    etag,
+    'cache-control': 'no-cache',
+  });
+  res.end(body);
 }
 
 async function serveFile(filePath: string, res: ServerResponse, req: IncomingMessage): Promise<void> {
@@ -115,20 +164,45 @@ async function serveFile(filePath: string, res: ServerResponse, req: IncomingMes
   res.end(body);
 }
 
+export interface StaticHandlerOptions {
+  /** Normalized base path prefix (`''` for root, or `'/kafka'`). */
+  readonly basePath?: string;
+}
+
 /**
  * Serves the built SPA from `webRoot`. Returns a handler compatible with
  * {@link import('./create-server').CreateServerOptions.fallback}: `true` once it has written a
- * response, `false` to let the caller produce its own 404 (a missing asset with a real extension,
- * e.g. a stale chunk URL — SPA-falling-back to `index.html` there would hide the real problem).
+ * response, `false` to let the caller produce its own 404 (a missing file under `/assets/`, e.g. a
+ * stale chunk URL — SPA-falling-back to `index.html` there would hide the real problem).
  */
 export function createStaticHandler(
   webRoot: string,
+  options: StaticHandlerOptions = {},
 ): (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean> {
+  const basePath = options.basePath ?? '';
+  const indexPath = path.join(webRoot, 'index.html');
+
   return async (req, res, url) => {
-    const requested = path.normalize(path.join(webRoot, decodeURIComponent(url.pathname)));
+    let decodedPathname: string;
+    try {
+      decodedPathname = decodeURIComponent(url.pathname);
+    } catch {
+      return false;
+    }
+
+    const requested = path.normalize(path.join(webRoot, decodedPathname));
     // Reject path traversal outside webRoot (e.g. `/../../etc/passwd`) before touching the filesystem.
     if (!requested.startsWith(path.normalize(webRoot + path.sep)) && requested !== path.normalize(webRoot)) {
       return false;
+    }
+
+    if (requested === indexPath) {
+      try {
+        await serveIndexHtml(indexPath, basePath, res, req);
+        return true;
+      } catch {
+        return false;
+      }
     }
 
     try {
@@ -141,10 +215,10 @@ export function createStaticHandler(
       // Not a file (or doesn't exist) — fall through to the SPA-fallback logic below.
     }
 
-    if (looksLikeAssetPath(url.pathname)) return false;
+    if (isBuildAssetPath(url.pathname)) return false;
 
     try {
-      await serveFile(path.join(webRoot, 'index.html'), res, req);
+      await serveIndexHtml(indexPath, basePath, res, req);
       return true;
     } catch {
       return false;

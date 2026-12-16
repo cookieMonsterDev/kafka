@@ -1,0 +1,41 @@
+// @vitest-environment happy-dom
+import { createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MessageRecord } from '../../../shared/contracts/message';
+import { MessageDetailRail } from './detail-rail';
+
+const message: MessageRecord = {
+  partition: 0,
+  offset: '7',
+  timestamp: '1765540800000',
+  key: btoa('order-1'),
+  value: btoa('{"total":3}'),
+  headers: {},
+  size: 18,
+};
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('MessageDetailRail', () => {
+  it('keeps a failed copy marked next to the copy button', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Clipboard access denied'));
+    render(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(MessageDetailRail, { topic: 'orders', message, decoder: 'utf8' }),
+      ),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Copy key' }));
+
+    expect((await screen.findByText('Could not copy')).getAttribute('role')).toBe('status');
+  });
+});

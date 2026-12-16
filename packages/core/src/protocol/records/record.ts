@@ -31,7 +31,7 @@ export interface EncodeRecordOptions {
   headers?: RecordHeaders;
 }
 
-const NULL_HEADER_VALUE_SIZE = Encoder.sizeOfVarInt(-1);
+const NULL_VARINT_BYTES_SIZE = Encoder.sizeOfVarInt(-1);
 const MAX_CACHED_HEADER_KEYS = 256;
 const MAX_CACHED_HEADER_KEY_LENGTH = 128;
 const encodedHeaderKeys = new Map<string, Buffer>();
@@ -47,16 +47,55 @@ function encodedHeaderKey(key: string): Buffer {
   return bytes;
 }
 
-interface HeadersMeasurement {
+export interface RecordMeasurement {
   /** Header entries on the wire; an array value contributes one entry per element. */
-  count: number;
+  headerCount: number;
   /** Encoded size of the headers array, including the leading entry-count varint. */
-  size: number;
+  headersSize: number;
+  /** Encoded byte length of `key`, or `-1` when `key` is `null`/`undefined`. */
+  keyBytes: number;
+  /** Encoded byte length of `value`, or `-1` when `value` is `null`/`undefined`. */
+  valueBytes: number;
 }
 
-function sizeOfHeaderValue(value: HeaderValue): number {
-  if (value === null) return NULL_HEADER_VALUE_SIZE;
-  const valueSize = Buffer.byteLength(value);
+/**
+ * UTF-8 byte lengths of string header values collected during `measureRecordBody`, consumed in
+ * exact traversal order by `writeRecord`.
+ */
+export interface MeasuredHeaderValues {
+  sizes: number[];
+  cursor: number;
+}
+
+/**
+ * Pre-measured byte lengths from `measureRecordBody` passed into `writeRecord` so string keys,
+ * values, and header values are not UTF-8 scanned a second time. All fields must come from the
+ * matching measure pass on the same unmodified record.
+ */
+export interface RecordFieldSizes {
+  keyBytes?: number;
+  valueBytes?: number;
+  headerValues?: MeasuredHeaderValues;
+}
+
+function measureNullableBytes(value: Buffer | string | null | undefined): number {
+  if (value == null) return -1;
+  if (typeof value === 'string') return Buffer.byteLength(value);
+  return ArrayBuffer.isView(value) ? value.byteLength : Buffer.byteLength(value);
+}
+
+function sizeOfVarIntBytesField(byteLength: number): number {
+  return byteLength < 0 ? NULL_VARINT_BYTES_SIZE : Encoder.sizeOfVarInt(byteLength) + byteLength;
+}
+
+function sizeOfHeaderValue(value: HeaderValue, headerValueSizes: number[] | undefined): number {
+  if (value === null) return NULL_VARINT_BYTES_SIZE;
+  if (typeof value === 'string') {
+    const valueSize = Buffer.byteLength(value);
+    headerValueSizes?.push(valueSize);
+    return Encoder.sizeOfVarInt(valueSize) + valueSize;
+  }
+  const valueSize = ArrayBuffer.isView(value) ? value.byteLength : Buffer.byteLength(value);
   return Encoder.sizeOfVarInt(valueSize) + valueSize;
 }
 
@@ -64,51 +103,71 @@ function sizeOfHeaderValue(value: HeaderValue): number {
  * Walks the own enumerable keys in `Object.entries` order without building intermediate arrays.
  * Values typed as headers but `undefined` at runtime throw from `Buffer.byteLength`.
  */
-function measureHeaders(headers: RecordHeaders | undefined, measurement: HeadersMeasurement): void {
+function measureHeaders(
+  headers: RecordHeaders | undefined,
+  measurement: Pick<RecordMeasurement, 'headerCount' | 'headersSize'>,
+  headerValueSizes?: number[],
+): void {
   let count = 0;
   let entriesSize = 0;
   if (headers === undefined) {
-    measurement.count = 0;
-    measurement.size = 1;
+    measurement.headerCount = 0;
+    measurement.headersSize = 1;
     return;
   }
   for (const key in headers) {
     if (!Object.hasOwn(headers, key)) continue;
     const value = headers[key] as HeaderValue | HeaderValue[];
-    const sizeOfKey = Encoder.sizeOfVarIntBytes(encodedHeaderKey(key));
+    const keyBytes = encodedHeaderKey(key);
+    const sizeOfKey = Encoder.sizeOfVarInt(keyBytes.length) + keyBytes.length;
     if (Array.isArray(value)) {
-      // `forEach` skips the holes of a sparse array, so a hole is not an entry.
-      value.forEach((item) => {
+      // Skip holes in sparse arrays to match `forEach` / `Object.entries` semantics without closures.
+      for (let i = 0; i < value.length; i++) {
+        if (!(i in value)) continue;
         count += 1;
-        entriesSize += sizeOfKey + sizeOfHeaderValue(item);
-      });
+        entriesSize += sizeOfKey + sizeOfHeaderValue(value[i] as HeaderValue, headerValueSizes);
+      }
     } else {
       count += 1;
-      entriesSize += sizeOfKey + sizeOfHeaderValue(value);
+      entriesSize += sizeOfKey + sizeOfHeaderValue(value, headerValueSizes);
     }
   }
-  measurement.count = count;
-  measurement.size = Encoder.sizeOfVarInt(count) + entriesSize;
+  measurement.headerCount = count;
+  measurement.headersSize = Encoder.sizeOfVarInt(count) + entriesSize;
 }
 
 /** Encoded size of a record's headers array: the entry count followed by every key and value. */
 export function sizeOfRecordHeaders(headers: RecordHeaders): number {
-  const measurement = { count: 0, size: 0 };
+  const measurement = { headerCount: 0, headersSize: 0 };
   measureHeaders(headers, measurement);
-  return measurement.size;
+  return measurement.headersSize;
 }
 
 /** Must write the same entries, in the same order, as `measureHeaders` counted and sized. */
-function writeHeaderEntries(encoder: Encoder, headers: RecordHeaders | undefined): void {
+function writeHeaderEntries(
+  encoder: Encoder,
+  headers: RecordHeaders | undefined,
+  headerValues: MeasuredHeaderValues | undefined,
+): void {
   if (headers === undefined) return;
   for (const key in headers) {
     if (!Object.hasOwn(headers, key)) continue;
     const value = headers[key] as HeaderValue | HeaderValue[];
     const bytes = encodedHeaderKey(key);
     if (Array.isArray(value)) {
-      value.forEach((item) => encoder.writeVarIntBytes(bytes).writeVarIntBytes(item));
+      for (let i = 0; i < value.length; i++) {
+        if (!(i in value)) continue;
+        const item = value[i] as HeaderValue;
+        const valueBytes =
+          typeof item === 'string' && headerValues !== undefined
+            ? headerValues.sizes[headerValues.cursor++]
+            : undefined;
+        encoder.writeVarIntBytes(bytes).writeVarIntBytes(item, valueBytes);
+      }
     } else {
-      encoder.writeVarIntBytes(bytes).writeVarIntBytes(value);
+      const valueBytes =
+        typeof value === 'string' && headerValues !== undefined ? headerValues.sizes[headerValues.cursor++] : undefined;
+      encoder.writeVarIntBytes(bytes).writeVarIntBytes(value, valueBytes);
     }
   }
 }
@@ -120,32 +179,52 @@ function writeHeaderEntries(encoder: Encoder, headers: RecordHeaders | undefined
 export function encodeRecord(record: EncodeRecordOptions = {}, encoder?: Encoder): Encoder {
   const { offsetDelta = 0, timestampDelta = 0, key, value, headers } = record;
   const fields = { key, value, headers };
-  const measurement = { count: 0, size: 0 };
-  const bodyBytes = measureRecordBody(fields, offsetDelta, timestampDelta, measurement);
+  const measurement: RecordMeasurement = { headerCount: 0, headersSize: 0, keyBytes: -1, valueBytes: -1 };
+  const headerValueSizes = headers !== undefined ? [] : undefined;
+  const bodyBytes = measureRecordBody(fields, offsetDelta, timestampDelta, measurement, headerValueSizes);
   const target = encoder ?? new Encoder(Encoder.sizeOfVarInt(bodyBytes) + bodyBytes);
-  writeRecord(target, fields, offsetDelta, timestampDelta, bodyBytes, measurement.count);
+  writeRecord(target, fields, offsetDelta, timestampDelta, bodyBytes, measurement.headerCount, {
+    keyBytes: measurement.keyBytes,
+    valueBytes: measurement.valueBytes,
+    headerValues: headerValueSizes !== undefined ? { sizes: headerValueSizes, cursor: 0 } : undefined,
+  });
   return target;
 }
 
+/**
+ * Measures one v2 Record body in bytes and populates `measurement` (`headerCount`, `headersSize`,
+ * `keyBytes`, `valueBytes`). When `headerValueSizes` is provided, each string header value's UTF-8
+ * byte length is appended in traversal order for `writeRecord` to reuse.
+ */
 export function measureRecordBody(
   record: Pick<EncodeRecordOptions, 'key' | 'value' | 'headers'>,
   offsetDelta: number,
   timestampDelta: number | bigint,
-  headers: HeadersMeasurement,
+  measurement: RecordMeasurement,
+  headerValueSizes?: number[],
 ): number {
-  measureHeaders(record.headers, headers);
+  measureHeaders(record.headers, measurement, headerValueSizes);
+  const keyBytes = measureNullableBytes(record.key);
+  const valueBytes = measureNullableBytes(record.value);
+  measurement.keyBytes = keyBytes;
+  measurement.valueBytes = valueBytes;
   return (
     1 + // always one byte for attributes
     (typeof timestampDelta === 'number'
       ? Encoder.sizeOfVarInt(timestampDelta)
       : Encoder.sizeOfVarLong(timestampDelta)) +
     Encoder.sizeOfVarInt(offsetDelta) +
-    Encoder.sizeOfVarIntBytes(record.key) +
-    Encoder.sizeOfVarIntBytes(record.value) +
-    headers.size
+    sizeOfVarIntBytesField(keyBytes) +
+    sizeOfVarIntBytesField(valueBytes) +
+    measurement.headersSize
   );
 }
 
+/**
+ * Writes one v2 Record into `encoder` using the `bodyBytes` and `headerCount` from
+ * `measureRecordBody`. Pass `fieldSizes` from the same measure pass so string `key`, `value`, and
+ * header values are written without re-scanning their UTF-8 byte lengths.
+ */
 export function writeRecord(
   encoder: Encoder,
   record: Pick<EncodeRecordOptions, 'key' | 'value' | 'headers'>,
@@ -153,12 +232,17 @@ export function writeRecord(
   timestampDelta: number | bigint,
   bodyBytes: number,
   headerCount: number,
+  fieldSizes?: RecordFieldSizes,
 ): void {
   encoder.writeVarInt(bodyBytes).writeInt8(0); // no used record attributes at the moment
   if (typeof timestampDelta === 'number') encoder.writeVarInt(timestampDelta);
   else encoder.writeVarLong(timestampDelta);
-  encoder.writeVarInt(offsetDelta).writeVarIntBytes(record.key).writeVarIntBytes(record.value).writeVarInt(headerCount);
-  writeHeaderEntries(encoder, record.headers);
+  encoder
+    .writeVarInt(offsetDelta)
+    .writeVarIntBytes(record.key, fieldSizes?.keyBytes)
+    .writeVarIntBytes(record.value, fieldSizes?.valueBytes)
+    .writeVarInt(headerCount);
+  writeHeaderEntries(encoder, record.headers, fieldSizes?.headerValues);
 }
 
 export interface RecordBatchContext {

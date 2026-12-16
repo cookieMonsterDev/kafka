@@ -74,7 +74,16 @@ describe('studioCommand', () => {
     const { studioCommand } = await import('./studio');
     const controller = new AbortController();
     const { context } = fakeContext({
-      flags: { port: 5757, host: '0.0.0.0', browser: 'none', 'read-only': true },
+      flags: {
+        port: 5757,
+        host: '0.0.0.0',
+        browser: 'none',
+        'read-only': true,
+        'public-url': ['https://kafka.example.com/kafka/'],
+        'base-path': '/kafka/',
+        auth: 'proxy',
+        'user-header': 'X-Forwarded-User',
+      },
       signal: controller.signal,
     });
 
@@ -84,7 +93,16 @@ describe('studioCommand', () => {
 
     expect(code).toBe(0);
     expect(startStudio).toHaveBeenCalledWith(
-      { port: 5757, host: '0.0.0.0', browser: 'none', readOnly: true },
+      {
+        port: 5757,
+        host: '0.0.0.0',
+        browser: 'none',
+        readOnly: true,
+        publicUrls: ['https://kafka.example.com/kafka/'],
+        basePath: '/kafka/',
+        auth: 'proxy',
+        userHeader: 'X-Forwarded-User',
+      },
       expect.objectContaining({ cwd: '/work', argv: [] }),
     );
     expect(stop).toHaveBeenCalledTimes(1);
@@ -109,7 +127,24 @@ describe('studioCommand', () => {
     controller.abort('SIGINT');
     await run;
 
-    expect(startStudio).toHaveBeenCalledWith({ readOnly: false }, expect.anything());
+    expect(startStudio).toHaveBeenCalledWith({}, expect.anything());
+  });
+
+  it('maps StudioUsageError from startStudio to exit code 2', async () => {
+    const startStudio = vi.fn(async () => {
+      const err = new Error('--auth proxy requires --public-url');
+      err.name = 'StudioUsageError';
+      throw err;
+    });
+    vi.doMock(STUDIO_SPECIFIER, () => ({ startStudio }));
+    vi.resetModules();
+
+    const { studioCommand } = await import('./studio');
+    const { context, stderrWrite } = fakeContext({ flags: { auth: 'proxy' } });
+
+    const code = await studioCommand.run(context);
+    expect(code).toBe(2);
+    expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining('--auth proxy requires --public-url'));
   });
 
   it('prints an install hint and fails cleanly when the studio package is not installed', async () => {

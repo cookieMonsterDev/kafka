@@ -1257,5 +1257,149 @@ describe('cluster/BrokerPool', () => {
       expect(applied).toBe(false);
       expect(brokerPool.metadata.topicMetadata[0]!.partitionMetadata[0]!.leader).toBe(1);
     });
+
+    it('keeps indexed partition metadata in sync after an in-place leader update', async () => {
+      const brokerPool = new BrokerPool({
+        connectionPoolBuilder: fakeBuilder(async () => fakeConnectionPool()),
+        logger: silentLogger,
+      });
+      brokerPool.metadata = metadataFixture([
+        { partitionId: 0, leader: 1 },
+        { partitionId: 1, leader: 1 },
+      ]);
+
+      // Populate the lazy partition index before patching the leader.
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').get(0)?.leader).toBe(1);
+
+      const applied = await brokerPool.applyLeaderUpdate({
+        topic: 'orders',
+        partition: 0,
+        currentLeader: { leaderId: 3, leaderEpoch: 9 },
+      });
+
+      expect(applied).toBe(true);
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').get(0)).toMatchObject({
+        leader: 3,
+        leaderEpoch: 9,
+      });
+    });
+  });
+
+  describe('metadata lookup indexes', () => {
+    it('indexes topics and partitions and invalidates when metadata is replaced or cleared', () => {
+      const brokerPool = new BrokerPool({
+        connectionPoolBuilder: fakeBuilder(async () => fakeConnectionPool()),
+        logger: silentLogger,
+      });
+
+      expect(brokerPool.findTopicMetadata('orders')).toBeUndefined();
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').size).toBe(0);
+
+      const firstPartitions = [
+        { partitionErrorCode: 0, partitionId: 0, leader: 1, replicas: [1], isr: [1] },
+        { partitionErrorCode: 0, partitionId: 2, leader: 2, replicas: [2], isr: [2] },
+      ];
+      brokerPool.metadata = {
+        brokers: [],
+        topicMetadata: [
+          { topic: null, topicErrorCode: 0, isInternal: true, partitionMetadata: [] },
+          { topic: '__proto__', topicErrorCode: 0, isInternal: false, partitionMetadata: [] },
+          { topic: 'orders', topicErrorCode: 0, isInternal: false, partitionMetadata: firstPartitions },
+        ],
+        throttleTime: 0,
+        clusterId: null,
+        controllerId: 1,
+        clientSideThrottleTime: 0,
+        clusterAuthorizedOperations: -2147483648,
+      };
+
+      expect(brokerPool.findTopicMetadata('orders')?.partitionMetadata).toBe(firstPartitions);
+      expect(brokerPool.findTopicMetadata('__proto__')?.topic).toBe('__proto__');
+      expect(brokerPool.findTopicMetadata('missing')).toBeUndefined();
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').get(2)?.leader).toBe(2);
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').get(1)).toBeUndefined();
+
+      // Reassigning metadata must invalidate the cached topic and partition indexes.
+      brokerPool.metadata = {
+        brokers: [],
+        topicMetadata: [
+          {
+            topic: 'orders',
+            topicErrorCode: 0,
+            isInternal: false,
+            partitionMetadata: [{ partitionErrorCode: 0, partitionId: 0, leader: 9, replicas: [9], isr: [9] }],
+          },
+        ],
+        throttleTime: 0,
+        clusterId: null,
+        controllerId: 1,
+        clientSideThrottleTime: 0,
+        clusterAuthorizedOperations: -2147483648,
+      };
+
+      expect(brokerPool.findTopicMetadata('__proto__')).toBeUndefined();
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').get(0)?.leader).toBe(9);
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').get(2)).toBeUndefined();
+
+      brokerPool.metadata = null;
+      expect(brokerPool.findTopicMetadata('orders')).toBeUndefined();
+      expect(brokerPool.findTopicPartitionMetadataMap('orders').size).toBe(0);
+    });
+  });
+
+  describe('apiVersionCaps', () => {
+    it('propagates apiVersionCaps to discovered brokers while preserving raw advertised versions for errors', async () => {
+      const seedPool = fakeConnectionPool({ host: 'seed', port: 9092 });
+      const broker2Pool = fakeConnectionPool({ host: 'broker-2', port: 9093 });
+      seedPool.send = vi
+        .fn()
+        .mockResolvedValueOnce({
+          errorCode: 0,
+          throttleTime: 0,
+          apiVersions: [
+            { apiKey: API_KEYS.Metadata, minVersion: 0, maxVersion: 12 },
+            { apiKey: API_KEYS.Produce, minVersion: 3, maxVersion: 12 },
+            { apiKey: API_KEYS.Fetch, minVersion: 4, maxVersion: 18 },
+          ],
+        })
+        .mockResolvedValueOnce({
+          throttleTime: 0,
+          clientSideThrottleTime: 0,
+          brokers: [
+            { nodeId: 1, host: 'seed', port: 9092, rack: null },
+            { nodeId: 2, host: 'broker-2', port: 9093, rack: null },
+          ],
+          clusterId: 'cluster-a',
+          controllerId: 1,
+          topicMetadata: [],
+          clusterAuthorizedOperations: -2147483648,
+        });
+
+      const build = vi.fn(async (target?: { host?: string; port?: number }) =>
+        target?.host === 'broker-2' ? broker2Pool : seedPool,
+      );
+      const brokerPool = new BrokerPool({
+        connectionPoolBuilder: fakeBuilder(build),
+        logger: silentLogger,
+        apiVersionCaps: {
+          [API_KEYS.Produce]: 2,
+          [API_KEYS.Fetch]: 12,
+        },
+      });
+
+      await brokerPool.connect();
+      await brokerPool.refreshMetadata([]);
+
+      expect(brokerPool.versions?.[API_KEYS.Fetch]).toEqual({ minVersion: 4, maxVersion: 12 });
+      expect(brokerPool.versions?.[API_KEYS.Produce]).toBeUndefined();
+
+      const broker2 = await brokerPool.findBroker({ nodeId: '2' });
+      expect(broker2.versions?.[API_KEYS.Fetch]).toEqual({ minVersion: 4, maxVersion: 12 });
+      expect(broker2.advertisedVersions?.[API_KEYS.Produce]).toEqual({ minVersion: 3, maxVersion: 12 });
+      expect(broker2.apiVersionCaps).toEqual({
+        [API_KEYS.Produce]: 2,
+        [API_KEYS.Fetch]: 12,
+      });
+    });
   });
 });

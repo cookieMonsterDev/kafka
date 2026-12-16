@@ -105,6 +105,8 @@ function ProducerPage() {
     onSuccess: (result) => {
       setBurstTopic(topic);
       setJobId(result.jobId);
+      // A failed Stop on the previous burst says nothing about this one.
+      cancelMutation.reset();
     },
   });
 
@@ -169,6 +171,11 @@ function ProducerPage() {
               {sendMutation.isPending ? 'Sending…' : 'Send message'}
             </Button>
           </div>
+          {sendMutation.isError && (
+            <p className="mt-2 text-right text-sm text-destructive" role="alert">
+              {errorMessage(sendMutation.error) ?? 'send failed'}
+            </p>
+          )}
         </div>
 
         <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
@@ -240,6 +247,11 @@ function ProducerPage() {
           {burstMutation.isError && (
             <p className="mt-2 text-sm text-destructive" role="alert">
               {errorMessage(burstMutation.error) ?? 'could not start the burst'}
+            </p>
+          )}
+          {cancelMutation.isError && (
+            <p className="mt-2 text-sm text-destructive" role="alert">
+              {errorMessage(cancelMutation.error) ?? 'could not stop the burst'}
             </p>
           )}
         </div>

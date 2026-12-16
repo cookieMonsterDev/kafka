@@ -334,10 +334,11 @@ export interface ApiVersionDescription {
   /** Whether this client implements the API. */
   isImplemented: boolean;
   /**
-   * The API version this client negotiates with the broker: the highest version both support. Absent
-   * when the broker does not support the API, this client does not implement it, or the two share
-   * no version. A request whose options need an older version, such as Produce without topic ids,
-   * still goes out at that version.
+   * The API version this client negotiates with the broker: the highest version both support,
+   * bounded by any cap configured in {@link KafkaConfig.apiVersions}. Absent when the broker does
+   * not support the API, this client does not implement it, or the two share no version. A request
+   * whose options need an older version, such as Produce without topic ids, still goes out at that
+   * version.
    */
   version?: number;
 }

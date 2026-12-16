@@ -286,6 +286,48 @@ describe('protocol/requests', () => {
       }),
     ).toBe(18);
   });
+
+  it('caps the negotiated version with apiVersionCaps using min(clientMax, brokerMax, cap)', () => {
+    const brokerVersions: BrokerVersions = {
+      [API_KEYS.Produce]: { minVersion: 0, maxVersion: 13 },
+      [API_KEYS.Fetch]: { minVersion: 4, maxVersion: 18 },
+      [API_KEYS.InitProducerId]: { minVersion: 0, maxVersion: 5 },
+    };
+    const lookupRequest = lookup(brokerVersions, {
+      [API_KEYS.Produce]: 9,
+      [API_KEYS.Fetch]: 99,
+      [API_KEYS.InitProducerId]: 2,
+    });
+
+    expect(lookupRequest(Produce)({ acks: 1, timeout: 1000, topicData: [] }).request.apiVersion).toBe(9);
+    expect(
+      lookupRequest(Fetch)({
+        replicaId: -1,
+        maxWaitTime: 100,
+        minBytes: 1,
+        maxBytes: 1024,
+        topics: [],
+      }).request.apiVersion,
+    ).toBe(18);
+    // InitProducerId has no v2, so capping at 2 selects v1.
+    expect(
+      lookupRequest(InitProducerId)({ transactionalId: null, transactionTimeout: 30_000 }).request.apiVersion,
+    ).toBe(1);
+  });
+
+  it('reports the broker range and cap when apiVersionCaps leaves no overlapping version', () => {
+    const unsupported = expectUnsupportedApiKey(() =>
+      lookup({ [API_KEYS.Produce]: { minVersion: 3, maxVersion: 12 } }, { [API_KEYS.Produce]: 2 })(Produce),
+    );
+
+    expect(unsupported.apiKey).toBe(API_KEYS.Produce);
+    expect(unsupported.apiName).toBe('Produce');
+    expect(unsupported.brokerMinVersion).toBe(3);
+    expect(unsupported.brokerMaxVersion).toBe(12);
+    expect(unsupported.maxVersionCap).toBe(2);
+    expect(unsupported.message).toContain('Broker advertised 3-12');
+    expect(unsupported.message).toContain('client implements 0-13 (capped at 2)');
+  });
 });
 
 describe('defineRequestFamily', () => {
@@ -332,6 +374,12 @@ describe('highestCommonVersion', () => {
   it('picks the highest implemented version within the advertised range', () => {
     expect(highestCommonVersion([0, 1, 2, 3], { minVersion: 1, maxVersion: 2 })).toBe(2);
     expect(highestCommonVersion([0, 1, 2, 3], { maxVersion: 9 })).toBe(3);
+  });
+
+  it('applies maxVersionCap when provided', () => {
+    expect(highestCommonVersion([0, 1, 2, 3], { minVersion: 0, maxVersion: 3 }, 2)).toBe(2);
+    expect(highestCommonVersion([0, 1, 2, 3], { minVersion: 0, maxVersion: 2 }, 5)).toBe(2);
+    expect(highestCommonVersion([0, 1, 2, 3], { minVersion: 2, maxVersion: 3 }, 1)).toBeNull();
   });
 
   it('returns null when the broker is too old or too new for every implemented version', () => {

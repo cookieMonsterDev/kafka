@@ -54,10 +54,12 @@ GZIP, Snappy, LZ4, and ZSTD are built in (`CompressionTypes.GZIP` / `.Snappy` /
 `.LZ4` / `.ZSTD`). Kafka Snappy uses xerial snappy-java framing. LZ4 uses the
 LZ4 Frame format (LZ4F) that Apache Kafka writes for magic-2 record batches.
 ZSTD needs Kafka 2.1+ (Produce v7). GZIP and ZSTD use Node’s zlib threadpool.
-Snappy and LZ4 run off-thread (`worker_threads`; optional native packages if
-installed). Built-in codecs remain overridable via `CompressionCodecs`.
-Prefer GZIP or ZSTD under load; Snappy and LZ4 are also safe for the event
-loop now that they are off-thread.
+Snappy and LZ4 run inline for small payloads (under 8 KiB, or under 2 KiB
+compressed for LZ4 frames without Content Size) to avoid IPC overhead, and
+off-thread (`worker_threads`; optional native packages if installed) for larger
+ones. Built-in codecs remain overridable via `CompressionCodecs`. Prefer GZIP or
+ZSTD under load; Snappy and LZ4 are also safe for the event loop because larger
+payloads run off-thread.
 
 ## Delivery timeout and retries
 
@@ -111,7 +113,10 @@ Two checks apply:
   that share a request with `lingerMs: 0`), a
   combined batch that would otherwise exceed `maxRequestSize` is sent as
   multiple Produce requests instead of one oversized one — each call's own
-  records land in one request, in order, none over the cap.
+  records land in one request, dispatched in call order, none over the cap (up
+  to `maxInFlightRequests` chunks may pipeline concurrently; enable
+  `idempotent: true` or set `maxInFlightRequests: 1` for strict per-partition
+  ordering across retries).
 
 ```ts
 import { KafkaMessageTooLargeError } from '@cookiemonsterdev/kafka-core';

@@ -1,3 +1,4 @@
+import { forceInTabStreams } from '../../lib/streams';
 import { DemoApi } from './demo-api';
 import { createFakeEventSource } from './fake-event-source';
 
@@ -33,6 +34,7 @@ export function installDemoBackend(): void {
     return api.handle(request.method, url, await readJson(request));
   };
   window.EventSource = createFakeEventSource(api.openStream, window.location.href);
+  forceInTabStreams();
 
   setInterval(() => {
     if (document.visibilityState === 'visible') api.cluster.tick();

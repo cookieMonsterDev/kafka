@@ -36,6 +36,7 @@ import type { AuthenticationProviderArgs, SaslAuthenticationProvider } from '../
 import type { ClientDnsLookup } from '../network/dns-lookup';
 import type { SocketFactory } from '../network/socket-factory';
 import type { CompressionType } from '../protocol/compression/index';
+import type { ApiVersionCaps, KafkaApiName } from '../protocol/requests/api-version-caps';
 import type { ShareAcquireMode } from '../protocol/requests/share-fetch/index';
 import type { GssTokenChallenge, GssTokenProvider, GssTokenStep } from '../protocol/sasl/gssapi';
 import type { RecordHeaders } from '../protocol/records/record';
@@ -212,6 +213,15 @@ export interface KafkaConfig {
    */
   enableMetricsPush?: boolean;
   /**
+   * Per-Kafka API maximum version caps, keyed by API name (such as `'Fetch'`, `'Produce'`,
+   * `'FindCoordinator'`) or numeric api key (such as `0`, `1`, `10`). Each negotiated API version
+   * is bounded by `min(clientMax, brokerMax, cap)` for working around brokers that advertise
+   * versions they do not implement correctly. Validated once at construction; throws
+   * `KafkaNonRetriableError` for unknown/unimplemented APIs, non-integer or negative values,
+   * duplicate keys for the same API, or caps below the lowest version this client supports.
+   */
+  apiVersions?: ApiVersionCaps;
+  /**
    * Whether `new Kafka()` reads a `kafka.config.*` file. Omitted (the default): discover only
    * when {@link KafkaConfig.brokers} is absent, so a call that already passes `brokers` never
    * touches the filesystem. `true`: always discover and merge the file under whatever options
@@ -256,7 +266,11 @@ export interface ProducerConfig {
    */
   transactionTimeout?: number;
   /**
-   * Cap on in-flight requests per broker connection. Default 5. Pass `null` to uncap.
+   * Cap on in-flight requests per broker connection and on concurrent linger flush chunks across
+   * the producer when `lingerMs` is above 0. Default 5. Pass `null` to uncap. With
+   * `idempotent: false` and `maxInFlightRequests > 1`, a retried flush can reorder relative to a
+   * later in-flight flush on the same partition; enable `idempotent: true` or pass
+   * `maxInFlightRequests: 1` when strict per-partition ordering across retries is required.
    * @see https://kafka.apache.org/44/configuration/producer-configs/#max.in.flight.requests.per.connection
    */
   maxInFlightRequests?: number | null;
@@ -286,10 +300,11 @@ export interface ProducerConfig {
    */
   lingerMs?: number;
   /**
-   * Flush threshold, in record key and value bytes, for the linger buffer. Unlike Java's
-   * per-partition `batch.size`, it counts the producer's total across all topics and partitions,
-   * so the buffer flushes as soon as that total reaches `batchSize`, without waiting out
-   * `lingerMs`. Ignored when lingerMs is 0. Default 16384; pass `0` to not flush by size.
+   * Flush threshold, in record key and value bytes, for the pending linger buffer (excluding
+   * flushes already in flight). Unlike Java's per-partition `batch.size`, it counts the
+   * producer's pending total across all topics and partitions, so the buffer flushes as soon as
+   * that total reaches `batchSize`, without waiting out `lingerMs`. Ignored when lingerMs is 0.
+   * Default 16384; pass `0` to not flush by size.
    * @see https://kafka.apache.org/44/configuration/producer-configs/#batch.size
    */
   batchSize?: number;
@@ -367,6 +382,26 @@ export interface ConsumerConfig {
    * @see https://kafka.apache.org/44/configuration/consumer-configs/#heartbeat.interval.ms
    */
   heartbeatInterval?: number;
+  /**
+   * Maximum time in milliseconds `disconnect()` / `stop()` waits to leave the consumer group
+   * (`LeaveGroup` under the classic protocol, or a leave `ConsumerGroupHeartbeat` under the
+   * consumer protocol) and close open fetch sessions. Defaults to `KafkaConfig.requestTimeout`
+   * (30_000 ms) when `enforceRequestTimeout` is `true`, or unbounded when `enforceRequestTimeout`
+   * is `false` unless set explicitly. Classic static members (`groupInstanceId`) skip `LeaveGroup`.
+   * On timeout, a warning is logged and shutdown continues to close broker connections; the group
+   * coordinator removes the member once its session timeout expires.
+   */
+  leaveGroupTimeout?: number;
+  /**
+   * Window in milliseconds to coalesce manual {@link Consumer.commitOffsets} calls into a single
+   * `OffsetCommit` carrying the highest offset per partition. Default `0` (disabled — every call
+   * sends its own `OffsetCommit`). When above `0`, every caller's promise settles with the
+   * coalesced request's result (a lower offset submitted in the same window is superseded by the
+   * highest offset), partitions revoked, lost, or not owned by this member are dropped before
+   * sending (resolving without an `OffsetCommit` when none remain), and a rebalance or
+   * `disconnect()` / `stop()` flushes any pending batch first.
+   */
+  commitLingerMs?: number;
   /**
    * Cap on bytes returned for a single partition in a Fetch.
    * @see https://kafka.apache.org/44/configuration/consumer-configs/#max.partition.fetch.bytes
@@ -492,6 +527,7 @@ export interface AdminConfig {
 
 export type {
   Admin,
+  ApiVersionCaps,
   Assigner,
   AuthenticationProviderArgs,
   AutoOffsetReset,
@@ -511,6 +547,7 @@ export type {
   GssTokenChallenge,
   GssTokenProvider,
   GssTokenStep,
+  KafkaApiName,
   KafkaMessage,
   LogCreator,
   LogEntry,

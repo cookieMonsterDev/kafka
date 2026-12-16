@@ -136,6 +136,98 @@ describe('consumer/worker-queue prefetch', () => {
     expect(partitions).toEqual([0]);
   });
 
+  it('preserves FIFO order past compaction and discards remaining queued batches cleanly', async () => {
+    const releases = new Map<number, () => void>();
+    const started = new Map<number, () => void>();
+    const seen: number[] = [];
+    const waitStarted = (partition: number): Promise<void> =>
+      releases.has(partition)
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            started.set(partition, resolve);
+          });
+
+    const handler = vi.fn(async (batch: Batch) => {
+      seen.push(batch.partition);
+      await new Promise<void>((resolve) => {
+        releases.set(batch.partition, resolve);
+        started.get(batch.partition)?.();
+      });
+    });
+    const workers = seq(1, (workerId) => createWorker({ handler, workerId }));
+    const workerQueue = createWorkerQueue<Batch>({
+      workers,
+      maxBatchesPerNode: 200,
+      maxBytesPerNode: 10_000_000,
+    });
+
+    const batches = Array.from({ length: 120 }, (_, i) => createBatch(i));
+    await workerQueue.push(...batches);
+
+    // Drain the first 80 batches one by one (crossing the compaction threshold).
+    for (let i = 0; i < 80; i++) {
+      await waitStarted(i);
+      releases.get(i)!();
+    }
+    await waitStarted(80);
+
+    // Batch 80 is now in flight; 81..119 remain queued. Discard even partitions >= 81.
+    const dropped = workerQueue.discardQueued((batch) => batch.partition % 2 === 0);
+    expect(dropped).toBe(19);
+
+    // Release batch 80 and all remaining odd batches.
+    releases.get(80)!();
+    for (let i = 81; i < 120; i += 2) {
+      await waitStarted(i);
+      releases.get(i)!();
+    }
+    await workerQueue.idle();
+
+    expect(workerQueue.buffered().batches).toBe(0);
+    expect(seen.slice(0, 81)).toEqual(Array.from({ length: 81 }, (_, i) => i));
+    expect(seen.slice(81)).toEqual(Array.from({ length: 20 }, (_, i) => 81 + i * 2));
+  });
+
+  it('settles every remaining discarded item and releases usage even if an onSettled callback throws', async () => {
+    let releaseFirst: () => void = () => {};
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const handler = vi.fn(async (batch: Batch) => {
+      if (batch.partition === 0) await firstGate;
+    });
+    const workers = seq(1, (workerId) => createWorker({ handler, workerId }));
+    const workerQueue = createWorkerQueue<Batch>({
+      workers,
+      maxBatchesPerNode: 8,
+      maxBytesPerNode: 1_000_000,
+    });
+
+    const settled: number[] = [];
+    await workerQueue.pushForNode('1', [createBatch(0), createBatch(1), createBatch(2), createBatch(3)], {
+      onSettled: (batch) => {
+        settled.push(batch.partition);
+        if (batch.partition === 1) throw new Error('onSettled boom');
+      },
+    });
+
+    let idleResolved = false;
+    const idlePromise = workerQueue.idle().then(() => {
+      idleResolved = true;
+    });
+
+    expect(() => workerQueue.discardQueued()).toThrow('onSettled boom');
+    // Batches 1, 2, 3 all ran onSettled and released usage even though batch 1 threw.
+    expect(settled).toEqual([1, 2, 3]);
+    expect(workerQueue.buffered().batches).toBe(1);
+    expect(idleResolved).toBe(false);
+
+    releaseFirst();
+    await idlePromise;
+    expect(workerQueue.buffered().batches).toBe(0);
+    expect(idleResolved).toBe(true);
+  });
+
   it('estimates prefetch bytes from each message byteSize plus its length prefix', () => {
     expect(estimatePrefetchBytes({ messages: [] })).toBe(1);
     expect(estimatePrefetchBytes({ messages: [{ byteSize: 10 }, { byteSize: 5 }] })).toBe(17);

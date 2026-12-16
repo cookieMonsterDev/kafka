@@ -95,10 +95,12 @@ describe('protocol/requests/fetch/v13/response', () => {
       topics: [{ topic: 'orders', topicId, partitions: [] }],
     });
     const data = await response.decode(encoded);
-    await expect(response.parse(data)).rejects.toMatchObject({
-      type: 'OFFSET_OUT_OF_RANGE',
-      topic: 'orders',
-      partition: 1,
-    });
+    expect(() => response.parse(data)).toThrow(
+      expect.objectContaining({
+        type: 'OFFSET_OUT_OF_RANGE',
+        topic: 'orders',
+        partition: 1,
+      }),
+    );
   });
 });

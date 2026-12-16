@@ -31,8 +31,13 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 /** Omitting `history` uses the browser URL. The docs demo passes a memory history so it never touches its iframe's URL. */
-export function createStudioRouter(history?: RouterHistory) {
-  return createRouter({ routeTree, defaultErrorComponent: PageError, history });
+export function createStudioRouter(history?: RouterHistory, basepath?: string) {
+  return createRouter({
+    routeTree,
+    defaultErrorComponent: PageError,
+    history,
+    ...(basepath ? { basepath } : {}),
+  });
 }
 
 export type StudioRouter = ReturnType<typeof createStudioRouter>;

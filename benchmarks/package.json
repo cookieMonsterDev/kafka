@@ -20,7 +20,7 @@
     "test": "node --test runner/*.test.ts"
   },
   "dependencies": {
-    "@platformatic/kafka": "2.20.0",
+    "@platformatic/kafka": "2.22.0",
     "kafkajs": "2.2.4"
   },
   "optionalDependencies": {

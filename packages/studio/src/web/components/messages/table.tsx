@@ -2,8 +2,9 @@ import { useRef } from 'react';
 import { Inbox } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MessageRecord } from '../../../shared/contracts/message';
-import { decodeMessageField } from '../../lib/decode';
-import { formatTimestamp } from '../../lib/utils';
+import { decodeMessage } from '../../lib/decoded-message';
+import type { MissedOffsetRange } from '../../lib/message-tail';
+import { MessageTimestamp } from './message-timestamp';
 import { EmptyState } from '../ui/empty-state';
 import type { MessageFiltersValue } from './filters';
 
@@ -20,10 +21,23 @@ export interface MessagesTableProps {
   readonly selectedKey: string | null;
   readonly onSelectKey: (key: string | null) => void;
   readonly droppedCount: number;
+  readonly missedRanges: readonly MissedOffsetRange[];
+}
+
+function formatOffsetRange({ from, to }: MissedOffsetRange): string {
+  return from === to ? `offset ${from}` : `offsets ${from}–${to}`;
 }
 
 /** The virtualized message list — its own component so `MessagesPage` isn't also the thing owning a `useVirtualizer` instance and 100+ lines of row markup. */
-export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKey, droppedCount }: MessagesTableProps) {
+export function MessagesTable({
+  mode,
+  filtered,
+  decoder,
+  selectedKey,
+  onSelectKey,
+  droppedCount,
+  missedRanges,
+}: MessagesTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const virtualizer = useVirtualizer({
@@ -43,11 +57,25 @@ export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKe
 
   return (
     <div className="overflow-hidden rounded-xl border border-border">
-      {mode === 'live' && droppedCount > 0 && (
-        <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-          {droppedCount} message{droppedCount === 1 ? '' : 's'} arrived too fast to keep up with and were dropped from
-          this view.
-        </p>
+      {mode === 'live' && (
+        // Always rendered while live, so screen readers announce notices that appear mid-stream.
+        <div aria-live="polite">
+          {droppedCount > 0 && (
+            <p className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+              {droppedCount} message{droppedCount === 1 ? '' : 's'} arrived too fast to keep up with and were dropped
+              from this view.
+            </p>
+          )}
+          {missedRanges.map((range) => (
+            <p
+              key={`${String(range.partition)}:${range.from}`}
+              className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+            >
+              Records may be missing on partition {range.partition} ({formatOffsetRange(range)}): the live tail could
+              not resume there after reconnecting.
+            </p>
+          ))}
+        </div>
       )}
       <div
         ref={scrollRef}
@@ -69,7 +97,7 @@ export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKe
                 <th role="columnheader" scope="col" className="w-24 shrink-0 px-3 py-2">
                   Offset
                 </th>
-                <th role="columnheader" scope="col" className="w-44 shrink-0 px-3 py-2">
+                <th role="columnheader" scope="col" className="w-60 shrink-0 px-3 py-2">
                   Timestamp
                 </th>
                 <th role="columnheader" scope="col" className="w-1/4 shrink-0 px-3 py-2">
@@ -88,8 +116,7 @@ export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKe
                 const message = filtered[virtualRow.index];
                 if (message === undefined) return null;
                 const key = messageKey(message);
-                const decodedKey = message.key === null ? 'null' : decodeMessageField(message.key, decoder).text;
-                const decodedValue = message.value === null ? 'null' : decodeMessageField(message.value, decoder).text;
+                const decoded = decodeMessage(message, decoder);
                 return (
                   <tr
                     role="row"
@@ -126,14 +153,14 @@ export function MessagesTable({ mode, filtered, decoder, selectedKey, onSelectKe
                         {message.offset}
                       </button>
                     </td>
-                    <td role="cell" className="w-44 shrink-0 px-3 py-1.5 text-muted-foreground">
-                      {formatTimestamp(message.timestamp)}
+                    <td role="cell" className="w-60 shrink-0 px-3 py-1.5 text-muted-foreground tabular-nums">
+                      <MessageTimestamp value={message.timestamp} />
                     </td>
                     <td role="cell" className="w-1/4 shrink-0 min-w-0 truncate px-3 py-1.5 font-mono text-xs">
-                      {decodedKey}
+                      {decoded.key ?? 'null'}
                     </td>
                     <td role="cell" className="min-w-0 flex-1 truncate px-3 py-1.5 font-mono text-xs">
-                      {decodedValue}
+                      {decoded.value ?? 'null'}
                     </td>
                   </tr>
                 );

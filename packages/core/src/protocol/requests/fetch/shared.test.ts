@@ -1,6 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { KafkaCorruptRecordError, KafkaOffsetOutOfRange, KafkaProtocolError } from '../../../errors';
+import { bufferPoolStats, resetBufferPoolStats } from '../../buffer-pool';
 import { COMPRESSION_TYPES, CompressionCodecs, type CompressionCodecFactory } from '../../compression/index';
 import { gzipCodec } from '../../compression/gzip';
 import { crc32c } from '../../crc32c';
@@ -9,7 +10,9 @@ import { Encoder } from '../../encoder';
 import { encodeMessageSet } from '../../message-set/index';
 import { encodeRecordBatch, RECORD_BATCH_OVERHEAD_BYTES } from '../../records/batch';
 import { encodeRecord } from '../../records/record';
+import { createRequest } from '../../request';
 import {
+  createFetchRequest,
   decodeCompactRecordSet,
   decodeRecordSet,
   fetchRequestHasUsableTopicIds,
@@ -32,6 +35,90 @@ function fetchOptions(overrides: Partial<FetchRequestOptions> = {}): FetchReques
 }
 
 describe('protocol/requests/fetch/shared', () => {
+  describe('createFetchRequest', () => {
+    const topicIdA = Buffer.alloc(16, 1);
+    const topicIdB = Buffer.alloc(16, 2);
+    const forgottenId = Buffer.alloc(16, 3);
+
+    it.each([13, 14, 15, 18])('encodes and frames Fetch v%d synchronously via encodeWithHeader', (version) => {
+      const request = createFetchRequest(
+        version,
+        fetchOptions({
+          replicaId: 7,
+          sessionId: 42,
+          sessionEpoch: 7,
+          rackId: 'us-east-1a',
+          topics: [
+            {
+              topic: 'orders',
+              topicId: topicIdA,
+              partitions: [
+                { partition: 0, fetchOffset: 10n, maxBytes: 1_048_576 },
+                { partition: 1, fetchOffset: 20n, maxBytes: 1_048_576, currentLeaderEpoch: 3, lastFetchedEpoch: 2 },
+              ],
+            },
+            {
+              topic: 'payments',
+              topicId: topicIdB,
+              partitions: [{ partition: 0, fetchOffset: 0n, maxBytes: 512_000, logStartOffset: 5n }],
+            },
+          ],
+          forgottenTopics: [{ topic: 'archived', topicId: forgottenId, partitions: [0, 1, 2] }],
+        }),
+      );
+
+      resetBufferPoolStats();
+      const body = request.encode();
+      expect(body).toBeInstanceOf(Encoder);
+      if (body instanceof Promise) throw new Error('expected a synchronous encode');
+      expect(bufferPoolStats().acquireCount).toBe(1);
+
+      const frameOptions = { correlationId: 99, clientId: 'test-client' };
+      const direct = createRequest({ ...frameOptions, request });
+      expect(direct).toBeInstanceOf(Encoder);
+      if (direct instanceof Promise) throw new Error('expected a synchronous createRequest');
+
+      const viaEncode = createRequest({
+        ...frameOptions,
+        request: { apiKey: request.apiKey, apiVersion: request.apiVersion, encode: () => body },
+      });
+      expect(viaEncode).toBeInstanceOf(Encoder);
+      if (viaEncode instanceof Promise) throw new Error('expected a synchronous createRequest');
+
+      expect(direct.buffer).toEqual(viaEncode.buffer);
+      direct.release();
+      viaEncode.release();
+
+      const stats = bufferPoolStats();
+      expect(stats.acquireCount).toBeGreaterThan(0);
+      expect(stats.releaseCount).toBe(stats.acquireCount);
+    });
+
+    it.each([
+      [
+        'topic missing topicId',
+        fetchOptions({ topics: [{ topic: 'orders', partitions: [] }] }),
+        /requires a 16-byte topicId for topic orders/,
+      ],
+      [
+        'forgotten topic missing topicId',
+        fetchOptions({
+          topics: [{ topic: 'orders', topicId: topicIdA, partitions: [] }],
+          forgottenTopics: [{ topic: 'archived', partitions: [0] }],
+        }),
+        /requires a 16-byte topicId for forgotten topic archived/,
+      ],
+    ])('releases the header buffer when %s throws during createRequest', (_label, options, pattern) => {
+      const request = createFetchRequest(18, options);
+
+      resetBufferPoolStats();
+      expect(() => createRequest({ correlationId: 1, clientId: 'test-client', request })).toThrow(pattern);
+      const stats = bufferPoolStats();
+      expect(stats.acquireCount).toBeGreaterThan(0);
+      expect(stats.releaseCount).toBe(stats.acquireCount);
+    });
+  });
+
   describe('fetchRequestHasUsableTopicIds', () => {
     const usable = Buffer.alloc(16, 1);
     const zero = Buffer.alloc(16);
@@ -121,42 +208,101 @@ describe('protocol/requests/fetch/shared', () => {
   });
 
   describe('parseFetchResponse', () => {
-    it('returns the body when every partition succeeded', async () => {
+    it('returns the body synchronously when every partition succeeded', () => {
       const data = {
-        responses: [{ topicName: 'orders', partitions: [{ errorCode: 0, partition: 0 }] }],
+        responses: [
+          {
+            topicName: 'orders',
+            partitions: [
+              { errorCode: 0, partition: 0 },
+              { errorCode: 0, partition: 1 },
+            ],
+          },
+          { topicName: 'payments', partitions: [{ errorCode: 0, partition: 0 }] },
+        ],
       };
-      await expect(parseFetchResponse(data)).resolves.toBe(data);
+      const result = parseFetchResponse(data);
+      expect(result).toBe(data);
+      expect(result).not.toBeInstanceOf(Promise);
     });
 
-    it('throws KafkaOffsetOutOfRange with topic and partition extras', async () => {
-      await expect(
+    it('throws the session-level error before inspecting partitions', () => {
+      let thrown: unknown;
+      try {
+        parseFetchResponse({
+          errorCode: 70, // FETCH_SESSION_ID_NOT_FOUND
+          responses: [{ topicName: 'orders', partitions: [{ errorCode: 1, partition: 0 }] }],
+        });
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(thrown).toBeInstanceOf(KafkaProtocolError);
+      expect((thrown as KafkaProtocolError).type).toBe('FETCH_SESSION_ID_NOT_FOUND');
+    });
+
+    it('throws KafkaOffsetOutOfRange with topic and partition extras', () => {
+      let thrown: unknown;
+      try {
         parseFetchResponse({
           responses: [{ topicName: 'orders', partitions: [{ errorCode: 1, partition: 3 }] }],
-        }),
-      ).rejects.toMatchObject({
+        });
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(thrown).toBeInstanceOf(KafkaOffsetOutOfRange);
+      expect(thrown).toMatchObject({
         name: 'KafkaOffsetOutOfRange',
         topic: 'orders',
         partition: 3,
       });
-      await expect(
-        parseFetchResponse({
-          responses: [{ topicName: 'orders', partitions: [{ errorCode: 1, partition: 3 }] }],
-        }),
-      ).rejects.toBeInstanceOf(KafkaOffsetOutOfRange);
     });
 
-    it('throws a protocol error with CurrentLeader extras for a stale-leader code', async () => {
+    it('throws the first failing partition error in wire order', () => {
+      let thrown: unknown;
+      try {
+        parseFetchResponse({
+          responses: [
+            { topicName: 'orders', partitions: [{ errorCode: 0, partition: 0 }] },
+            {
+              topicName: 'payments',
+              partitions: [
+                { errorCode: 6, partition: 2 },
+                { errorCode: 1, partition: 5 },
+              ],
+            },
+          ],
+        });
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(thrown).toBeInstanceOf(KafkaProtocolError);
+      expect(thrown).toMatchObject({
+        type: 'NOT_LEADER_OR_FOLLOWER',
+        topic: 'payments',
+        partition: 2,
+      });
+    });
+
+    it('throws a protocol error with CurrentLeader extras for a stale-leader code', () => {
       const currentLeader = { leaderId: 2, leaderEpoch: 8 };
       const nodeEndpoints = [{ nodeId: 2, host: 'b2', port: 9092, rack: null }];
-      const error = await parseFetchResponse({
-        responses: [{ topicName: 'orders', partitions: [{ errorCode: 6, partition: 0, currentLeader }] }],
-        nodeEndpoints,
-      }).catch((e) => e);
+      let error: unknown;
+      try {
+        parseFetchResponse({
+          responses: [{ topicName: 'orders', partitions: [{ errorCode: 6, partition: 0, currentLeader }] }],
+          nodeEndpoints,
+        });
+      } catch (e) {
+        error = e;
+      }
 
       expect(error).toBeInstanceOf(KafkaProtocolError);
-      expect(error.type).toBe('NOT_LEADER_OR_FOLLOWER');
-      expect(error.currentLeader).toEqual(currentLeader);
-      expect(error.nodeEndpoints).toEqual(nodeEndpoints);
+      expect((error as KafkaProtocolError).type).toBe('NOT_LEADER_OR_FOLLOWER');
+      expect((error as KafkaProtocolError).currentLeader).toEqual(currentLeader);
+      expect((error as KafkaProtocolError).nodeEndpoints).toEqual(nodeEndpoints);
     });
   });
 

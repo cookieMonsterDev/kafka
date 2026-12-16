@@ -84,14 +84,6 @@ function sizeOfEncodedRecords(records: readonly Encoder[]): number {
   return size;
 }
 
-async function compressEncoder(compression: CompressionType, encoder: Encoder, level?: number): Promise<Buffer> {
-  const codec = lookupCodec(compression);
-  if (!codec) {
-    throw new Error(`Invariant violated: no codec registered for compression type ${compression}`);
-  }
-  return codec.compress(encoder, level);
-}
-
 /**
  * Writes a v2 RecordBatch at `encoder`'s current offset; `writeRecords` writes its records, either
  * uncompressed or already compressed with `compression`.
@@ -160,6 +152,25 @@ export interface PrepareRecordBatchOptions extends Omit<
   writeRecords: (encoder: Encoder) => void;
 }
 
+async function compressRecords(
+  compression: CompressionType,
+  { compressionLevel, recordsBytes, writeRecords }: PrepareRecordBatchOptions,
+): Promise<Buffer> {
+  const codec = lookupCodec(compression);
+  if (!codec) {
+    throw new Error(`Invariant violated: no codec registered for compression type ${compression}`);
+  }
+  const recordsEncoder = new Encoder(recordsBytes);
+  try {
+    writeRecords(recordsEncoder);
+    return await codec.compress(recordsEncoder, compressionLevel);
+  } finally {
+    // `CompressionCodec.compress` must not touch the encoder once it settles, so its pooled
+    // buffer can go back now instead of to GC.
+    recordsEncoder.release();
+  }
+}
+
 /**
  * Prepares a v2 RecordBatch to be written straight into a larger encoder, such as a Produce
  * request frame, so the batch never needs a buffer of its own. Uncompressed records are written
@@ -167,16 +178,14 @@ export interface PrepareRecordBatchOptions extends Omit<
  * then.
  */
 export function prepareRecordBatch(options: PrepareRecordBatchOptions): SizedBytes | Promise<SizedBytes> {
-  const { compression = COMPRESSION_TYPES.None, compressionLevel, recordCount, recordsBytes, writeRecords } = options;
+  const { compression = COMPRESSION_TYPES.None, recordCount, recordsBytes, writeRecords } = options;
   if (compression === COMPRESSION_TYPES.None) {
     return {
       size: RECORD_BATCH_OVERHEAD_BYTES + recordsBytes,
       write: (encoder) => writeRecordBatch(encoder, options, recordCount, writeRecords),
     };
   }
-  const recordsEncoder = new Encoder(recordsBytes);
-  writeRecords(recordsEncoder);
-  return compressEncoder(compression, recordsEncoder, compressionLevel).then((compressedRecords) => ({
+  return compressRecords(compression, options).then((compressedRecords) => ({
     size: RECORD_BATCH_OVERHEAD_BYTES + compressedRecords.length,
     write: (encoder) =>
       writeRecordBatch(

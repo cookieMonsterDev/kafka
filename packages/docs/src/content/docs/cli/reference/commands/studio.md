@@ -1,6 +1,6 @@
 ---
 title: 'studio'
-description: 'Launch the local web UI for browsing and driving the cluster'
+description: 'Launch the web UI for browsing and driving the cluster'
 order: 15
 section: reference
 hidden: true
@@ -13,7 +13,7 @@ commandPath: ['studio']
 kafka studio
 ```
 
-Launch the local web UI for browsing and driving the cluster
+Launch the web UI for browsing and driving the cluster
 
 Shared options and defaults: [connection profiles, JSON output, logging and help](../../global-options/).
 
@@ -23,12 +23,18 @@ Starts the local Studio server; install the Studio package alongside the CLI. Bi
 
 ## Flags
 
-| Flag                  | Description                                               |
-| --------------------- | --------------------------------------------------------- |
-| `-p, --port <number>` | port to listen on (default: first free port in 5757-5807) |
-| `--host <string>`     | address to bind (default: 127.0.0.1)                      |
-| `--browser <string>`  | browser command to open, or "none" to disable             |
-| `--read-only`         | reject mutating API requests with 403                     |
+| Flag                                 | Description                                                       |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `-p, --port <number>`                | port to listen on (default: first free port in 5757-5807)         |
+| `--host <string>`                    | address to bind (default: 127.0.0.1)                              |
+| `--public-url <string> (repeatable)` | public URL browsers use (repeatable; sets Host/Origin allowlist)  |
+| `--base-path <string>`               | URL path prefix when hosted under a subpath (e.g. /kafka/)        |
+| `--auth <token\|proxy>`              | authentication mode (default: token; proxy requires --public-url) |
+| `--user-header <string>`             | request header carrying the user in --auth proxy mode             |
+| `--token-file <string>`              | read the session token from a file instead of generating one      |
+| `--browser <string>`                 | browser command to open, or "none" to disable                     |
+| `--no-browser`                       | shorthand for --browser none                                      |
+| `--read-only`                        | reject mutating API requests with 403                             |
 
 ## Examples
 
@@ -36,6 +42,7 @@ Starts the local Studio server; install the Studio package alongside the CLI. Bi
 kafka studio
 kafka studio --read-only
 kafka studio --port 5757 --browser none
+kafka studio --public-url http://localhost:15790 --no-browser
 ```
 
 ## Output

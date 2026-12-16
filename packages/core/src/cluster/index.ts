@@ -20,6 +20,7 @@ import type { SocketFactory } from '../network/socket-factory';
 import { COORDINATOR_TYPES } from '../protocol/enums/coordinator-types';
 import type { CoordinatorType } from '../protocol/enums/coordinator-types';
 import type { IsolationLevel } from '../protocol/enums/isolation-level';
+import type { NormalizedApiVersionCaps } from '../protocol/requests/api-version-caps';
 import type { ClusterMetadata } from '../protocol/requests/metadata/shared';
 import { isUsableTopicId } from '../protocol/requests/topic-ids';
 import type { RetryOptions } from '../retry/index';
@@ -109,6 +110,8 @@ export interface ClusterOptions {
    * Default true. Brokers without API 71 disable the pusher automatically.
    */
   enableMetricsPush?: boolean;
+  /** Validated per-apiKey maximum version caps from `KafkaConfig.apiVersions`. */
+  apiVersionCaps?: NormalizedApiVersionCaps;
 }
 
 /**
@@ -165,6 +168,7 @@ export class Cluster {
     reconnectBackoffMs,
     reconnectBackoffMaxMs,
     enableMetricsPush = true,
+    apiVersionCaps,
   }: ClusterOptions) {
     this.rootLogger = rootLogger;
     this.logger = rootLogger.namespace('Cluster');
@@ -204,6 +208,7 @@ export class Cluster {
       metadataMaxAge,
       metadataRecovery,
       usingBootstrapControllers,
+      apiVersionCaps,
     });
     this.#committedOffsetsByGroup = offsets;
 
@@ -265,6 +270,10 @@ export class Cluster {
 
       return broker;
     });
+  }
+
+  get requestTimeout(): number {
+    return this.#requestTimeout;
   }
 
   isConnected(): boolean {
@@ -366,9 +375,7 @@ export class Cluster {
         const { topic, partition } = target;
         await this.addTargetTopic(topic);
         await this.refreshMetadataIfNecessary();
-        const leader = this.findTopicPartitionMetadata(topic).find(
-          ({ partitionId }) => partitionId === partition,
-        )?.leader;
+        const leader = this.findTopicPartitionMetadataMap(topic).get(partition)?.leader;
         if (leader == null || leader < 0) {
           throw new KafkaBrokerNotFound(`Could not find leader for ${topic} partition ${partition}`, {
             retriable: true,
@@ -580,32 +587,39 @@ export class Cluster {
   }
 
   findTopicPartitionMetadata(topic: string): PartitionMetadata[] {
-    const { metadata } = this.brokerPool;
-    if (!metadata) {
+    if (!this.brokerPool.metadata) {
       throw new KafkaTopicMetadataNotLoaded('Topic metadata not loaded', { topic });
     }
 
-    const topicMetadata = metadata.topicMetadata.find((t) => t.topic === topic);
+    const topicMetadata = this.brokerPool.findTopicMetadata(topic);
     return topicMetadata ? topicMetadata.partitionMetadata : [];
+  }
+
+  /** Indexed lookup of a topic's partition metadata by `partitionId`, cached per metadata refresh. */
+  findTopicPartitionMetadataMap(topic: string): ReadonlyMap<number, PartitionMetadata> {
+    if (!this.brokerPool.metadata) {
+      throw new KafkaTopicMetadataNotLoaded('Topic metadata not loaded', { topic });
+    }
+
+    return this.brokerPool.findTopicPartitionMetadataMap(topic);
   }
 
   /** KIP-516 topic UUID from the last metadata fetch, or `undefined` on older brokers. */
   findTopicId(topic: string): Buffer | undefined {
-    const { metadata } = this.brokerPool;
-    if (!metadata) {
+    if (!this.brokerPool.metadata) {
       throw new KafkaTopicMetadataNotLoaded('Topic metadata not loaded', { topic });
     }
 
-    const topicId = metadata.topicMetadata.find((entry) => entry.topic === topic)?.topicId;
+    const topicId = this.brokerPool.findTopicMetadata(topic)?.topicId;
     return isUsableTopicId(topicId) ? topicId : undefined;
   }
 
   findLeaderForPartitions(topic: string, partitions: readonly number[]): Record<number, number[]> {
-    const partitionMetadata = this.findTopicPartitionMetadata(topic);
+    const partitionMetadataById = this.findTopicPartitionMetadataMap(topic);
 
     const partitionsByLeader: Record<number, number[]> = {};
     for (const partitionId of partitions) {
-      const metadata = partitionMetadata.find((p) => p.partitionId === partitionId);
+      const metadata = partitionMetadataById.get(partitionId);
       if (!metadata) continue;
 
       if (metadata.leader == null) {

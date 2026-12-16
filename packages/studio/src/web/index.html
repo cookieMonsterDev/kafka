@@ -10,9 +10,9 @@
     -->
     <meta name="theme-color" content="#070b09" />
     <meta name="color-scheme" content="dark" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./favicon.ico" sizes="48x48" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <title>Kafka | Studio</title>
     <!--
       The splash is inline, ahead of the module script, so it paints on the very first frame
@@ -175,7 +175,7 @@
     <div id="studio-splash" aria-hidden="true">
       <div class="studio-splash-field"></div>
       <div class="studio-splash-mark">
-        <img src="/logo-mark.svg" alt="" width="52" height="52" />
+        <img src="./logo-mark.svg" alt="" width="52" height="52" />
       </div>
     </div>
     <div id="root"></div>
@@ -204,8 +204,8 @@
     </script>
     <script>
       // Marks whichever element is actively scrolling with `data-scrolling` so
-      // `styles/theme.css` can show a scrollbar thumb only while it's in use, then fade it back
-      // out — matches the docs site (`packages/docs/src/layouts/BaseLayout.astro`).
+      // `styles/theme.css` can brighten its scrollbar thumb while it's in use, then fade it back
+      // to the resting opacity.
       (function () {
         var timers = new WeakMap();
         function mark(el) {

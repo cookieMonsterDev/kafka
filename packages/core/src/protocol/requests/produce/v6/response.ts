@@ -1,5 +1,7 @@
+import { Decoder } from '../../../decoder';
 import type { ResponseDefinition } from '../../../schema';
-import { produceResponseV5 } from '../v5/response';
+import { parseProduceResponse } from '../shared';
+import { produceResponseBodySchemaV5 } from '../v5/response';
 
 export interface ProduceResponseV6Body {
   topics: {
@@ -23,12 +25,9 @@ export interface ProduceResponseV6Body {
  * Wire shape is identical to v5; only the meaning of `throttleTime` changes.
  */
 export const produceResponseV6: ResponseDefinition<ProduceResponseV6Body> = {
-  decode: async (rawData) => {
-    const decoded = await produceResponseV5.decode(rawData);
+  decode: (rawData) => {
+    const decoded = produceResponseBodySchemaV5.read(new Decoder(rawData));
     return { ...decoded, throttleTime: 0, clientSideThrottleTime: decoded.throttleTime };
   },
-  parse: async (data) => {
-    await produceResponseV5.parse(data);
-    return data;
-  },
+  parse: parseProduceResponse,
 };

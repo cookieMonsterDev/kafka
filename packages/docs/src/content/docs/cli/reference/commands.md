@@ -14,7 +14,7 @@ section: reference
 - [`init`](./init/) <span>Scaffold a kafka.config file in the current directory</span>
 - [`ping`](./ping/) <span>Check connectivity to the cluster</span>
 - [`profiles`](./profiles/) <span>List the named connection profiles configured under cli.profiles</span>
-- [`studio`](./studio/) <span>Launch the local web UI for browsing and driving the cluster</span>
+- [`studio`](./studio/) <span>Launch the web UI for browsing and driving the cluster</span>
 
 ## acl
 

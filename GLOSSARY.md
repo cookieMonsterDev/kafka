@@ -42,7 +42,7 @@ One request and response type of the Kafka protocol, named as the protocol names
 _Avoid_: endpoint, command, RPC
 
 **API version**:
-The version of a Kafka API used with one broker: the highest version both the client and that broker support.
+The version of a Kafka API used with one broker: the highest version both the client and that broker support, within any configured cap.
 
 **Flexible version**:
 The first version of a Kafka API that uses compact encodings and tagged fields (KIP-482).

@@ -171,8 +171,55 @@ describe('Kafka — factory-level file defaults', () => {
     kafka.consumer({ groupId: 'my-group' });
 
     expect(createConsumer).toHaveBeenCalledWith(
-      expect.objectContaining({ groupId: 'my-group', sessionTimeout: 12345 }),
+      expect.objectContaining({ groupId: 'my-group', sessionTimeout: 12345, leaveGroupTimeout: 30_000 }),
     );
+  });
+
+  it('consumer() defaults leaveGroupTimeout to requestTimeout and honors explicit/file overrides and enforceRequestTimeout: false', () => {
+    const cwd = tempDir();
+    writeConfig(cwd, `export default { client: { brokers: ['b:9092'] }, consumer: { leaveGroupTimeout: 4_000 } };`);
+    const fromFile = kafkaFromCwd({}, cwd);
+    fromFile.consumer({ groupId: 'g-file' });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ leaveGroupTimeout: 4_000 }));
+
+    fromFile.consumer({ groupId: 'g-file-override', leaveGroupTimeout: 1_200 });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ leaveGroupTimeout: 1_200 }));
+
+    const withCustomRequestTimeout = new Kafka({
+      ...quietOptions(),
+      config: false,
+      brokers: ['b:9092'],
+      requestTimeout: 12_000,
+    });
+    withCustomRequestTimeout.consumer({ groupId: 'g1' });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ leaveGroupTimeout: 12_000 }));
+
+    withCustomRequestTimeout.consumer({ groupId: 'g2', leaveGroupTimeout: 2_500 });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ leaveGroupTimeout: 2_500 }));
+
+    const withoutEnforcedTimeout = new Kafka({
+      ...quietOptions(),
+      config: false,
+      brokers: ['b:9092'],
+      enforceRequestTimeout: false,
+    });
+    withoutEnforcedTimeout.consumer({ groupId: 'g3' });
+    expect(vi.mocked(createConsumer).mock.lastCall?.[0].leaveGroupTimeout).toBeUndefined();
+
+    withoutEnforcedTimeout.consumer({ groupId: 'g4', leaveGroupTimeout: 1_500 });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ leaveGroupTimeout: 1_500 }));
+  });
+
+  it('consumer() forwards commitLingerMs from the config file and lets explicit options override it', () => {
+    const cwd = tempDir();
+    writeConfig(cwd, `export default { client: { brokers: ['b:9092'] }, consumer: { commitLingerMs: 25 } };`);
+    const fromFile = kafkaFromCwd({}, cwd);
+
+    fromFile.consumer({ groupId: 'g-file' });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ commitLingerMs: 25 }));
+
+    fromFile.consumer({ groupId: 'g-override', commitLingerMs: 0 });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ commitLingerMs: 0 }));
   });
 
   it('shareConsumer() merges the file section under the required groupId argument', () => {

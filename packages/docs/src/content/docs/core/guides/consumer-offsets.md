@@ -66,6 +66,37 @@ it's needed:
 
 `seek()` overrides the position at any point, before or after `run()` starts.
 
+## Coalescing manual commits (`commitLingerMs`)
+
+When a handler calls `consumer.commitOffsets()` after every message (for
+example across concurrent partitions or pipelined commits), each call sends its
+own `OffsetCommit` to the group coordinator by default. Set `commitLingerMs` on
+`kafka.consumer(...)` (default `0`, disabled) to coalesce manual
+`commitOffsets()` calls made within that window into a single `OffsetCommit`
+carrying the highest offset per partition:
+
+```ts
+const consumer = kafka.consumer({
+  groupId: 'my-group',
+  commitLingerMs: 10,
+});
+```
+
+- Every caller's promise in the coalesced batch settles with that
+  `OffsetCommit` request's result (all resolve on success, or all reject with
+  the same error on failure). Within a window, the highest offset per partition
+  wins, so a lower offset submitted in the same window is superseded.
+- Partitions revoked, lost, or no longer owned before the batch is sent are
+  dropped so the consumer does not commit offsets for partitions it does not
+  own; when no partitions remain in the batch, no `OffsetCommit` is sent and
+  those callers' promises resolve.
+- A rebalance, `stop()`, or `disconnect()` flushes the pending batch first.
+- Sequentially `await`ing `commitOffsets()` on a single partition waits up to
+  `commitLingerMs` per call; coalescing pays off with concurrent partitions
+  (`partitionsConsumedConcurrently > 1`) or pipelined `commitOffsets()` calls.
+- `commitLingerMs` applies only to manual `consumer.commitOffsets()` calls;
+  auto-commit is unaffected.
+
 ## Committed offsets, position, and lag
 
 ```ts

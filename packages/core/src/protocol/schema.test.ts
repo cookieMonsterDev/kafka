@@ -11,6 +11,8 @@ import {
   compactNullableString,
   compactSizedBytes,
   compactString,
+  defineRequest,
+  defineResponse,
   field,
   flexibleObject,
   float64,
@@ -274,5 +276,60 @@ describe('protocol/schema', () => {
     uuid.write(encoded, id);
     expect(uuid.read(new Decoder(encoded.buffer))).toEqual(id);
     expect(() => uuid.write(new Encoder(), Buffer.from([1, 2, 3]))).toThrow(RangeError);
+  });
+
+  describe('defineRequest / defineResponse', () => {
+    it('encodes synchronously without wrapping the Encoder in a Promise', () => {
+      const makeRequest = defineRequest({
+        apiKey: 12,
+        apiVersion: 4,
+        apiName: 'Heartbeat',
+        schema: object([field('topicId', uuid), field('count', int32)]),
+      });
+      const id = Buffer.from('0123456789abcdef');
+
+      const encoded = makeRequest({ topicId: id, count: 5 }).encode();
+      expect(encoded).toBeInstanceOf(Encoder);
+      if (encoded instanceof Promise) throw new Error('expected a synchronous encode');
+      expect(encoded.buffer).toEqual(new Encoder().writeBuffer(id).writeInt32(5).buffer);
+      encoded.release();
+
+      expect(() => makeRequest({ topicId: Buffer.from([1, 2, 3]), count: 5 }).encode()).toThrow(RangeError);
+    });
+
+    it('decodes and defaults parse synchronously without allocating Promises', async () => {
+      const schema = object([field('name', string), field('count', int32)]);
+      const response = defineResponse({ schema });
+      const raw = new Encoder().writeString('orders').writeInt32(3).buffer;
+
+      const decoded = response.decode(raw);
+      expect(decoded).not.toBeInstanceOf(Promise);
+      if (decoded instanceof Promise) throw new Error('expected a synchronous decode');
+      expect(decoded).toEqual({ name: 'orders', count: 3 });
+
+      const parsed = response.parse(decoded);
+      expect(parsed).not.toBeInstanceOf(Promise);
+      expect(parsed).toBe(decoded);
+
+      const nullName = new Encoder().writeString(null).writeInt32(3).buffer;
+      expect(() => response.decode(nullName)).toThrow(RangeError);
+
+      const syncErrorResponse = defineResponse({
+        schema,
+        parse: (data) => {
+          if (data.count > 0) throw new RangeError('bad count');
+          return data;
+        },
+      });
+      expect(() => syncErrorResponse.parse(decoded)).toThrow('bad count');
+
+      const asyncParseResponse = defineResponse({
+        schema,
+        parse: async (data) => ({ ...data, count: data.count + 1 }),
+      });
+      const asyncParsed = asyncParseResponse.parse(decoded);
+      expect(asyncParsed).toBeInstanceOf(Promise);
+      await expect(asyncParsed).resolves.toEqual({ name: 'orders', count: 4 });
+    });
   });
 });

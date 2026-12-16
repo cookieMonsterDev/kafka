@@ -1,13 +1,18 @@
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { createStudioServer } from '../create-server';
+import { openStreamChannel } from '../create-stream-channel-client';
 import { StudioEventBus } from '../kafka/events';
 import { Router } from '../router';
+import { StreamHub } from '../stream-hub';
 import { registerEventRoutes } from './events';
+import { registerStreamRoutes } from './streams';
 
 async function withServer<T>(events: StudioEventBus, run: (baseUrl: string) => Promise<T>): Promise<T> {
   const router = new Router();
-  registerEventRoutes(router, { events });
+  const streams = new StreamHub();
+  registerEventRoutes(router, { events, streams });
+  registerStreamRoutes(router, streams);
   const server = createStudioServer({ router });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -54,5 +59,25 @@ describe('registerEventRoutes', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(events.hasListeners()).toBe(false);
+  });
+
+  it('serves activity on a stream channel and unsubscribes from the bus when the subscription ends', async () => {
+    const events = new StudioEventBus();
+
+    await withServer(events, async (baseUrl) => {
+      const channel = await openStreamChannel(baseUrl);
+      expect((await channel.subscribe('board', '/api/events')).status).toBe(201);
+      expect(events.hasListeners()).toBe(true);
+
+      events.publish({ kind: 'produce', topic: 'orders', partition: 0, count: 1, bytes: 5 });
+      expect(await channel.events.next()).toEqual({
+        event: 'frame',
+        data: { id: 'board', event: 'activity', data: expect.objectContaining({ kind: 'produce', topic: 'orders' }) },
+      });
+
+      await channel.unsubscribe('board');
+      expect(events.hasListeners()).toBe(false);
+      channel.disconnect();
+    });
   });
 });

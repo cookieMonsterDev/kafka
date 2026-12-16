@@ -161,7 +161,7 @@ export function readFetchResponseNodeEndpoints(decoder: Decoder): FetchNodeEndpo
  *
  * @see https://kafka.apache.org/44/design/protocol/
  */
-export async function parseFetchResponse<
+export function parseFetchResponse<
   T extends {
     /** v7+ only; absent on earlier response versions, which have no session-level error. */
     errorCode?: number;
@@ -171,24 +171,26 @@ export async function parseFetchResponse<
     }[];
     nodeEndpoints?: readonly FetchNodeEndpoint[];
   },
->(data: T): Promise<T> {
+>(data: T): T {
   if (data.errorCode != null && failure(data.errorCode)) {
     throw createErrorFromCode(data.errorCode);
   }
 
-  const [firstError] = data.responses.flatMap(({ topicName, partitions }) =>
-    partitions
-      .filter((partition) => failure(partition.errorCode))
-      .map((partition) => ({ ...partition, topic: topicName })),
-  );
-
-  if (firstError) {
-    const { errorCode, topic, partition, currentLeader } = firstError;
-    const extras = { topic, partition, currentLeader: currentLeader ?? undefined, nodeEndpoints: data.nodeEndpoints };
-    if (errorCode === OFFSET_OUT_OF_RANGE_ERROR_CODE) {
-      throw new KafkaOffsetOutOfRange(createErrorFromCode(errorCode), extras);
+  for (const response of data.responses) {
+    for (const partition of response.partitions) {
+      if (failure(partition.errorCode)) {
+        const extras = {
+          topic: response.topicName,
+          partition: partition.partition,
+          currentLeader: partition.currentLeader ?? undefined,
+          nodeEndpoints: data.nodeEndpoints,
+        };
+        if (partition.errorCode === OFFSET_OUT_OF_RANGE_ERROR_CODE) {
+          throw new KafkaOffsetOutOfRange(createErrorFromCode(partition.errorCode), extras);
+        }
+        throw createErrorFromCode(partition.errorCode, extras);
+      }
     }
-    throw createErrorFromCode(errorCode, extras);
   }
 
   return data;
@@ -370,42 +372,65 @@ function encodeFetchPartitions(partitions: FetchPartitionRequest[]) {
  * (replicaId -1 / replicaEpoch -1). v17–v18 add tagged replica directory id and high-watermark
  * on partitions, also omitted at consumer defaults.
  *
+ * Encodes synchronously and implements `encodeWithHeader` so the request body is written
+ * directly after the header into one pooled buffer with no promise hop.
+ *
  * @see https://kafka.apache.org/44/design/protocol/
  */
 export function createFetchRequest(apiVersion: number, options: FetchRequestOptions): RequestDefinition {
-  return {
-    apiKey: API_KEYS.Fetch,
-    apiVersion,
-    apiName: 'Fetch',
-    encode: async () => {
-      const topics = options.topics.map((topic) => ({
-        topicId: requireTopicId('Fetch', apiVersion, topic),
-        partitions: encodeFetchPartitions(topic.partitions),
-      }));
-      const forgottenTopics = (options.forgottenTopics ?? []).map(({ topic, topicId, partitions }) => {
-        if (!isUsableTopicId(topicId)) {
-          throw new RangeError(`Fetch v${apiVersion} requires a 16-byte topicId for forgotten topic ${topic}`);
-        }
-        return { topicId, partitions };
-      });
-      const common = {
-        maxWaitTime: options.maxWaitTime,
-        minBytes: options.minBytes,
-        maxBytes: options.maxBytes,
-        isolationLevel: options.isolationLevel ?? ISOLATION_LEVEL.READ_COMMITTED,
-        sessionId: options.sessionId ?? 0,
-        sessionEpoch: options.sessionEpoch ?? -1,
-        topics,
-        forgottenTopics,
-        rackId: options.rackId ?? '',
-      };
-      const encoder = new Encoder();
+  function encode(header?: Encoder): Encoder {
+    const topics = options.topics.map((topic) => ({
+      topicId: requireTopicId('Fetch', apiVersion, topic),
+      partitions: encodeFetchPartitions(topic.partitions),
+    }));
+    const forgottenTopics = (options.forgottenTopics ?? []).map(({ topic, topicId, partitions }) => {
+      if (!isUsableTopicId(topicId)) {
+        throw new RangeError(`Fetch v${apiVersion} requires a 16-byte topicId for forgotten topic ${topic}`);
+      }
+      return { topicId, partitions };
+    });
+    const rackId = options.rackId ?? '';
+    const common = {
+      maxWaitTime: options.maxWaitTime,
+      minBytes: options.minBytes,
+      maxBytes: options.maxBytes,
+      isolationLevel: options.isolationLevel ?? ISOLATION_LEVEL.READ_COMMITTED,
+      sessionId: options.sessionId ?? 0,
+      sessionEpoch: options.sessionEpoch ?? -1,
+      topics,
+      forgottenTopics,
+      rackId,
+    };
+
+    // Upper-bound the request size so one pooled buffer holds header + body without resizing.
+    let bytes = (header?.size() ?? 0) + 44 + Buffer.byteLength(rackId);
+    for (const topic of topics) {
+      bytes += 24 + topic.partitions.length * 36;
+    }
+    for (const topic of forgottenTopics) {
+      bytes += 24 + topic.partitions.length * 4;
+    }
+    const encoder = new Encoder(bytes);
+    try {
+      if (header) encoder.writeEncoder(header, { release: true });
+
       if (apiVersion >= FETCH_REPLICA_STATE_MIN_VERSION) {
         requestSchemaV15.write(encoder, common);
       } else {
         requestSchemaV13.write(encoder, { replicaId: options.replicaId, ...common });
       }
       return encoder;
-    },
+    } catch (error) {
+      encoder.release();
+      throw error;
+    }
+  }
+
+  return {
+    apiKey: API_KEYS.Fetch,
+    apiVersion,
+    apiName: 'Fetch',
+    encode: () => encode(),
+    encodeWithHeader: encode,
   };
 }

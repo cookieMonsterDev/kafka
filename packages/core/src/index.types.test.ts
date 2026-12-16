@@ -8,12 +8,15 @@ import {
   logLevel,
   type Admin,
   type AdminConfig,
+  type ApiVersionCaps,
   type Batch,
   type Consumer,
   type EachMessageHandler,
   type EachMessagePayload,
+  type KafkaApiName,
   type KafkaConfig,
   type KafkaMessage,
+  type KafkaServerDoesNotSupportApiKey,
   type LogLevel,
   type Producer,
   type RecordMetadata,
@@ -100,9 +103,20 @@ describe('public types', () => {
     expectTypeOf(CompressionTypes.ZSTD).toEqualTypeOf<4>();
   });
 
-  it('types metrics and bootstrapControllers', () => {
+  it('types metrics, apiVersions caps, and bootstrapControllers', () => {
     expectTypeOf<KafkaConfig>().toHaveProperty('metrics');
+    expectTypeOf<KafkaConfig['apiVersions']>().toEqualTypeOf<ApiVersionCaps | undefined>();
+    expectTypeOf<KafkaServerDoesNotSupportApiKey['maxVersionCap']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<'FindCoordinator'>().toExtend<KafkaApiName>();
+    expectTypeOf<'Fetch'>().toExtend<KafkaApiName>();
     expectTypeOf<AdminConfig>().toHaveProperty('bootstrapControllers');
+
+    const validCaps: ApiVersionCaps = { Fetch: 12, Produce: 9, FindCoordinator: 3, 3: 9 };
+    expectTypeOf(validCaps).toEqualTypeOf<ApiVersionCaps>();
+
+    // @ts-expect-error -- unknown Kafka API names are rejected at compile time
+    const invalidName: ApiVersionCaps = { Fetchh: 12 };
+    void invalidName;
   });
 
   it('types connection knobs and partitionsFor helpers', () => {

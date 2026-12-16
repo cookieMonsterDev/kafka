@@ -9,7 +9,10 @@ section: reference
 Node.js that speaks the Kafka wire protocol directly — no JVM.
 
 The client negotiates protocol versions from `ApiVersions`. The support floor
-is **Kafka 0.10+**. See
+is **Kafka 0.10+**. To work around a broker that advertises an API version it
+implements incorrectly, cap individual Kafka APIs on
+[`KafkaConfig.apiVersions`](../configuration/#kafkaconfig) (for example
+`apiVersions: { Fetch: 12, Produce: 9 }`, by API name or numeric api key). See
 [Apache Kafka compatibility](https://kafka.apache.org/44/getting-started/compatibility/)
 and the [protocol guide](https://kafka.apache.org/44/design/protocol/).
 
@@ -46,16 +49,16 @@ versions still use topic names. `admin.describeTopicPartitions`
 
 These defaults are product choices.
 
-| Setting               | This client                                                                                                                                                                               |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `idempotent`          | `false` — explicit opt-in for idempotent producing                                                                                                                                        |
-| `readUncommitted`     | `false` (isolation defaults to `read_committed`)                                                                                                                                          |
-| `lingerMs`            | `5`; `0` adds no delay, but calls made in the same event-loop turn, or while a request is in flight, still share a Produce request ([details](../producer/#linger-0-and-same-turn-sends)) |
-| `batchSize`           | `16384`; pass `0` to not batch by size                                                                                                                                                    |
-| `maxInFlightRequests` | `5` on the producer; pass `null` to uncap. Consumer/admin connections stay uncapped unless set                                                                                            |
-| Partitioner           | murmur2 by default; KIP-794 `Partitioners.StickyPartitioner` is opt-in (the preset enables it). Once enabled, its latency-adaptive rotation defaults to on (`adaptive: true`)             |
-| Partition assigner    | round-robin (`PartitionAssigners.roundRobin`); range, sticky, and cooperative-sticky are opt-in                                                                                           |
-| Compression           | GZIP, Snappy, LZ4, and ZSTD are built in (overridable via `CompressionCodecs`). GZIP/ZSTD use the zlib threadpool; Snappy/LZ4 run off-thread                                              |
+| Setting               | This client                                                                                                                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `idempotent`          | `false` — explicit opt-in for idempotent producing                                                                                                                                                                                                     |
+| `readUncommitted`     | `false` (isolation defaults to `read_committed`)                                                                                                                                                                                                       |
+| `lingerMs`            | `5`; `0` adds no delay, but calls made in the same event-loop turn, or while a request is in flight, still share a Produce request ([details](../producer/#linger-0-and-same-turn-sends))                                                              |
+| `batchSize`           | `16384`; pass `0` to not batch by size                                                                                                                                                                                                                 |
+| `maxInFlightRequests` | `5` on the producer (caps both in-flight requests per broker connection and concurrent linger flush chunks; set `idempotent: true` or `1` to prevent reordering on retries); pass `null` to uncap. Consumer/admin connections stay uncapped unless set |
+| Partitioner           | murmur2 by default; KIP-794 `Partitioners.StickyPartitioner` is opt-in (the preset enables it). Once enabled, its latency-adaptive rotation defaults to on (`adaptive: true`)                                                                          |
+| Partition assigner    | round-robin (`PartitionAssigners.roundRobin`); range, sticky, and cooperative-sticky are opt-in                                                                                                                                                        |
+| Compression           | GZIP, Snappy, LZ4, and ZSTD are built in (overridable via `CompressionCodecs`). GZIP/ZSTD use the zlib threadpool; Snappy/LZ4 run inline for small payloads (under 8 KiB; under 2 KiB compressed for LZ4 without Content Size) and off-thread above    |
 
 See [producer configs](https://kafka.apache.org/44/configuration/producer-configs/)
 and [consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/) for
@@ -94,8 +97,9 @@ batch size, and in-flight caps are already constructor defaults (`lingerMs: 5`,
 
 `eachBatch` plus `partitionsConsumedConcurrently` is the heavy-load consume
 API. Compression: GZIP and
-ZSTD already use the zlib threadpool; Snappy and LZ4 are off-thread as well
-(optional native packages if installed).
+ZSTD already use the zlib threadpool; Snappy and LZ4 run inline for small
+payloads (under 8 KiB; under 2 KiB compressed for LZ4 frames without Content
+Size) and off-thread above (optional native packages if installed).
 
 Full walkthrough: [Throughput](../../guides/throughput/).
 
@@ -179,12 +183,16 @@ committed offsets, so the coordinator rejects a stale member. On Kafka 4.2+ (v10
 both) commits and fetches address each topic by its topic id when the client's
 metadata has one; a request with a topic that has none, or an offset fetch for every
 topic of a group, stays on v9. `UNKNOWN_TOPIC_ID` refreshes the metadata before the
-retry. `STALE_MEMBER_EPOCH` is retriable here, unlike in the Java client: the commit
-or fetch is sent again with the epoch the member's next heartbeat brought.
+retry. `STALE_MEMBER_EPOCH` is retriable here, unlike in the Java client: an offset commit
+waits for the next heartbeat response (or reuses a newer epoch already known) and resends
+once for the partitions the member still continuously owns, while an offset fetch retries
+with the updated epoch on the next attempt.
 
 **Consumer.** Range, RoundRobin, Sticky, and CooperativeSticky are built in
-(`PartitionAssigners`). The default assigner is still round-robin. Classic
-JoinGroup/SyncGroup remains the default membership protocol. Fetch uses
+(`PartitionAssigners`). The default assigner is still round-robin. Classic JoinGroup/SyncGroup remains the default membership protocol. With `groupInstanceId`
+(static membership, KIP-345, Kafka 2.3+), `disconnect()` skips `LeaveGroup` under the classic
+protocol and leaves with member epoch `-2` under `groupProtocol: 'consumer'` so restarts within
+the session timeout avoid a rebalance. Fetch uses
 incremental **fetch sessions** (KIP-227) on Kafka 2.3+; older brokers stay
 sessionless (`sessionId = 0`). Set
 `groupProtocol: 'consumer'` (broker property `group.protocol`) to opt into KIP-848

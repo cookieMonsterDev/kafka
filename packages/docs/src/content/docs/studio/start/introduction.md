@@ -31,11 +31,15 @@ version Studio uses, marking the APIs Studio does not implement (KIP-1220).
 
 Open a topic and use **Browse messages** or **Produce** to carry that topic into the next screen.
 Configuration has a key filter and an **Overrides only** view; changing these filters keeps pending
-edits. Non-negative millisecond settings show a readable duration below the raw value. Negative
-sentinel values stay unchanged because their meaning depends on the setting.
+edits. If the broker rejects a save, it applies none of the changes and the pending edits stay, so
+you can fix the rejected value and save again. Non-negative millisecond settings show a readable
+duration below the raw value. Negative sentinel values stay unchanged because their meaning depends
+on the setting.
 
 In Messages, **History** reads stored records and **Live** selects a stream of new records. Live is
-a mode selector, not a pause button; switch to History to stop tailing.
+a mode selector, not a pause button; switch to History to stop tailing. After a dropped connection,
+Live continues from the last record it showed on each partition, and names any offsets it could not
+recover.
 
 ## Debugging event flows
 

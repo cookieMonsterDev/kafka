@@ -19,6 +19,6 @@ describe('protocol/requests/fetch/v2/response', () => {
       expect.objectContaining({ offset: 1n, magicByte: 1, timestamp: 1509827715173n }),
       expect.objectContaining({ offset: 2n, magicByte: 1 }),
     ]);
-    await expect(fetchResponseV2().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV2().parse(data)).toBeTruthy();
   });
 });

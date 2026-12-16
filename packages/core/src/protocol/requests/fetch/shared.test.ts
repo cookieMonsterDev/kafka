@@ -208,42 +208,101 @@ describe('protocol/requests/fetch/shared', () => {
   });
 
   describe('parseFetchResponse', () => {
-    it('returns the body when every partition succeeded', async () => {
+    it('returns the body synchronously when every partition succeeded', () => {
       const data = {
-        responses: [{ topicName: 'orders', partitions: [{ errorCode: 0, partition: 0 }] }],
+        responses: [
+          {
+            topicName: 'orders',
+            partitions: [
+              { errorCode: 0, partition: 0 },
+              { errorCode: 0, partition: 1 },
+            ],
+          },
+          { topicName: 'payments', partitions: [{ errorCode: 0, partition: 0 }] },
+        ],
       };
-      await expect(parseFetchResponse(data)).resolves.toBe(data);
+      const result = parseFetchResponse(data);
+      expect(result).toBe(data);
+      expect(result).not.toBeInstanceOf(Promise);
     });
 
-    it('throws KafkaOffsetOutOfRange with topic and partition extras', async () => {
-      await expect(
+    it('throws the session-level error before inspecting partitions', () => {
+      let thrown: unknown;
+      try {
+        parseFetchResponse({
+          errorCode: 70, // FETCH_SESSION_ID_NOT_FOUND
+          responses: [{ topicName: 'orders', partitions: [{ errorCode: 1, partition: 0 }] }],
+        });
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(thrown).toBeInstanceOf(KafkaProtocolError);
+      expect((thrown as KafkaProtocolError).type).toBe('FETCH_SESSION_ID_NOT_FOUND');
+    });
+
+    it('throws KafkaOffsetOutOfRange with topic and partition extras', () => {
+      let thrown: unknown;
+      try {
         parseFetchResponse({
           responses: [{ topicName: 'orders', partitions: [{ errorCode: 1, partition: 3 }] }],
-        }),
-      ).rejects.toMatchObject({
+        });
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(thrown).toBeInstanceOf(KafkaOffsetOutOfRange);
+      expect(thrown).toMatchObject({
         name: 'KafkaOffsetOutOfRange',
         topic: 'orders',
         partition: 3,
       });
-      await expect(
-        parseFetchResponse({
-          responses: [{ topicName: 'orders', partitions: [{ errorCode: 1, partition: 3 }] }],
-        }),
-      ).rejects.toBeInstanceOf(KafkaOffsetOutOfRange);
     });
 
-    it('throws a protocol error with CurrentLeader extras for a stale-leader code', async () => {
+    it('throws the first failing partition error in wire order', () => {
+      let thrown: unknown;
+      try {
+        parseFetchResponse({
+          responses: [
+            { topicName: 'orders', partitions: [{ errorCode: 0, partition: 0 }] },
+            {
+              topicName: 'payments',
+              partitions: [
+                { errorCode: 6, partition: 2 },
+                { errorCode: 1, partition: 5 },
+              ],
+            },
+          ],
+        });
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(thrown).toBeInstanceOf(KafkaProtocolError);
+      expect(thrown).toMatchObject({
+        type: 'NOT_LEADER_OR_FOLLOWER',
+        topic: 'payments',
+        partition: 2,
+      });
+    });
+
+    it('throws a protocol error with CurrentLeader extras for a stale-leader code', () => {
       const currentLeader = { leaderId: 2, leaderEpoch: 8 };
       const nodeEndpoints = [{ nodeId: 2, host: 'b2', port: 9092, rack: null }];
-      const error = await parseFetchResponse({
-        responses: [{ topicName: 'orders', partitions: [{ errorCode: 6, partition: 0, currentLeader }] }],
-        nodeEndpoints,
-      }).catch((e) => e);
+      let error: unknown;
+      try {
+        parseFetchResponse({
+          responses: [{ topicName: 'orders', partitions: [{ errorCode: 6, partition: 0, currentLeader }] }],
+          nodeEndpoints,
+        });
+      } catch (e) {
+        error = e;
+      }
 
       expect(error).toBeInstanceOf(KafkaProtocolError);
-      expect(error.type).toBe('NOT_LEADER_OR_FOLLOWER');
-      expect(error.currentLeader).toEqual(currentLeader);
-      expect(error.nodeEndpoints).toEqual(nodeEndpoints);
+      expect((error as KafkaProtocolError).type).toBe('NOT_LEADER_OR_FOLLOWER');
+      expect((error as KafkaProtocolError).currentLeader).toEqual(currentLeader);
+      expect((error as KafkaProtocolError).nodeEndpoints).toEqual(nodeEndpoints);
     });
   });
 

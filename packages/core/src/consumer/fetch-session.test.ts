@@ -169,4 +169,184 @@ describe('consumer/fetch-session', () => {
     expect(nextSessionEpoch(0x7ffffffe)).toBe(0x7fffffff);
     expect(nextSessionEpoch(0x7fffffff)).toBe(1);
   });
+
+  it('adds new topics and forgets dropped topics in place across incremental requests', () => {
+    const topicId2 = Buffer.alloc(16, 2);
+    const handler = new FetchSessionHandler();
+    handler.buildRequest(topic([{ partition: 0, fetchOffset: 10n }]));
+    handler.handleResponse(7);
+
+    const added = handler.buildRequest([
+      ...topic([{ partition: 0, fetchOffset: 10n }]),
+      { topic: 'topic2', topicId: topicId2, partitions: [{ partition: 3, fetchOffset: 20n, maxBytes: 1024 }] },
+    ]);
+    expect(added.topics).toEqual([
+      { topic: 'topic2', topicId: topicId2, partitions: [{ partition: 3, fetchOffset: 20n, maxBytes: 1024 }] },
+    ]);
+    expect(added.forgottenTopics).toEqual([]);
+
+    const dropped = handler.buildRequest([
+      { topic: 'topic2', topicId: topicId2, partitions: [{ partition: 3, fetchOffset: 20n, maxBytes: 1024 }] },
+    ]);
+    expect(dropped.topics).toEqual([]);
+    expect(dropped.forgottenTopics).toEqual([{ topic: 'topic1', topicId, partitions: [0] }]);
+
+    const steady = handler.buildRequest([
+      { topic: 'topic2', topicId: topicId2, partitions: [{ partition: 3, fetchOffset: 20n, maxBytes: 1024 }] },
+    ]);
+    expect(steady.topics).toEqual([]);
+    expect(steady.forgottenTopics).toEqual([]);
+  });
+
+  it('uses the previous topicId when forgetting partitions in the same request that changes topicId', () => {
+    const newTopicId = Buffer.alloc(16, 9);
+    const handler = new FetchSessionHandler();
+    handler.buildRequest(
+      topic([
+        { partition: 0, fetchOffset: 10n },
+        { partition: 1, fetchOffset: 20n },
+      ]),
+    );
+    handler.handleResponse(42);
+
+    const request = handler.buildRequest([
+      {
+        topic: 'topic1',
+        topicId: newTopicId,
+        partitions: [{ partition: 1, fetchOffset: 20n, maxBytes: 1024 }],
+      },
+    ]);
+    expect(request.topics).toEqual([]);
+    expect(request.forgottenTopics).toEqual([{ topic: 'topic1', topicId, partitions: [0] }]);
+
+    const dropAll = handler.buildRequest([]);
+    expect(dropAll.forgottenTopics).toEqual([{ topic: 'topic1', topicId: newTopicId, partitions: [1] }]);
+  });
+
+  it('detects changes to lastFetchedEpoch, logStartOffset, and maxBytes', () => {
+    const handler = new FetchSessionHandler();
+    const base = {
+      topic: 'topic1',
+      topicId,
+      partitions: [{ partition: 0, fetchOffset: 10n, lastFetchedEpoch: 1, logStartOffset: 0n, maxBytes: 1024 }],
+    };
+    handler.buildRequest([base]);
+    handler.handleResponse(42);
+
+    const epochChange = handler.buildRequest([
+      { ...base, partitions: [{ ...base.partitions[0]!, lastFetchedEpoch: 2 }] },
+    ]);
+    expect(epochChange.topics).toHaveLength(1);
+
+    const logStartChange = handler.buildRequest([
+      { ...base, partitions: [{ ...base.partitions[0]!, lastFetchedEpoch: 2, logStartOffset: 5n }] },
+    ]);
+    expect(logStartChange.topics).toHaveLength(1);
+
+    const maxBytesChange = handler.buildRequest([
+      { ...base, partitions: [{ ...base.partitions[0]!, lastFetchedEpoch: 2, logStartOffset: 5n, maxBytes: 2048 }] },
+    ]);
+    expect(maxBytesChange.topics).toHaveLength(1);
+
+    const unchanged = handler.buildRequest([
+      { ...base, partitions: [{ ...base.partitions[0]!, lastFetchedEpoch: 2, logStartOffset: 5n, maxBytes: 2048 }] },
+    ]);
+    expect(unchanged.topics).toEqual([]);
+  });
+
+  it('forgets all partitions of a topic when passed an empty partitions list and stays consistent after caller mutation', () => {
+    const handler = new FetchSessionHandler();
+    const mutable = topic([{ partition: 0, fetchOffset: 100n }]);
+    handler.buildRequest(mutable);
+    handler.handleResponse(42);
+
+    // Mutating the caller's request after buildRequest must not mutate stored session state.
+    mutable[0]!.partitions[0]!.fetchOffset = 999n;
+    const afterMutation = handler.buildRequest(mutable);
+    expect(afterMutation.topics).toHaveLength(1);
+    expect(afterMutation.topics[0]?.partitions[0]?.fetchOffset).toBe(999n);
+
+    const emptied = handler.buildRequest([{ topic: 'topic1', topicId, partitions: [] }]);
+    expect(emptied.topics).toEqual([]);
+    expect(emptied.forgottenTopics).toEqual([{ topic: 'topic1', topicId, partitions: [0] }]);
+
+    const stillEmpty = handler.buildRequest([]);
+    expect(stillEmpty.forgottenTopics).toEqual([]);
+  });
+
+  it('tracks removals cleanly across multiple sessionless fetches including dropped topics before a session is granted', () => {
+    const topicId2 = Buffer.alloc(16, 2);
+    const handler = new FetchSessionHandler();
+    handler.buildRequest([
+      ...topic([
+        { partition: 0, fetchOffset: 10n },
+        { partition: 1, fetchOffset: 20n },
+      ]),
+      { topic: 'topic2', topicId: topicId2, partitions: [{ partition: 0, fetchOffset: 5n, maxBytes: 1024 }] },
+    ]);
+    handler.handleResponse(0);
+
+    // Drop topic2 and partition 0 while still sessionless.
+    handler.buildRequest(topic([{ partition: 1, fetchOffset: 25n }]));
+    handler.handleResponse(0);
+
+    // Next sessionless round keeps the same partition; then the broker grants a session.
+    handler.buildRequest(topic([{ partition: 1, fetchOffset: 25n }]));
+    handler.handleResponse(42);
+
+    const incremental = handler.buildRequest(topic([{ partition: 1, fetchOffset: 25n }]));
+    expect(incremental.topics).toEqual([]);
+    expect(incremental.forgottenTopics).toEqual([]);
+  });
+
+  it('uses new topicId in topics and previous topicId in forgottenTopics when both happen in one request', () => {
+    const newTopicId = Buffer.alloc(16, 9);
+    const handler = new FetchSessionHandler();
+    handler.buildRequest(
+      topic([
+        { partition: 0, fetchOffset: 10n },
+        { partition: 1, fetchOffset: 20n },
+      ]),
+    );
+    handler.handleResponse(42);
+
+    const request = handler.buildRequest([
+      {
+        topic: 'topic1',
+        topicId: newTopicId,
+        partitions: [
+          { partition: 1, fetchOffset: 25n, maxBytes: 1024 },
+          { partition: 2, fetchOffset: 0n, maxBytes: 1024 },
+        ],
+      },
+    ]);
+
+    expect(request.topics).toEqual([
+      {
+        topic: 'topic1',
+        topicId: newTopicId,
+        partitions: [
+          { partition: 1, fetchOffset: 25n, maxBytes: 1024 },
+          { partition: 2, fetchOffset: 0n, maxBytes: 1024 },
+        ],
+      },
+    ]);
+    expect(request.forgottenTopics).toEqual([{ topic: 'topic1', topicId, partitions: [0] }]);
+  });
+
+  it('merges repeated topic entries in one desired list without falsely forgetting earlier partitions', () => {
+    const handler = new FetchSessionHandler();
+    handler.buildRequest([
+      { topic: 'topic1', topicId, partitions: [{ partition: 0, fetchOffset: 10n, maxBytes: 1024 }] },
+      { topic: 'topic1', topicId, partitions: [{ partition: 1, fetchOffset: 20n, maxBytes: 1024 }] },
+    ]);
+    handler.handleResponse(42);
+
+    const steady = handler.buildRequest([
+      { topic: 'topic1', topicId, partitions: [{ partition: 0, fetchOffset: 10n, maxBytes: 1024 }] },
+      { topic: 'topic1', topicId, partitions: [{ partition: 1, fetchOffset: 20n, maxBytes: 1024 }] },
+    ]);
+    expect(steady.topics).toEqual([]);
+    expect(steady.forgottenTopics).toEqual([]);
+  });
 });

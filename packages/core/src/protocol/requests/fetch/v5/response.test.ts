@@ -52,6 +52,6 @@ describe('protocol/requests/fetch/v5/response', () => {
       ],
     });
 
-    await expect(fetchResponseV5().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV5().parse(data)).toBeTruthy();
   });
 });

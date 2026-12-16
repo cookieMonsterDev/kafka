@@ -9,7 +9,7 @@ import { TIMESTAMP_TYPES } from '../protocol/enums/timestamp-types';
 import { sleep, waitFor } from '../utils/wait';
 import { Batch } from './batch';
 import { ConsumerGroup, type ConsumerGroupHandle } from './consumer-group';
-import { REBALANCING } from './instrumentation-events';
+import { END_BATCH_PROCESS, REBALANCING, START_BATCH_PROCESS } from './instrumentation-events';
 import { PartitionPipeline, type PartitionState } from './partition-pipeline';
 import { Runner } from './runner';
 import type { ConsumerRunConfig, EachBatchHandler, EachMessagePayload, KafkaMessage, OnConsumeEvent } from './types';
@@ -1333,6 +1333,314 @@ describe('consumer/runner', () => {
       // (owned by `ConsumerGroup`, not `Runner`) are never altered by it.
       expect(consumerGroup.fetch).toHaveBeenCalledWith('1');
       expect(consumerGroup.fetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('batch instrumentation', () => {
+    it('skips computing batch payload fields when no start/end listeners are attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachBatch: async () => undefined,
+        eachBatchAutoResolve: false,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+      const offsetLagLowSpy = vi.spyOn(batch, 'offsetLagLow');
+      const firstOffsetSpy = vi.spyOn(batch, 'firstOffset');
+      const lastOffsetSpy = vi.spyOn(batch, 'lastOffset');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).not.toHaveBeenCalled();
+      expect(offsetLagLowSpy).not.toHaveBeenCalled();
+      expect(firstOffsetSpy).not.toHaveBeenCalled();
+      expect(lastOffsetSpy).not.toHaveBeenCalled();
+    });
+
+    it('emits START_BATCH_PROCESS and END_BATCH_PROCESS once each when both listeners are attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startEvents: unknown[] = [];
+      const endEvents: unknown[] = [];
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, (event) => startEvents.push(event.payload));
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => endEvents.push(event.payload));
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).toHaveBeenCalledTimes(1);
+      expect(startEvents).toEqual([
+        {
+          topic: topicName,
+          partition,
+          highWatermark: 10n,
+          offsetLag: 7n,
+          offsetLagLow: 8n,
+          batchSize: 2,
+          firstOffset: 1n,
+          lastOffset: 2n,
+        },
+      ]);
+      expect(endEvents).toEqual([
+        {
+          topic: topicName,
+          partition,
+          highWatermark: 10n,
+          offsetLag: 7n,
+          offsetLagLow: 8n,
+          batchSize: 2,
+          firstOffset: 1n,
+          lastOffset: 2n,
+          duration: expect.any(Number),
+        },
+      ]);
+    });
+
+    it('preserves original batchSize for END_BATCH_PROCESS-only listeners even if eachBatch mutates batch.messages', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const endEvents: unknown[] = [];
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => endEvents.push(event.payload));
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachBatch: async ({ batch }) => {
+          batch.messages.length = 0;
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+
+      await runner.handleBatch(batch);
+
+      expect(endEvents).toEqual([
+        {
+          topic: topicName,
+          partition,
+          highWatermark: 10n,
+          offsetLag: 7n,
+          offsetLagLow: 8n,
+          batchSize: 2,
+          firstOffset: 1n,
+          lastOffset: 2n,
+          duration: expect.any(Number),
+        },
+      ]);
+    });
+
+    it('skips payload computation for empty batches even when listeners are attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startListener = vi.fn();
+      const endListener = vi.fn();
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, startListener);
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, endListener);
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, { partition, highWatermark: 10n, messages: [] });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).not.toHaveBeenCalled();
+      expect(startListener).not.toHaveBeenCalled();
+      expect(endListener).not.toHaveBeenCalled();
+    });
+
+    it('emits start and end events for batches empty due to filtering only when listeners exist', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const controlRecord: KafkaMessage = { ...kafkaMessage(4n), isControlRecord: true };
+      const unmonitoredBatch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 5n,
+        messages: [controlRecord],
+      });
+      const offsetLagSpy = vi.spyOn(unmonitoredBatch, 'offsetLag');
+      await runner.handleBatch(unmonitoredBatch);
+      expect(offsetLagSpy).not.toHaveBeenCalled();
+
+      const startEvents: unknown[] = [];
+      const endEvents: unknown[] = [];
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, (event) => startEvents.push(event.payload));
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => endEvents.push(event.payload));
+
+      const monitoredBatch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 5n,
+        messages: [controlRecord],
+      });
+      await runner.handleBatch(monitoredBatch);
+
+      expect(startEvents).toHaveLength(1);
+      expect(endEvents).toHaveLength(1);
+      expect(endEvents[0]).toMatchObject({
+        topic: topicName,
+        partition,
+        batchSize: 0,
+        lastOffset: 4n,
+        duration: expect.any(Number),
+      });
+    });
+
+    it('emits START_BATCH_PROCESS once and skips END_BATCH_PROCESS when only a start listener is attached', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startEvents: unknown[] = [];
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, (event) => startEvents.push(event.payload));
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachMessage: async () => undefined,
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n), kafkaMessage(2n)],
+      });
+      const offsetLagSpy = vi.spyOn(batch, 'offsetLag');
+
+      await runner.handleBatch(batch);
+
+      expect(offsetLagSpy).toHaveBeenCalledTimes(1);
+      expect(startEvents).toHaveLength(1);
+    });
+
+    it('reports elapsed duration when an END_BATCH_PROCESS listener is attached while the batch is running', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const endEvents: { duration: number }[] = [];
+      let now = 1_000;
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+
+      try {
+        runner = new Runner({
+          consumerGroup,
+          onCrash: vi.fn(),
+          instrumentationEmitter,
+          logger: silentLogger,
+          eachBatch: async () => {
+            now = 1_250;
+            instrumentationEmitter.addListener(END_BATCH_PROCESS, (event) => {
+              endEvents.push(event.payload as { duration: number });
+            });
+          },
+          concurrency: 1,
+        });
+        runner.scheduleFetchManager = vi.fn();
+        await runner.start();
+
+        const batch = new Batch(topicName, 0n, {
+          partition,
+          highWatermark: 10n,
+          messages: [kafkaMessage(1n)],
+        });
+        await runner.handleBatch(batch);
+
+        expect(endEvents).toHaveLength(1);
+        expect(endEvents[0]?.duration).toBe(250);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it('does not emit END_BATCH_PROCESS when the handler throws', async () => {
+      const consumerGroup = fakeConsumerGroup();
+      const instrumentationEmitter = new InstrumentationEventEmitter();
+      const startListener = vi.fn();
+      const endListener = vi.fn();
+      instrumentationEmitter.addListener(START_BATCH_PROCESS, startListener);
+      instrumentationEmitter.addListener(END_BATCH_PROCESS, endListener);
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter,
+        logger: silentLogger,
+        eachBatch: async () => {
+          throw new Error('boom');
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition,
+        highWatermark: 10n,
+        messages: [kafkaMessage(1n)],
+      });
+      await expect(runner.handleBatch(batch)).rejects.toThrow('boom');
+
+      expect(startListener).toHaveBeenCalledTimes(1);
+      expect(endListener).not.toHaveBeenCalled();
     });
   });
 });

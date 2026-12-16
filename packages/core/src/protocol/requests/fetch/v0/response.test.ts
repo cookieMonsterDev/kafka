@@ -37,7 +37,7 @@ describe('protocol/requests/fetch/v0/response', () => {
         },
       ],
     });
-    await expect(fetchResponseV0().parse(data)).resolves.toBeTruthy();
+    expect(fetchResponseV0().parse(data)).toBeTruthy();
   });
 
   it('decodes a gzip MessageSet fixture', async () => {
@@ -51,8 +51,8 @@ describe('protocol/requests/fetch/v0/response', () => {
     expect(data.responses[0]?.partitions[0]?.highWatermark).toBe(3n);
   });
 
-  it('throws KafkaOffsetOutOfRange when a partition reports OFFSET_OUT_OF_RANGE', async () => {
-    await expect(
+  it('throws KafkaOffsetOutOfRange when a partition reports OFFSET_OUT_OF_RANGE', () => {
+    expect(() =>
       fetchResponseV0().parse({
         responses: [
           {
@@ -61,6 +61,6 @@ describe('protocol/requests/fetch/v0/response', () => {
           },
         ],
       }),
-    ).rejects.toBeInstanceOf(KafkaOffsetOutOfRange);
+    ).toThrow(KafkaOffsetOutOfRange);
   });
 });

@@ -161,7 +161,7 @@ export function readFetchResponseNodeEndpoints(decoder: Decoder): FetchNodeEndpo
  *
  * @see https://kafka.apache.org/44/design/protocol/
  */
-export async function parseFetchResponse<
+export function parseFetchResponse<
   T extends {
     /** v7+ only; absent on earlier response versions, which have no session-level error. */
     errorCode?: number;
@@ -171,24 +171,26 @@ export async function parseFetchResponse<
     }[];
     nodeEndpoints?: readonly FetchNodeEndpoint[];
   },
->(data: T): Promise<T> {
+>(data: T): T {
   if (data.errorCode != null && failure(data.errorCode)) {
     throw createErrorFromCode(data.errorCode);
   }
 
-  const [firstError] = data.responses.flatMap(({ topicName, partitions }) =>
-    partitions
-      .filter((partition) => failure(partition.errorCode))
-      .map((partition) => ({ ...partition, topic: topicName })),
-  );
-
-  if (firstError) {
-    const { errorCode, topic, partition, currentLeader } = firstError;
-    const extras = { topic, partition, currentLeader: currentLeader ?? undefined, nodeEndpoints: data.nodeEndpoints };
-    if (errorCode === OFFSET_OUT_OF_RANGE_ERROR_CODE) {
-      throw new KafkaOffsetOutOfRange(createErrorFromCode(errorCode), extras);
+  for (const response of data.responses) {
+    for (const partition of response.partitions) {
+      if (failure(partition.errorCode)) {
+        const extras = {
+          topic: response.topicName,
+          partition: partition.partition,
+          currentLeader: partition.currentLeader ?? undefined,
+          nodeEndpoints: data.nodeEndpoints,
+        };
+        if (partition.errorCode === OFFSET_OUT_OF_RANGE_ERROR_CODE) {
+          throw new KafkaOffsetOutOfRange(createErrorFromCode(partition.errorCode), extras);
+        }
+        throw createErrorFromCode(partition.errorCode, extras);
+      }
     }
-    throw createErrorFromCode(errorCode, extras);
   }
 
   return data;

@@ -5,9 +5,9 @@ the evidence for fairness rules 1, 3 and 4 in the [README](../../README.md#fairn
 `normalized`, declared gaps instead of hidden ones, and thin adapters.
 
 kafka-core is built from the session's git ref, so its section describes the current source. Pinned competitor
-versions: `kafkajs` 2.2.4, `@platformatic/kafka` 2.20.0, `@confluentinc/kafka-javascript` 1.11.0 (KafkaJS
+versions: `kafkajs` 2.2.4, `@platformatic/kafka` 2.22.0, `@confluentinc/kafka-javascript` 1.11.0 (KafkaJS
 compatible API, librdkafka 2.16.0). Read from the installed packages and their sources on 2026-11-12; the
-Platformatic section was re-read for 2.20.0 on 2026-11-29.
+Platformatic section was re-read for 2.22.0 on 2026-12-16.
 
 ## Rules shared by all adapters
 
@@ -114,22 +114,22 @@ Consumer modes: `each-message` uses `run({ eachMessage })`, `each-batch` uses `r
 Notes: on Node 26 and Bun, kafkajs prints a `TimeoutNegativeWarning` to stderr from its own request queue; it is
 harmless and does not reach the result line.
 
-## @platformatic/kafka 2.20.0
+## @platformatic/kafka 2.22.0
 
-| `WireSettings` field     | `normalized`                                                                 | `defaults`                      |
-| ------------------------ | ---------------------------------------------------------------------------- | ------------------------------- |
-| `acks`                   | `send({ acks })` per call (the constructor's `acks` is not read by `send()`) | library default (1)             |
-| `lingerMs`               | `Producer({ linger })`                                                       | library default (0, no linger)  |
-| `batchBytes`             | `Producer({ batchMaxBytes })`, a total; **gap** with linger 0 (see below)    | library default (16384)         |
-| `compression`            | `send({ compression: 'gzip' / 'none' })`                                     | library default (none)          |
-| `maxInFlight`            | `Producer({ maxInflights })`; **gap** when idempotent: the library forces 1  | library default (5)             |
-| `idempotent`             | `Producer({ idempotent })`                                                   | library default (false)         |
-| `fetchMinBytes`          | `Consumer({ minBytes })`                                                     | library default (1)             |
-| `fetchMaxBytes`          | `Consumer({ maxBytes })`                                                     | library default (50 MiB)        |
-| `fetchMaxWaitMs`         | `Consumer({ maxWaitTime })`                                                  | library default (5000)          |
-| `partitionFetchMaxBytes` | `Consumer({ maxBytesPerPartition })`                                         | library default (1 MiB)         |
-| earliest offset          | `consume({ mode: MessagesStreamModes.EARLIEST })`                            | same                            |
-| auto-commit              | `Consumer({ autocommit: false })`                                            | library default (on, see below) |
+| `WireSettings` field     | `normalized`                                                                | `defaults`                      |
+| ------------------------ | --------------------------------------------------------------------------- | ------------------------------- |
+| `acks`                   | `send({ acks })` per call, as Platformatic's own benchmarks do              | library default (1)             |
+| `lingerMs`               | `Producer({ linger })`                                                      | library default (0, no linger)  |
+| `batchBytes`             | `Producer({ batchMaxBytes })`, a total; **gap** with linger 0 (see below)   | library default (16384)         |
+| `compression`            | `send({ compression: 'gzip' / 'none' })`                                    | library default (none)          |
+| `maxInFlight`            | `Producer({ maxInflights })`; **gap** when idempotent: the library forces 1 | library default (5)             |
+| `idempotent`             | `Producer({ idempotent })`                                                  | library default (false)         |
+| `fetchMinBytes`          | `Consumer({ minBytes })`                                                    | library default (1)             |
+| `fetchMaxBytes`          | `Consumer({ maxBytes })`                                                    | library default (50 MiB)        |
+| `fetchMaxWaitMs`         | `Consumer({ maxWaitTime })`                                                 | library default (5000)          |
+| `partitionFetchMaxBytes` | `Consumer({ maxBytesPerPartition })`                                        | library default (1 MiB)         |
+| earliest offset          | `consume({ mode: MessagesStreamModes.EARLIEST })`                           | same                            |
+| auto-commit              | `Consumer({ autocommit: false })`                                           | library default (on, see below) |
 
 Linger and `batchMaxBytes` arrived in 2.17.0. With `linger` above 0, `send()` calls made within the linger time
 share one produce request, which is sent when the linger time expires or once the keys, values and headers waiting
@@ -199,14 +199,14 @@ fails, which the harness records as unsupported.
 
 ## Alignment with upstream benchmark code
 
-- **Platformatic** [`benchmarks/consumer.ts`](https://github.com/platformatic/kafka/blob/v2.20.0/benchmarks/consumer.ts):
+- **Platformatic** [`benchmarks/consumer.ts`](https://github.com/platformatic/kafka/blob/v2.22.0/benchmarks/consumer.ts):
   the Platformatic consumer is constructed with `minBytes`, `maxBytes`, `maxWaitTime` and `autocommit: false`,
   consumed with `consume({ mode: MessagesStreamModes.EARLIEST })` and read through `'data'` events, then closed with
   `close(true)`. The adapter does the same. Their kafkajs consumer uses `partitionsConsumedConcurrently: 1` (the
   default, kept here) and their Confluent KafkaJS consumer uses a `kafkaJS` block with `groupId`, `fromBeginning`
   and `autoCommit: false`, which this adapter mirrors except for the fetch sizes explained above.
-- **Platformatic** [`benchmarks/producer-batch.ts`](https://github.com/platformatic/kafka/blob/v2.20.0/benchmarks/producer-batch.ts)
-  and [`producer-single.ts`](https://github.com/platformatic/kafka/blob/v2.20.0/benchmarks/producer-single.ts):
+- **Platformatic** [`benchmarks/producer-batch.ts`](https://github.com/platformatic/kafka/blob/v2.22.0/benchmarks/producer-batch.ts)
+  and [`producer-single.ts`](https://github.com/platformatic/kafka/blob/v2.22.0/benchmarks/producer-single.ts):
   awaited `producer.send({ messages, acks })` per batch, the call shape used here. Their runs use string serializers
   and acks 0; this suite uses Buffers and the scenario's acks.
 - **Confluent** [`examples/performance/performance-primitives.js`](https://github.com/confluentinc/confluent-kafka-javascript/blob/v1.11.0/examples/performance/performance-primitives.js):
@@ -221,6 +221,6 @@ fails, which the harness records as unsupported.
 - Installed package sources and type definitions under `benchmarks/node_modules` at the pinned versions, in
   particular `@platformatic/kafka/dist/clients/{producer,consumer}`, `@confluentinc/kafka-javascript/lib/kafkajs`
   (`_producer.js`, `_consumer.js`, `_common.js`) and `kafkajs/src/producer`.
-- [Platformatic benchmarks at v2.20.0](https://github.com/platformatic/kafka/tree/v2.20.0/benchmarks)
+- [Platformatic benchmarks at v2.22.0](https://github.com/platformatic/kafka/tree/v2.22.0/benchmarks)
 - [Confluent performance examples at v1.11.0](https://github.com/confluentinc/confluent-kafka-javascript/tree/v1.11.0/examples/performance)
 - [librdkafka configuration reference](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md)

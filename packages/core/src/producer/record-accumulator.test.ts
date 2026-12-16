@@ -1000,10 +1000,15 @@ describe('producer/RecordAccumulator', () => {
 
       /** Settles in the check phase, after the I/O and timer callbacks of this loop iteration. */
       const nextCheckPhase = () => new Promise<void>((resolve) => setImmediate(resolve));
-      /** Runs each callback as its own macrotask, as separate I/O callbacks would, and waits for them. */
+      /**
+       * Runs each callback as its own macrotask (with a microtask checkpoint after each) in one
+       * event-loop turn, before any `setImmediate` queued by those callbacks runs. Uses
+       * `setImmediate` rather than `setTimeout(cb, 0)` so a 1 ms clock tick between scheduling
+       * calls cannot split them across separate timer turns and flush early.
+       */
       const runAsSeparateCallbacks = async (callbacks: (() => void)[]) => {
-        for (const callback of callbacks) setTimeout(callback, 0);
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        for (const callback of callbacks) setImmediate(callback);
+        await new Promise<void>((resolve) => setImmediate(resolve));
       };
 
       it('sends sequential calls on a microtask when no request is in flight', async () => {

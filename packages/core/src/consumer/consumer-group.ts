@@ -272,6 +272,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   });
 
   readonly #membership: GroupMembership;
+  readonly #autoCommit: boolean;
   readonly #commitCoalescer: CommitCoalescer | null;
   readonly #sharedHeartbeat: () => Promise<void>;
   /** While `onPartitionsRevoked` runs, manual commits bypass the linger window so callbacks do not stall. */
@@ -339,6 +340,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     this.metadataMaxAge = metadataMaxAge;
     this.leaveGroupTimeout = leaveGroupTimeout;
     this.commitLingerMs = commitLingerMs;
+    this.#autoCommit = autoCommit;
     this.onPartitionsRevoked = onPartitionsRevoked;
     this.onPartitionsAssigned = onPartitionsAssigned;
     this.onPartitionsLost = onPartitionsLost;
@@ -569,17 +571,55 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   async changeAssignment({ assignment, revoked, gained, onInstalled }: AssignmentChange): Promise<void> {
-    await this.flushPendingCommits();
-    this.#revoking = true;
+    const drainedRevoking = await this.partitionPipeline.drainRevoking(revoked);
     try {
-      await this.#notify(this.onPartitionsRevoked, revoked, 'onPartitionsRevoked');
+      await this.flushPendingCommits();
+      if (drainedRevoking && this.#autoCommit && this.offsetTracker.isGroupMember) {
+        await this.#commitRevokedOffsets(revoked);
+      }
+      this.#revoking = true;
+      try {
+        await this.#notify(this.onPartitionsRevoked, revoked, 'onPartitionsRevoked');
+      } finally {
+        this.#revoking = false;
+      }
+      await this.flushPendingCommits();
+      const partitionsByTopic = await this.#installAssignment(assignment);
+      onInstalled?.(partitionsByTopic);
+      await this.#notify(this.onPartitionsAssigned, gained, 'onPartitionsAssigned');
     } finally {
-      this.#revoking = false;
+      this.partitionPipeline.clearRevoking(revoked);
     }
-    await this.flushPendingCommits();
-    const partitionsByTopic = await this.#installAssignment(assignment);
-    onInstalled?.(partitionsByTopic);
-    await this.#notify(this.onPartitionsAssigned, gained, 'onPartitionsAssigned');
+  }
+
+  /**
+   * Best-effort auto-commit of uncommitted resolved offsets for `revoked` partitions only,
+   * leaving retained partitions untouched. Failures are logged and ignored so revocation
+   * reconciliation (`onPartitionsRevoked`, assignment install, and broker ack) always completes.
+   */
+  async #commitRevokedOffsets(revoked: readonly TopicPartitions[]): Promise<void> {
+    if (revoked.length === 0) return;
+    const revokedByTopic = new Map(revoked.map(({ topic, partitions }) => [topic, new Set(partitions)] as const));
+    const topics = this.offsetTracker
+      .uncommittedOffsets()
+      .topics.map(({ topic, partitions }) => {
+        const revokedPartitions = revokedByTopic.get(topic);
+        if (!revokedPartitions) return { topic, partitions: [] };
+        return { topic, partitions: partitions.filter(({ partition }) => revokedPartitions.has(partition)) };
+      })
+      .filter(({ partitions }) => partitions.length > 0);
+    if (topics.length === 0) return;
+    try {
+      await this.offsetTracker.commitOffsets({ topics });
+    } catch (e) {
+      const error = e as Error;
+      this.logger.warn('Failed to auto-commit offsets for revoked partitions; continuing rebalance', {
+        groupId: this.groupId,
+        memberId: this.memberId,
+        error: error.message,
+        stack: error.stack,
+      });
+    }
   }
 
   /** Installs the member's new assignment and returns it keyed by topic. */

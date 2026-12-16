@@ -45,6 +45,50 @@ await consumer.run({
 
 A synchronous throw is handled like a rejected promise.
 
+## keyConcurrency
+
+`partitionsConsumedConcurrently` runs different partitions in parallel, but
+messages within one partition still run one at a time by default. When a topic
+has few partitions and `eachMessage` performs slow I/O (HTTP calls, database
+writes), pass `keyConcurrency` to run multiple keys within each partition
+concurrently:
+
+```ts
+await consumer.run({
+  partitionsConsumedConcurrently: 4,
+  keyConcurrency: 16,
+  eachMessage: async ({ message }) => {
+    await writeToDatabase(message.key, message.value);
+  },
+});
+```
+
+- **Per-key order:** messages with the same key (compared byte-for-byte) run
+  strictly in offset order. Messages with a `null` key also run in offset order
+  with each other, while running concurrently with non-null keys. Order across
+  different keys is not guaranteed.
+- **At-least-once offsets and duplicates:** the committed offset only advances
+  to the highest offset below which every message has finished. If an earlier
+  offset is still in flight or fails, higher offsets that finished first do not
+  advance the committed offset past it and will be redelivered after a pause,
+  seek, error, or revoke — keep handlers idempotent.
+- **Errors:** when a handler throws or rejects, no new messages start, the other
+  in-flight handlers run to completion rather than being aborted, the contiguous
+  completed prefix is committed (when `autoCommit` is enabled), and the first
+  error is rethrown.
+- **Pause, seek, and revoke:** pausing, seeking, revoking a partition, or
+  stopping the consumer stops launching new messages and waits for all in-flight
+  messages to settle.
+- **Lookahead window:** lookahead within a fetched batch is bounded by
+  `Math.max(maxRecords, keyConcurrency)` (default `500` when `keyConcurrency` is
+  at most `500`). A long consecutive run of a single hot key can fill the window
+  until its earlier messages finish and the window slides forward.
+- **Zero overhead when unset:** `keyConcurrency` defaults to `1`, which keeps
+  the single-message sequential path unchanged.
+
+`keyConcurrency` only applies to `eachMessage`; passing a value greater than `1`
+without `eachMessage` logs a warning and is ignored.
+
 ## maxRecords
 
 Fetch size is byte-driven (`maxBytesPerPartition`, `maxBytes`): the broker can

@@ -93,7 +93,12 @@ auto-commit sends one OffsetCommit after each fetched batch; set `autoCommitThre
 500 records per slice (`maxRecords`); `eachBatch` is unlimited unless `maxRecords` is set.
 `...throughputPreset().consumer` sets concurrency to 4. `eachMessage` may also be synchronous:
 a returned promise is awaited before the next message, and returning nothing skips that
-per-message promise.
+per-message promise. For slow I/O `eachMessage` handlers on topics with few partitions, set
+`keyConcurrency` (default `1`) on `run()` to run different keys within each partition concurrently
+up to that limit while keeping same-key and `null`-key messages in offset order (cross-key order is
+not preserved). Committed offsets only advance to the highest contiguous completed offset, and
+pause, seek, revoke, and errors stop starting new messages and wait for in-flight handlers to
+finish; messages completed past a gap are redelivered on resume, so handlers must be idempotent.
 
 ### Iterate with `for await`
 
@@ -178,6 +183,9 @@ groups, read [consumer modes](references/modes.md).
   checks.** The member misses the session timeout, gets fenced, and the batch is redelivered.
 - **HIGH — Mixing `assign()` with `subscribe()`, or `run()` with `stream()`, on one consumer.**
   Both pairs throw. Create separate consumers.
+- **MEDIUM — Enabling `keyConcurrency` when cross-key ordering matters or handlers are not
+  idempotent.** Different keys run concurrently out of offset order, and messages finished past a
+  failure, pause, seek, or revoke gap are redelivered.
 - **MEDIUM — Using a JavaScript-only regex (lookaround, backreferences) with
   `groupProtocol: 'consumer'`.** The broker evaluates it as RE2. Source: core guides/consumer.
 - **MEDIUM — Forgetting `disconnect()` on shutdown.** The member lingers in the group until the

@@ -68,6 +68,30 @@ describe('consumer', () => {
     ).not.toThrow();
   });
 
+  it('rejects negative or non-finite commitLingerMs', () => {
+    for (const commitLingerMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() =>
+        createConsumer({
+          cluster: fakeCluster(),
+          logger: silentLogger,
+          groupId: 'test-group-id',
+          commitLingerMs,
+        }),
+      ).toThrow(KafkaNonRetriableError);
+    }
+
+    for (const commitLingerMs of [0, 25]) {
+      expect(() =>
+        createConsumer({
+          cluster: fakeCluster(),
+          logger: silentLogger,
+          groupId: 'test-group-id',
+          commitLingerMs,
+        }),
+      ).not.toThrow();
+    }
+  });
+
   it('does not require groupId at construction (assign() mode may omit it)', () => {
     expect(() =>
       createConsumer({
@@ -458,6 +482,45 @@ describe('consumer', () => {
       } finally {
         await consumer.stop();
       }
+    });
+
+    it('coalesces manual commitOffsets() calls with commitLingerMs > 0 and flushes before disconnect()', async () => {
+      const order: string[] = [];
+      const offsetCommit = vi.fn(async () => {
+        order.push('offsetCommit');
+      });
+      const disconnect = vi.fn(async () => {
+        order.push('cluster.disconnect');
+      });
+      const findGroupCoordinator = vi.fn(async () => withSend({ offsetCommit, isConnected: () => true }));
+      const cluster = fakeAssignCluster({
+        findGroupCoordinator: findGroupCoordinator as never,
+        disconnect,
+      });
+      const consumer = createConsumer({
+        cluster,
+        groupId: 'my-group',
+        commitLingerMs: 10_000,
+        logger: silentLogger,
+      });
+      await consumer.assign([{ topic: 't', partition: 0 }]);
+      await consumer.run();
+
+      const p1 = consumer.commitOffsets([{ topic: 't', partition: 0, offset: 5n, metadata: 'first' }]);
+      const p2 = consumer.commitOffsets([{ topic: 't', partition: 0, offset: 9n, metadata: 'latest' }]);
+      expect(offsetCommit).not.toHaveBeenCalled();
+
+      await consumer.disconnect();
+      await Promise.all([p1, p2]);
+
+      expect(order).toEqual(['offsetCommit', 'cluster.disconnect']);
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupId: 'my-group',
+          topics: [{ topic: 't', topicId: undefined, partitions: [{ partition: 0, offset: 9n, metadata: 'latest' }] }],
+        }),
+      );
     });
   });
 

@@ -210,6 +210,18 @@ describe('Kafka — factory-level file defaults', () => {
     expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ leaveGroupTimeout: 1_500 }));
   });
 
+  it('consumer() forwards commitLingerMs from the config file and lets explicit options override it', () => {
+    const cwd = tempDir();
+    writeConfig(cwd, `export default { client: { brokers: ['b:9092'] }, consumer: { commitLingerMs: 25 } };`);
+    const fromFile = kafkaFromCwd({}, cwd);
+
+    fromFile.consumer({ groupId: 'g-file' });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ commitLingerMs: 25 }));
+
+    fromFile.consumer({ groupId: 'g-override', commitLingerMs: 0 });
+    expect(createConsumer).toHaveBeenLastCalledWith(expect.objectContaining({ commitLingerMs: 0 }));
+  });
+
   it('shareConsumer() merges the file section under the required groupId argument', () => {
     const cwd = tempDir();
     writeConfig(cwd, `export default { client: { brokers: ['b:9092'] }, shareConsumer: { maxRecords: 10 } };`);

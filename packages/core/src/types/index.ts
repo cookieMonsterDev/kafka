@@ -393,6 +393,16 @@ export interface ConsumerConfig {
    */
   leaveGroupTimeout?: number;
   /**
+   * Window in milliseconds to coalesce manual {@link Consumer.commitOffsets} calls into a single
+   * `OffsetCommit` carrying the highest offset per partition. Default `0` (disabled — every call
+   * sends its own `OffsetCommit`). When above `0`, every caller's promise settles with the
+   * coalesced request's result (a lower offset submitted in the same window is superseded by the
+   * highest offset), partitions revoked, lost, or not owned by this member are dropped before
+   * sending (resolving without an `OffsetCommit` when none remain), and a rebalance or
+   * `disconnect()` / `stop()` flushes any pending batch first.
+   */
+  commitLingerMs?: number;
+  /**
    * Cap on bytes returned for a single partition in a Fetch.
    * @see https://kafka.apache.org/44/configuration/consumer-configs/#max.partition.fetch.bytes
    */

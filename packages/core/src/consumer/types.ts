@@ -141,6 +141,7 @@ export interface TopicPartitionOffsetAndMetadata extends TopicPartitionOffset {
 export interface PartitionOffset {
   partition: number;
   offset: bigint;
+  metadata?: string | null;
 }
 
 export interface TopicOffsets {

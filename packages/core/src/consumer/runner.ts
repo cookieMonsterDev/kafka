@@ -310,9 +310,11 @@ export class Runner extends EventEmitter {
     });
 
     try {
+      await this.consumerGroup.flushPendingCommits?.();
       await this.fetchManager.stop();
       await this.waitForConsumer();
       try {
+        await this.consumerGroup.flushPendingCommits?.();
         await this.autoCommitOffsets();
       } catch {
         // Best-effort final commit so interval/threshold users do not lose offsets on disconnect.
@@ -348,6 +350,7 @@ export class Runner extends EventEmitter {
       await this.consumerGroup.heartbeat();
     } catch (e) {
       if (isRebalancing(e)) {
+        await this.consumerGroup.flushPendingCommits?.();
         await this.autoCommitOffsets();
       }
       throw e;
@@ -690,6 +693,19 @@ export class Runner extends EventEmitter {
       return undefined;
     }
 
+    if (this.consumerGroup.commitLingerMs && this.consumerGroup.enqueueCommitOffsets) {
+      if (offsets.topics.length === 0) {
+        return (this.consumerGroup.flushPendingCommits?.() ?? Promise.resolve()).then(() =>
+          this.#commitOffsetsWithRetry(offsets),
+        );
+      }
+      return this.consumerGroup.enqueueCommitOffsets(offsets);
+    }
+
+    return this.#commitOffsetsWithRetry(offsets);
+  }
+
+  #commitOffsetsWithRetry(offsets: Offsets): Promise<void> {
     return this.retrier(async (bail, retryCount, retryTime) => {
       try {
         await this.consumerGroup.commitOffsets(offsets);

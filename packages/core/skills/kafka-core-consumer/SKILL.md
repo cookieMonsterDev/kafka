@@ -121,6 +121,12 @@ await consumer.run({
 });
 ```
 
+Set `commitLingerMs` (default `0`) on `kafka.consumer(...)` to coalesce frequent manual
+`commitOffsets()` calls within that window into one `OffsetCommit` carrying the highest offset per
+partition. Every caller's promise settles with that request's result, revoked, lost, or unowned
+partitions are dropped before sending (resolving without an `OffsetCommit` when none remain), and
+rebalances and `disconnect()` / `stop()` flush the pending batch first.
+
 ### Pause, resume, seek, lag
 
 ```ts

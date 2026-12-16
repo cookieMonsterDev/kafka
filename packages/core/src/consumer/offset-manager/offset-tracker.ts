@@ -95,6 +95,22 @@ export class OffsetTracker {
     this.#hooks = hooks;
   }
 
+  /** Whether this tracker commits as a group member (rather than in assign mode). */
+  get isGroupMember(): boolean {
+    return this.#target.isGroupMember;
+  }
+
+  /** Monotonic sequence incremented on every `updateAssignment` call. */
+  get assignmentSeq(): number {
+    return this.#assignmentSeq;
+  }
+
+  /** Whether `topic`/`partition` has been continuously owned since `sinceAssignmentSeq`. */
+  isContinuouslyOwned(topic: string, partition: number, sinceAssignmentSeq: number): boolean {
+    const term = this.#ownedTerm[topic]?.[partition];
+    return term !== undefined && term <= sinceAssignmentSeq;
+  }
+
   /**
    * Installs the member's new assignment. Partitions in both the old and the new assignment keep
    * their offsets. Revoked partitions lose theirs, and gained ones look their committed offset up
@@ -470,11 +486,9 @@ export class OffsetTracker {
     const droppedPartitions: TopicPartition[] = [];
 
     for (const { topic, partitions } of topics) {
-      const topicTerms = this.#ownedTerm[topic];
       const ownedPartitions = [];
       for (const entry of partitions) {
-        const term = topicTerms?.[entry.partition];
-        if (term !== undefined && term <= sentAssignmentSeq) {
+        if (this.isContinuouslyOwned(topic, entry.partition, sentAssignmentSeq)) {
           ownedPartitions.push(entry);
         } else {
           droppedPartitions.push({ topic, partition: entry.partition });

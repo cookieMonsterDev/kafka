@@ -3605,4 +3605,465 @@ describe('consumer/consumer-group', () => {
       }
     });
   });
+
+  describe('commitLingerMs', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function createCoalescingClassicGroup({
+      commitLingerMs,
+      assignment = { topic1: [0, 1] },
+      offsetCommit = vi.fn(async () => undefined),
+      joinGroup,
+      syncGroup,
+      leaveGroup = vi.fn(async () => undefined),
+      retry = { retries: 1, initialRetryTime: 10 },
+      onPartitionsRevoked,
+    }: {
+      commitLingerMs?: number;
+      assignment?: Record<string, number[]>;
+      offsetCommit?: ReturnType<typeof vi.fn>;
+      joinGroup?: ReturnType<typeof vi.fn>;
+      syncGroup?: ReturnType<typeof vi.fn>;
+      leaveGroup?: ReturnType<typeof vi.fn>;
+      retry?: { retries: number; initialRetryTime?: number };
+      onPartitionsRevoked?: (partitions: { topic: string; partition: number }[]) => void | Promise<void>;
+    } = {}) {
+      let currentGeneration = 0;
+      const joinGroupMock =
+        joinGroup ??
+        vi.fn(async () => ({
+          generationId: ++currentGeneration,
+          leaderId: 'other-member',
+          memberId: 'member-1',
+          members: [],
+          groupProtocol: 'eager',
+        }));
+      const syncGroupMock =
+        syncGroup ??
+        vi.fn(async () => ({
+          memberAssignment: MemberAssignment.encode({ version: 0, assignment }),
+        }));
+      const coordinator = withSend({
+        nodeId: 1,
+        isConnected: () => true,
+        joinGroup: joinGroupMock,
+        syncGroup: syncGroupMock,
+        leaveGroup,
+        offsetCommit,
+      });
+
+      const partitionMetadata = Object.values(assignment)
+        .flat()
+        .map((partitionId) => ({ partitionId, leader: 1 }));
+      const consumerGroup = createGroup({
+        commitLingerMs,
+        retry,
+        onPartitionsRevoked,
+        cluster: withSend({
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          findBroker: vi.fn(async () => coordinator),
+          ...topicPartitionMetadataCalls(partitionMetadata),
+          findTopicId: vi.fn(() => undefined),
+          recover: vi.fn(async () => undefined),
+          ...committedOffsetCalls(),
+        }) as unknown as Cluster,
+        assigners: [
+          {
+            name: 'eager',
+            version: 0,
+            protocolType: 'eager',
+            assign: vi.fn(async () => []),
+            protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+          },
+        ],
+      });
+
+      return {
+        consumerGroup,
+        coordinator,
+        offsetCommit,
+        joinGroup: joinGroupMock,
+        syncGroup: syncGroupMock,
+        leaveGroup,
+      };
+    }
+
+    it('coalesces manual commits within commitLingerMs into one OffsetCommit with the highest offset per partition', async () => {
+      vi.useFakeTimers();
+      const { consumerGroup, offsetCommit } = createCoalescingClassicGroup({ commitLingerMs: 30 });
+      await consumerGroup.joinAndSync();
+
+      const p1 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 5n, metadata: 'a' }] }],
+      });
+      const p2 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 9n, metadata: 'b' }] }],
+      });
+      const p3 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 1, offset: 4n, metadata: null }] }],
+      });
+
+      expect(offsetCommit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(30);
+      await Promise.all([p1, p2, p3]);
+
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupId: 'group',
+          memberId: 'member-1',
+          groupGenerationId: 1,
+          topics: [
+            {
+              topic: 'topic1',
+              topicId: undefined,
+              partitions: [
+                { partition: 0, offset: 9n, metadata: 'b' },
+                { partition: 1, offset: 4n, metadata: null },
+              ],
+            },
+          ],
+        }),
+      );
+    });
+
+    it('retries a coalesced batch once and drops partitions revoked during retry backoff', async () => {
+      vi.useFakeTimers();
+      const offsetCommit = vi
+        .fn()
+        .mockRejectedValueOnce(new KafkaError('transient commit failure'))
+        .mockResolvedValueOnce(undefined);
+      const { consumerGroup } = createCoalescingClassicGroup({
+        commitLingerMs: 20,
+        offsetCommit,
+        retry: { retries: 2, initialRetryTime: 50 },
+      });
+      await consumerGroup.joinAndSync();
+
+      const p1 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 10n }] }],
+      });
+      const p2 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 1, offset: 20n }] }],
+      });
+
+      await vi.advanceTimersByTimeAsync(20);
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+
+      // Partition 0 is revoked while waiting for retry backoff.
+      consumerGroup.offsetTracker.updateAssignment({ topic1: [1] });
+
+      await vi.advanceTimersByTimeAsync(200);
+      await Promise.all([p1, p2]);
+
+      expect(offsetCommit).toHaveBeenCalledTimes(2);
+      expect(offsetCommit).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          topics: [{ topic: 'topic1', topicId: undefined, partitions: [{ partition: 1, offset: 20n }] }],
+        }),
+      );
+    });
+
+    it('flushes the pending batch before JoinGroup on rebalance', async () => {
+      vi.useFakeTimers();
+      const order: string[] = [];
+      let joins = 0;
+      const offsetCommit = vi.fn(async () => {
+        order.push('offsetCommit');
+      });
+      const joinGroup = vi.fn(async () => {
+        joins += 1;
+        order.push(`joinGroup:${joins}`);
+        return {
+          generationId: joins,
+          leaderId: 'other-member',
+          memberId: 'member-1',
+          members: [],
+          groupProtocol: 'eager',
+        };
+      });
+      const { consumerGroup } = createCoalescingClassicGroup({
+        commitLingerMs: 5_000,
+        offsetCommit,
+        joinGroup,
+      });
+      await consumerGroup.joinAndSync();
+
+      const pending = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 15n }] }],
+      });
+      expect(offsetCommit).not.toHaveBeenCalled();
+
+      await consumerGroup.joinAndSync();
+      await pending;
+
+      expect(order).toEqual(['joinGroup:1', 'offsetCommit', 'joinGroup:2']);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupGenerationId: 1,
+          topics: [{ topic: 'topic1', topicId: undefined, partitions: [{ partition: 0, offset: 15n }] }],
+        }),
+      );
+    });
+
+    it('flushes pending commits before leave() even when shuttingDown is true', async () => {
+      vi.useFakeTimers();
+      const order: string[] = [];
+      const offsetCommit = vi.fn(async () => {
+        order.push('offsetCommit');
+      });
+      const leaveGroup = vi.fn(async () => {
+        order.push('leaveGroup');
+      });
+      const { consumerGroup } = createCoalescingClassicGroup({
+        commitLingerMs: 10_000,
+        offsetCommit,
+        leaveGroup,
+      });
+      await consumerGroup.joinAndSync();
+
+      const p1 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 7n }] }],
+      });
+      const p2 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 11n }] }],
+      });
+
+      consumerGroup.shuttingDown = true;
+      await consumerGroup.leave();
+      await Promise.all([p1, p2]);
+
+      expect(order).toEqual(['offsetCommit', 'leaveGroup']);
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topics: [{ topic: 'topic1', topicId: undefined, partitions: [{ partition: 0, offset: 11n }] }],
+        }),
+      );
+    });
+
+    it('drops lost partitions without sending OffsetCommit on notifyPartitionsLost()', async () => {
+      vi.useFakeTimers();
+      const { consumerGroup, offsetCommit } = createCoalescingClassicGroup({ commitLingerMs: 5_000 });
+      await consumerGroup.joinAndSync();
+
+      const pending = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 33n }] }],
+      });
+
+      await consumerGroup.notifyPartitionsLost();
+      await expect(pending).resolves.toBeUndefined();
+      expect(offsetCommit).not.toHaveBeenCalled();
+    });
+
+    it('flushes pending commits before KIP-848 revocation and sends commits made inside onPartitionsRevoked immediately', async () => {
+      vi.useFakeTimers();
+      const topicId = Buffer.from('0123456789abcdef');
+      const order: string[] = [];
+      const offsetCommit = vi.fn(
+        async ({ topics }: { topics: { partitions: { partition: number; offset: bigint }[] }[] }) => {
+          const offsets = topics.flatMap((t) => t.partitions.map((p) => `${p.partition}:${p.offset}`));
+          order.push(`offsetCommit(${offsets.join(',')})`);
+        },
+      );
+      const consumerGroupHeartbeat = vi
+        .fn()
+        // Initial join -> assigned [0, 1] at epoch 1
+        .mockResolvedValueOnce({
+          memberId: 'member-1',
+          memberEpoch: 1,
+          heartbeatIntervalMs: 5_000,
+          assignment: { topicPartitions: [{ topicId, partitions: [0, 1] }] },
+        })
+        // Ack initial assignment
+        .mockResolvedValueOnce({
+          memberId: 'member-1',
+          memberEpoch: 1,
+          heartbeatIntervalMs: 5_000,
+          assignment: null,
+        })
+        // Rebalance -> revokes partition 0, keeps partition 1 at epoch 2
+        .mockResolvedValueOnce({
+          memberId: 'member-1',
+          memberEpoch: 2,
+          heartbeatIntervalMs: 5_000,
+          assignment: { topicPartitions: [{ topicId, partitions: [1] }] },
+        })
+        // Ack revocation
+        .mockResolvedValueOnce({
+          memberId: 'member-1',
+          memberEpoch: 2,
+          heartbeatIntervalMs: 5_000,
+          assignment: null,
+        });
+
+      const coordinator = withSend({
+        nodeId: 1,
+        isConnected: () => true,
+        consumerGroupHeartbeat,
+        offsetCommit,
+      });
+
+      const consumerGroup: ConsumerGroup = createGroup({
+        groupProtocol: 'consumer',
+        commitLingerMs: 10_000,
+        onPartitionsRevoked: async (revoked) => {
+          order.push(`revoked(${revoked.map((p) => p.partition).join(',')})`);
+          // Must send immediately without waiting 10_000ms.
+          await consumerGroup.enqueueCommitOffsets({
+            topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 50n }] }],
+          });
+        },
+        cluster: withSend({
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          findBroker: vi.fn(async () => coordinator),
+          refreshMetadata: vi.fn(async () => undefined),
+          ...topicPartitionMetadataCalls([
+            { partitionId: 0, leader: 1 },
+            { partitionId: 1, leader: 1 },
+          ]),
+          findTopicId: vi.fn(() => topicId),
+          ...committedOffsetCalls(),
+        }) as unknown as Cluster,
+      });
+
+      await consumerGroup.joinAndSync();
+
+      const pendingBeforeRebalance = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 49n }] }],
+      });
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      await consumerGroup.heartbeat();
+      await pendingBeforeRebalance;
+
+      expect(order).toEqual(['offsetCommit(0:49)', 'revoked(0)', 'offsetCommit(0:50)']);
+    });
+
+    it('coalesces manual commits in assign mode and flushes on leave()', async () => {
+      vi.useFakeTimers();
+      const offsetCommit = vi.fn(async () => undefined);
+      const coordinator = withSend({
+        nodeId: 1,
+        isConnected: () => true,
+        offsetCommit,
+      });
+      const consumerGroup = createGroup({
+        groupId: 'assign-group',
+        assignedPartitions: [{ topic: 'topic1', partitions: [0, 1] }],
+        commitLingerMs: 1_000,
+        cluster: withSend({
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          refreshMetadata: vi.fn(async () => undefined),
+          findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0 }, { partitionId: 1 }]),
+          findTopicId: vi.fn(() => undefined),
+          ...committedOffsetCalls(),
+        }) as unknown as Cluster,
+      });
+      await consumerGroup.joinAndSync();
+
+      const p1 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 3n }] }],
+      });
+      const p2 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 8n }] }],
+      });
+
+      expect(offsetCommit).not.toHaveBeenCalled();
+      await consumerGroup.leave();
+      await Promise.all([p1, p2]);
+
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupId: 'assign-group',
+          memberId: '',
+          groupGenerationId: -1,
+          topics: [{ topic: 'topic1', topicId: undefined, partitions: [{ partition: 0, offset: 8n }] }],
+        }),
+      );
+    });
+
+    it('sends each manual commit immediately when commitLingerMs is 0 (default)', async () => {
+      const { consumerGroup, offsetCommit } = createCoalescingClassicGroup({ commitLingerMs: 0 });
+      await consumerGroup.joinAndSync();
+
+      await Promise.all([
+        consumerGroup.enqueueCommitOffsets({
+          topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 1n }] }],
+        }),
+        consumerGroup.enqueueCommitOffsets({
+          topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 2n }] }],
+        }),
+      ]);
+
+      expect(offsetCommit).toHaveBeenCalledTimes(2);
+    });
+
+    it('bails immediately without retrying when a coalesced commit throws KafkaNotImplemented', async () => {
+      vi.useFakeTimers();
+      const notImplemented = new Error('OffsetCommit not implemented');
+      notImplemented.name = 'KafkaNotImplemented';
+      const offsetCommit = vi.fn(async () => {
+        throw notImplemented;
+      });
+      const { consumerGroup } = createCoalescingClassicGroup({
+        commitLingerMs: 20,
+        offsetCommit,
+        retry: { retries: 3, initialRetryTime: 10 },
+      });
+      await consumerGroup.joinAndSync();
+
+      const p1 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 1n }] }],
+      });
+      const p2 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 1, offset: 2n }] }],
+      });
+      const settled = Promise.allSettled([p1, p2]);
+
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await settled).toEqual([
+        { status: 'rejected', reason: notImplemented },
+        { status: 'rejected', reason: notImplemented },
+      ]);
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects all callers if the shutdown flush fails while still completing leave()', async () => {
+      vi.useFakeTimers();
+      const failure = new Error('broker closed during shutdown');
+      const offsetCommit = vi.fn(async () => {
+        throw failure;
+      });
+      const leaveGroup = vi.fn(async () => undefined);
+      const { consumerGroup } = createCoalescingClassicGroup({
+        commitLingerMs: 10_000,
+        offsetCommit,
+        leaveGroup,
+        retry: { retries: 3, initialRetryTime: 10 },
+      });
+      await consumerGroup.joinAndSync();
+
+      const p1 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 5n }] }],
+      });
+      const p2 = consumerGroup.enqueueCommitOffsets({
+        topics: [{ topic: 'topic1', partitions: [{ partition: 0, offset: 8n }] }],
+      });
+      const settled = Promise.allSettled([p1, p2]);
+
+      consumerGroup.shuttingDown = true;
+      await expect(consumerGroup.leave()).resolves.toBeUndefined();
+
+      expect(await settled).toEqual([
+        { status: 'rejected', reason: failure },
+        { status: 'rejected', reason: failure },
+      ]);
+      expect(offsetCommit).toHaveBeenCalledTimes(1);
+      expect(leaveGroup).toHaveBeenCalledTimes(1);
+    });
+  });
 });

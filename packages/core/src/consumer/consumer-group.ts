@@ -33,6 +33,7 @@ import {
   type GroupMembership,
   type MembershipHost,
 } from './membership/group-membership';
+import { CommitCoalescer } from './offset-manager/commit-coalescer';
 import { AssignModeCommitTarget, GroupMemberCommitTarget } from './offset-manager/commit-target';
 import { OffsetTracker } from './offset-manager/offset-tracker';
 import type { TopicOffsetConfiguration } from './offset-reset';
@@ -44,6 +45,7 @@ import type {
   Offsets,
   OffsetsByTopicPartition,
   RebalanceListener,
+  TopicOffsets,
   TopicPartition,
   TopicPartitionOffset,
   TopicPartitions,
@@ -131,6 +133,8 @@ export interface ConsumerGroupOptions {
   heartbeatInterval: number;
   /** Maximum time in ms `leave()` waits for the leave request and fetch-session close before continuing shutdown. */
   leaveGroupTimeout?: number;
+  /** Window in ms to coalesce manual `commitOffsets()` calls into one `OffsetCommit`. Default `0` (disabled). */
+  commitLingerMs?: number;
   maxBytesPerPartition: number;
   minBytes: number;
   maxBytes: number;
@@ -199,6 +203,7 @@ export interface ConsumerGroupHandle {
    * When the next heartbeat is due, in epoch milliseconds, or `Infinity` when none is.
    */
   readonly nextHeartbeatAt: number;
+  readonly commitLingerMs?: number;
   shuttingDown?: boolean;
   /** Each partition's fetch state: whether a batch is current, settling, and processing. */
   readonly partitionPipeline: PartitionPipeline;
@@ -210,6 +215,8 @@ export interface ConsumerGroupHandle {
   resolveOffset: (topicPartitionOffset: TopicPartitionOffset) => void;
   resolvePartitionOffset: (topic: string, partition: number) => (offset: bigint) => void;
   commitOffsets: (offsets?: Offsets) => Promise<void>;
+  enqueueCommitOffsets?: (offsets: Offsets) => Promise<void>;
+  flushPendingCommits?: () => Promise<void>;
   commitOffsetsIfNecessary: () => Promise<void>;
   uncommittedOffsets: () => OffsetsByTopicPartition;
   /** Sends a heartbeat when one is due. */
@@ -246,6 +253,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   rackId: string;
   metadataMaxAge: number;
   leaveGroupTimeout: number | undefined;
+  readonly commitLingerMs: number;
   /** `serverAssignor` sent on ConsumerGroupHeartbeat; only set with the consumer group protocol. */
   readonly groupRemoteAssignor: 'uniform' | 'range' | null;
   /** `subscribedTopicRegex` sent on ConsumerGroupHeartbeat; only set with the consumer group protocol. */
@@ -264,7 +272,10 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   });
 
   readonly #membership: GroupMembership;
+  readonly #commitCoalescer: CommitCoalescer | null;
   readonly #sharedHeartbeat: () => Promise<void>;
+  /** While `onPartitionsRevoked` runs, manual commits bypass the linger window so callbacks do not stall. */
+  #revoking = false;
   #adaptiveMaxBytes: number;
   /** KIP-320: the leader epoch each assigned partition was last fetched under, for truncation detection. */
   #lastFetchedLeaderEpoch: Record<string, Record<number, number>> = {};
@@ -286,6 +297,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     rebalanceTimeout,
     heartbeatInterval,
     leaveGroupTimeout,
+    commitLingerMs = 0,
     maxBytesPerPartition,
     minBytes,
     maxBytes,
@@ -326,6 +338,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     this.rackId = rackId;
     this.metadataMaxAge = metadataMaxAge;
     this.leaveGroupTimeout = leaveGroupTimeout;
+    this.commitLingerMs = commitLingerMs;
     this.onPartitionsRevoked = onPartitionsRevoked;
     this.onPartitionsAssigned = onPartitionsAssigned;
     this.onPartitionsLost = onPartitionsLost;
@@ -390,6 +403,25 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       logger: this.logger,
       hooks,
     });
+
+    this.#commitCoalescer =
+      this.commitLingerMs > 0
+        ? new CommitCoalescer({
+            lingerMs: this.commitLingerMs,
+            currentAssignmentSeq: () => this.offsetTracker.assignmentSeq,
+            isOwned: this.offsetTracker.isGroupMember
+              ? (entry) => this.offsetTracker.isContinuouslyOwned(entry.topic, entry.partition, entry.enqueuedSeq)
+              : undefined,
+            onDrop: (droppedPartitions) => {
+              this.logger.debug('Dropping revoked partitions from coalesced commit batch', {
+                groupId: this.groupId,
+                memberId: this.memberId,
+                droppedPartitions,
+              });
+            },
+            send: (resolveTopics) => this.#commitCoalescedBatch(resolveTopics),
+          })
+        : null;
   }
 
   get coordinator(): Broker | null {
@@ -431,6 +463,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   async leave(): Promise<void> {
+    await this.flushPendingCommits();
     const memberId = this.memberId;
     const closeFetchSessions = this.#closeFetchSessions(memberId);
     try {
@@ -536,7 +569,14 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
   }
 
   async changeAssignment({ assignment, revoked, gained, onInstalled }: AssignmentChange): Promise<void> {
-    await this.#notify(this.onPartitionsRevoked, revoked, 'onPartitionsRevoked');
+    await this.flushPendingCommits();
+    this.#revoking = true;
+    try {
+      await this.#notify(this.onPartitionsRevoked, revoked, 'onPartitionsRevoked');
+    } finally {
+      this.#revoking = false;
+    }
+    await this.flushPendingCommits();
     const partitionsByTopic = await this.#installAssignment(assignment);
     onInstalled?.(partitionsByTopic);
     await this.#notify(this.onPartitionsAssigned, gained, 'onPartitionsAssigned');
@@ -585,6 +625,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
     this.partitionPipeline.assign(assignment);
     const memberAssignment = toPartitionsByTopic(assignment);
     this.offsetTracker.updateAssignment(memberAssignment);
+    this.#commitCoalescer?.pruneRevoked();
     return memberAssignment;
   }
 
@@ -607,6 +648,7 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
       if (this.shuttingDown) return;
 
       try {
+        await this.flushPendingCommits();
         await this.#membership.join();
         if (this.shuttingDown || !this.#membership.isGroupMember) return;
 
@@ -687,6 +729,55 @@ export class ConsumerGroup implements ConsumerGroupHandle, MembershipHost {
 
   async commitOffsets(offsets?: Offsets): Promise<void> {
     await this.offsetTracker.commitOffsets(offsets);
+  }
+
+  enqueueCommitOffsets(offsets: Offsets): Promise<void> {
+    if (!this.#commitCoalescer) {
+      return this.commitOffsets(offsets);
+    }
+
+    return this.#commitCoalescer.enqueue(offsets, this.#revoking ? { immediate: true } : undefined);
+  }
+
+  async flushPendingCommits(): Promise<void> {
+    await this.#commitCoalescer?.flush();
+  }
+
+  async #commitCoalescedBatch(resolveTopics: () => TopicOffsets[]): Promise<void> {
+    if (this.shuttingDown) {
+      const topics = resolveTopics();
+      if (topics.length === 0) return;
+      await this.offsetTracker.commitOffsets({ topics });
+      return;
+    }
+
+    await this.retrier(async (bail, retryCount, retryTime) => {
+      const topics = resolveTopics();
+      if (topics.length === 0) return;
+
+      try {
+        await this.offsetTracker.commitOffsets({ topics });
+      } catch (e) {
+        const error = e as Error;
+
+        if (error.name === 'KafkaNotImplemented' || this.shuttingDown) {
+          bail(error);
+          return;
+        }
+
+        this.logger.debug('Error while committing offsets, trying again...', {
+          groupId: this.groupId,
+          memberId: this.memberId,
+          error: error.message,
+          stack: error.stack,
+          retryCount,
+          retryTime,
+          topics,
+        });
+
+        throw error;
+      }
+    });
   }
 
   uncommittedOffsets(): OffsetsByTopicPartition {

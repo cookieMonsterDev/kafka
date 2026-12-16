@@ -1643,4 +1643,214 @@ describe('consumer/runner', () => {
       expect(endListener).not.toHaveBeenCalled();
     });
   });
+
+  describe('commitLingerMs', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('routes manual commitOffsets through enqueueCommitOffsets when commitLingerMs > 0 and flushes before empty commit', async () => {
+      const order: string[] = [];
+      const enqueueCommitOffsets = vi.fn(async () => {
+        order.push('enqueue');
+      });
+      const flushPendingCommits = vi.fn(async () => {
+        order.push('flush');
+      });
+      const commitOffsets = vi.fn(async () => {
+        order.push('directCommit');
+      });
+      const consumerGroup = fakeConsumerGroup({
+        commitLingerMs: 25,
+        enqueueCommitOffsets,
+        flushPendingCommits,
+        commitOffsets,
+      });
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachBatch: vi.fn(async () => undefined),
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const offsets = { topics: [{ topic: topicName, partitions: [{ partition, offset: 1n }] }] };
+      await runner.commitOffsets(offsets);
+      expect(enqueueCommitOffsets).toHaveBeenCalledExactlyOnceWith(offsets);
+      expect(commitOffsets).not.toHaveBeenCalled();
+
+      await runner.commitOffsets({ topics: [] });
+      expect(order).toEqual(['enqueue', 'flush', 'directCommit']);
+    });
+
+    it('flushes pending coalesced commits before autoCommitOffsets when heartbeat hits REBALANCE_IN_PROGRESS', async () => {
+      const order: string[] = [];
+      const consumerGroup = fakeConsumerGroup({
+        commitLingerMs: 50,
+        heartbeat: vi.fn(async () => {
+          throw rebalancingError();
+        }),
+        flushPendingCommits: vi.fn(async () => {
+          order.push('flushPendingCommits');
+        }),
+        commitOffsets: vi.fn(async () => {
+          order.push('autoCommitOffsets');
+        }),
+      });
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        eachBatch: vi.fn(async () => undefined),
+        concurrency: 1,
+        autoCommit: true,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      await expect(runner.heartbeat()).rejects.toThrow(/rebalancing/i);
+      expect(order).toEqual(['flushPendingCommits', 'autoCommitOffsets']);
+    });
+
+    it('stop() flushes pending coalesced commits to unblock an awaiting eachMessage and before leave()', async () => {
+      vi.useFakeTimers();
+      const order: string[] = [];
+      const offsetCommit = vi.fn(async () => {
+        order.push('offsetCommit');
+      });
+      const leaveGroup = vi.fn(async () => {
+        order.push('leaveGroup');
+      });
+      const coordinator = withSend({
+        nodeId: 1,
+        isConnected: () => true,
+        joinGroup: vi.fn(async () => ({
+          generationId: 1,
+          leaderId: 'other-member',
+          memberId: 'member-1',
+          members: [],
+          groupProtocol: 'eager',
+        })),
+        syncGroup: vi.fn(async () => ({
+          memberAssignment: Buffer.from([
+            0,
+            0, // version 0
+            0,
+            0,
+            0,
+            1, // 1 topic
+            0,
+            10,
+            ...Buffer.from(topicName), // topicName ('topic-test')
+            0,
+            0,
+            0,
+            1, // 1 partition
+            0,
+            0,
+            0,
+            0, // partition 0
+            0,
+            0,
+            0,
+            0, // userData
+          ]),
+        })),
+        offsetCommit,
+        leaveGroup,
+      });
+      const consumerGroup = new ConsumerGroup({
+        logger: silentLogger,
+        topics: [topicName],
+        topicConfigurations: {},
+        cluster: withSend({
+          connect: vi.fn(async () => undefined),
+          refreshMetadataIfNecessary: vi.fn(async () => undefined),
+          refreshMetadata: vi.fn(async () => undefined),
+          getNodeIds: vi.fn(() => ['1']),
+          findGroupCoordinator: vi.fn(async () => coordinator),
+          findBroker: vi.fn(async () => coordinator),
+          findTopicPartitionMetadata: vi.fn(() => [{ partitionId: 0, leader: 1 }]),
+          findTopicPartitionMetadataMap: vi.fn(() => new Map([[0, { partitionId: 0, leader: 1 }]])),
+          findTopicId: vi.fn(() => undefined),
+          committedOffset: vi.fn(() => undefined),
+          markOffsetAsCommitted: vi.fn(),
+          forgetCommittedOffset: vi.fn(),
+        }) as unknown as Cluster,
+        groupId: 'group',
+        assigners: [
+          {
+            name: 'eager',
+            version: 0,
+            protocolType: 'eager',
+            assign: vi.fn(async () => []),
+            protocol: vi.fn(() => ({ name: 'eager', metadata: Buffer.alloc(0) })),
+          },
+        ],
+        sessionTimeout: 30_000,
+        rebalanceTimeout: 60_000,
+        heartbeatInterval: 3_000,
+        commitLingerMs: 10_000,
+        maxBytesPerPartition: 1024,
+        minBytes: 1,
+        maxBytes: 1024,
+        maxWaitTimeInMs: 100,
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        isolationLevel: ISOLATION_LEVEL.READ_COMMITTED,
+        rackId: '',
+        metadataMaxAge: 300_000,
+        autoCommit: false,
+        autoCommitInterval: null,
+        autoCommitThreshold: null,
+      });
+
+      let handlerStarted!: () => void;
+      const startedPromise = new Promise<void>((resolve) => {
+        handlerStarted = resolve;
+      });
+      let handlerCommitResolved = false;
+
+      runner = new Runner({
+        consumerGroup,
+        onCrash: vi.fn(),
+        instrumentationEmitter: new InstrumentationEventEmitter(),
+        logger: silentLogger,
+        autoCommit: false,
+        eachMessage: async ({ topic, partition: p, message }) => {
+          handlerStarted();
+          await runner!.commitOffsets({
+            topics: [{ topic, partitions: [{ partition: p, offset: message.offset + 1n }] }],
+          });
+          handlerCommitResolved = true;
+        },
+        concurrency: 1,
+      });
+      runner.scheduleFetchManager = vi.fn();
+      await runner.start();
+
+      const batch = new Batch(topicName, 0n, {
+        partition: 0,
+        highWatermark: 5n,
+        messages: [kafkaMessage(7n)],
+      });
+      const handling = runner.handleBatch(batch);
+      await startedPromise;
+
+      // Without advancing the 10_000ms linger timer, stop() must flush immediately and unblock eachMessage.
+      await runner.stop();
+      await handling;
+
+      expect(handlerCommitResolved).toBe(true);
+      expect(order).toEqual(['offsetCommit', 'leaveGroup']);
+      expect(offsetCommit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topics: [{ topic: topicName, topicId: undefined, partitions: [{ partition: 0, offset: 8n }] }],
+        }),
+      );
+    });
+  });
 });

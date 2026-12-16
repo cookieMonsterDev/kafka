@@ -20,6 +20,7 @@ import type { SocketFactory } from '../network/socket-factory';
 import { COORDINATOR_TYPES } from '../protocol/enums/coordinator-types';
 import type { CoordinatorType } from '../protocol/enums/coordinator-types';
 import type { IsolationLevel } from '../protocol/enums/isolation-level';
+import type { NormalizedApiVersionCaps } from '../protocol/requests/api-version-caps';
 import type { ClusterMetadata } from '../protocol/requests/metadata/shared';
 import { isUsableTopicId } from '../protocol/requests/topic-ids';
 import type { RetryOptions } from '../retry/index';
@@ -109,6 +110,8 @@ export interface ClusterOptions {
    * Default true. Brokers without API 71 disable the pusher automatically.
    */
   enableMetricsPush?: boolean;
+  /** Validated per-apiKey maximum version caps from `KafkaConfig.apiVersions`. */
+  apiVersionCaps?: NormalizedApiVersionCaps;
 }
 
 /**
@@ -165,6 +168,7 @@ export class Cluster {
     reconnectBackoffMs,
     reconnectBackoffMaxMs,
     enableMetricsPush = true,
+    apiVersionCaps,
   }: ClusterOptions) {
     this.rootLogger = rootLogger;
     this.logger = rootLogger.namespace('Cluster');
@@ -204,6 +208,7 @@ export class Cluster {
       metadataMaxAge,
       metadataRecovery,
       usingBootstrapControllers,
+      apiVersionCaps,
     });
     this.#committedOffsetsByGroup = offsets;
 

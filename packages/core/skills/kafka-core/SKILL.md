@@ -27,8 +27,9 @@ sources:
 
 `@cookiemonsterdev/kafka-core` is a TypeScript Apache Kafka client that speaks the wire protocol
 directly (no JVM, no required native addon). It supports brokers from Kafka 0.10 onward and
-negotiates protocol versions with each broker through `ApiVersions`. The API shape follows kafkajs:
-`new Kafka({ brokers }).producer() / consumer() / admin()`.
+negotiates protocol versions with each broker through `ApiVersions` (individual Kafka APIs can be
+capped with `KafkaConfig.apiVersions` when a broker advertises a buggy version). The API shape
+follows kafkajs: `new Kafka({ brokers }).producer() / consumer() / admin()`.
 
 ## Task skills
 

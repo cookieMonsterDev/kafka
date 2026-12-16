@@ -65,6 +65,27 @@ describe('broker/sasl-authenticator/SASLAuthenticator', () => {
     expect(sendAuthRequestSpy).toHaveBeenCalledOnce();
   });
 
+  it('falls back to sendAuthRequest when SaslHandshake is capped at v0 even if SaslAuthenticate is advertised', async () => {
+    const connection = createConnection({ mechanism: 'plain', username: 'user', password: 'pw' });
+    const sendSpy = vi.spyOn(connection, 'send').mockResolvedValueOnce({ errorCode: 0, enabledMechanisms: ['PLAIN'] });
+    const sendAuthRequestSpy = vi.spyOn(connection, 'sendAuthRequest').mockResolvedValue(true);
+
+    const authenticator = new SASLAuthenticator(
+      connection,
+      silentLogger,
+      {
+        [API_KEYS.SaslHandshake]: { minVersion: 0, maxVersion: 0 },
+        [API_KEYS.SaslAuthenticate]: { minVersion: 0, maxVersion: 2 },
+      },
+      true,
+    );
+    await authenticator.authenticate();
+
+    expect(sendSpy).toHaveBeenCalledOnce();
+    expect(sendSpy.mock.calls[0]?.[0]?.request.apiVersion).toBe(0);
+    expect(sendAuthRequestSpy).toHaveBeenCalledOnce();
+  });
+
   it('wires a custom authenticationProvider through untouched', async () => {
     const authenticate = vi.fn().mockResolvedValue(undefined);
     const authenticationProvider = vi.fn().mockReturnValue({ authenticate });

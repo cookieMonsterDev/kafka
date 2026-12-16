@@ -1,7 +1,7 @@
 import { KafkaNonRetriableError } from '../errors';
 import { nodeTarget } from '../cluster/run';
 import { apiKeyName } from '../protocol/requests/api-keys';
-import { highestCommonVersion, type BrokerVersions } from '../protocol/requests/index';
+import { highestCommonVersion, type BrokerVersions, type NormalizedApiVersionCaps } from '../protocol/requests/index';
 import { loadImplementedApis, type ImplementedApi } from '../protocol/requests/request-families';
 import { retrier as createRetrier } from '../retry/index';
 import type { AdminContext } from './helpers';
@@ -21,7 +21,11 @@ function validateBrokerIds(brokerIds: unknown): number[] | undefined {
 }
 
 /** Every API in `advertised` or `implemented`, in api key order. */
-function describeApis(advertised: BrokerVersions, implemented: readonly ImplementedApi[]): ApiVersionDescription[] {
+function describeApis(
+  advertised: BrokerVersions,
+  implemented: readonly ImplementedApi[],
+  apiVersionCaps?: NormalizedApiVersionCaps,
+): ApiVersionDescription[] {
   const implementedByKey = new Map(implemented.map((api) => [api.apiKey, api]));
   const apiKeys = new Set([...Object.keys(advertised).map(Number), ...implementedByKey.keys()]);
 
@@ -31,7 +35,8 @@ function describeApis(advertised: BrokerVersions, implemented: readonly Implemen
       const brokerRange = advertised[apiKey];
       const family = implementedByKey.get(apiKey);
       const apiName = apiKeyName(apiKey);
-      const version = brokerRange && family ? highestCommonVersion(family.versions, brokerRange) : null;
+      const version =
+        brokerRange && family ? highestCommonVersion(family.versions, brokerRange, apiVersionCaps?.[apiKey]) : null;
       return {
         apiKey,
         ...(apiName === undefined ? {} : { apiName }),
@@ -81,7 +86,7 @@ export function createApiVersionsApi({ cluster, retry }: AdminContext): ApiVersi
                 host,
                 port,
                 rack,
-                apis: describeApis(advertised, implemented),
+                apis: describeApis(advertised, implemented, cluster.brokerPool.apiVersionCaps),
               };
             }),
           ),

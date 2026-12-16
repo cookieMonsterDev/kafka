@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { API_KEYS } from '../protocol/requests/api-keys';
-import type { BrokerVersions } from '../protocol/requests/index';
+import { applyApiVersionCaps, normalizeApiVersionCaps, type BrokerVersions } from '../protocol/requests/index';
 import {
   supportsAclPatternType,
+  supportsBatchedFindCoordinator,
+  supportsBatchedOffsetFetch,
   supportsClientTelemetry,
   supportsDescribeClusterControllers,
   supportsHeaders,
@@ -71,5 +73,22 @@ describe('broker/capabilities', () => {
     expect(supportsTxnOffsetCommitTopicIds({})).toBe(false);
     expect(supportsTxnOffsetCommitTopicIds({ [API_KEYS.TxnOffsetCommit]: { maxVersion: 5 } })).toBe(false);
     expect(supportsTxnOffsetCommitTopicIds({ [API_KEYS.TxnOffsetCommit]: { maxVersion: 6 } })).toBe(true);
+  });
+
+  it('downgrades capabilities when apiVersionCaps lower the effective maxVersion', () => {
+    const advertised: BrokerVersions = {
+      [API_KEYS.Produce]: { minVersion: 0, maxVersion: 13 },
+      [API_KEYS.GroupCoordinator]: { minVersion: 0, maxVersion: 5 },
+      [API_KEYS.OffsetFetch]: { minVersion: 1, maxVersion: 10 },
+    };
+    const capped = applyApiVersionCaps(
+      advertised,
+      normalizeApiVersionCaps({ Produce: 6, FindCoordinator: 3, OffsetFetch: 7 }),
+    );
+
+    expect(supportsRecordBatch(capped)).toBe(true);
+    expect(supportsZstd(capped)).toBe(false);
+    expect(supportsBatchedFindCoordinator(capped)).toBe(false);
+    expect(supportsBatchedOffsetFetch(capped)).toBe(false);
   });
 });

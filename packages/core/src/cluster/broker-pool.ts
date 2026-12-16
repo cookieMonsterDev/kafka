@@ -3,7 +3,7 @@ import { supportsDescribeClusterControllers } from '../broker/capabilities';
 import { KafkaBrokerNotFound, KafkaConnectionError, KafkaNonRetriableError, KafkaProtocolError } from '../errors';
 import type { Logger } from '../loggers/index';
 import { ENDPOINT_TYPES } from '../protocol/enums/endpoint-types';
-import type { BrokerVersions } from '../protocol/requests/index';
+import type { BrokerVersions, NormalizedApiVersionCaps } from '../protocol/requests/index';
 import type { FinalizedFeatureLevels } from '../protocol/requests/api-versions/feature-fields';
 import type { ClusterMetadata } from '../protocol/requests/metadata/shared';
 import { arrayDiff } from '../utils/array-diff';
@@ -67,6 +67,8 @@ export interface BrokerPoolOptions {
    * instead of Metadata. Used when Admin is constructed with `bootstrapControllers`.
    */
   usingBootstrapControllers?: boolean;
+  /** Validated per-apiKey maximum version caps from `KafkaConfig.apiVersions`. */
+  apiVersionCaps?: NormalizedApiVersionCaps;
 }
 
 /** Map a DescribeCluster (controller) response onto the Metadata shape `BrokerPool` already stores. */
@@ -107,10 +109,13 @@ export class BrokerPool {
   seedBroker: Broker | undefined;
   metadataExpireAt: number | null = null;
   versions: BrokerVersions | null = null;
+  /** Validated per-apiKey maximum version caps from `KafkaConfig.apiVersions`. */
+  readonly apiVersionCaps: NormalizedApiVersionCaps | undefined;
   /** The seed broker's finalized feature levels, read when the pool connects. */
   finalizedFeatures: FinalizedFeatureLevels = {};
   readonly usingBootstrapControllers: boolean;
 
+  #advertisedVersions: BrokerVersions | null = null;
   #metadata: ClusterMetadata | null = null;
   #topicMetadataByName: Map<string, MetadataTopic> | null = null;
   #partitionMetadataByTopic: Map<string, Map<number, PartitionMetadata>> | null = null;
@@ -146,16 +151,19 @@ export class BrokerPool {
     metadataMaxAge,
     metadataRecovery,
     usingBootstrapControllers = false,
+    apiVersionCaps,
   }: BrokerPoolOptions) {
     this.rootLogger = logger;
     this.connectionPoolBuilder = connectionPoolBuilder;
     this.metadataMaxAge = metadataMaxAge ?? 0;
     this.metadataRecovery = metadataRecovery ?? 'rebootstrap';
     this.usingBootstrapControllers = usingBootstrapControllers;
+    this.apiVersionCaps = apiVersionCaps;
     this.logger = logger.namespace('BrokerPool');
     this.retrier = retrier(retry);
 
-    this.#createBroker = (options) => new Broker({ allowAutoTopicCreation, authenticationTimeout, ...options });
+    this.#createBroker = (options) =>
+      new Broker({ allowAutoTopicCreation, authenticationTimeout, apiVersionCaps, ...options });
   }
 
   /**
@@ -246,6 +254,7 @@ export class BrokerPool {
       try {
         await this.seedBroker!.connect();
         this.versions = this.seedBroker!.versions;
+        this.#advertisedVersions = this.seedBroker!.advertisedVersions;
         this.finalizedFeatures = this.seedBroker!.finalizedFeatures;
       } catch (e) {
         const error = e as Error & { retriable?: boolean };
@@ -280,6 +289,7 @@ export class BrokerPool {
     this.brokers = {};
     this.metadata = null;
     this.versions = null;
+    this.#advertisedVersions = null;
     this.finalizedFeatures = {};
   }
 
@@ -360,7 +370,7 @@ export class BrokerPool {
 
           nextBrokers[key] = this.#createBroker({
             logger: this.rootLogger,
-            versions: this.versions,
+            versions: this.#advertisedVersions ?? this.versions,
             finalizedFeatures: this.finalizedFeatures,
             connectionPool: await this.connectionPoolBuilder.build({ host, port, rack }),
             nodeId,
@@ -494,7 +504,7 @@ export class BrokerPool {
 
       const broker = this.#createBroker({
         logger: this.rootLogger,
-        versions: this.versions,
+        versions: this.#advertisedVersions ?? this.versions,
         finalizedFeatures: this.finalizedFeatures,
         connectionPool: await this.connectionPoolBuilder.build(endpoint),
         nodeId: endpoint.nodeId,

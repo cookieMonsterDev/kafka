@@ -36,6 +36,7 @@ import type { AuthenticationProviderArgs, SaslAuthenticationProvider } from '../
 import type { ClientDnsLookup } from '../network/dns-lookup';
 import type { SocketFactory } from '../network/socket-factory';
 import type { CompressionType } from '../protocol/compression/index';
+import type { ApiVersionCaps, KafkaApiName } from '../protocol/requests/api-version-caps';
 import type { ShareAcquireMode } from '../protocol/requests/share-fetch/index';
 import type { GssTokenChallenge, GssTokenProvider, GssTokenStep } from '../protocol/sasl/gssapi';
 import type { RecordHeaders } from '../protocol/records/record';
@@ -211,6 +212,15 @@ export interface KafkaConfig {
    * [enable.metrics.push](https://kafka.apache.org/44/configuration/producer-configs/#enable.metrics.push)
    */
   enableMetricsPush?: boolean;
+  /**
+   * Per-Kafka API maximum version caps, keyed by API name (such as `'Fetch'`, `'Produce'`,
+   * `'FindCoordinator'`) or numeric api key (such as `0`, `1`, `10`). Each negotiated API version
+   * is bounded by `min(clientMax, brokerMax, cap)` for working around brokers that advertise
+   * versions they do not implement correctly. Validated once at construction; throws
+   * `KafkaNonRetriableError` for unknown/unimplemented APIs, non-integer or negative values,
+   * duplicate keys for the same API, or caps below the lowest version this client supports.
+   */
+  apiVersions?: ApiVersionCaps;
   /**
    * Whether `new Kafka()` reads a `kafka.config.*` file. Omitted (the default): discover only
    * when {@link KafkaConfig.brokers} is absent, so a call that already passes `brokers` never
@@ -507,6 +517,7 @@ export interface AdminConfig {
 
 export type {
   Admin,
+  ApiVersionCaps,
   Assigner,
   AuthenticationProviderArgs,
   AutoOffsetReset,
@@ -526,6 +537,7 @@ export type {
   GssTokenChallenge,
   GssTokenProvider,
   GssTokenStep,
+  KafkaApiName,
   KafkaMessage,
   LogCreator,
   LogEntry,

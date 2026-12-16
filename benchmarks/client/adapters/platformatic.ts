@@ -46,7 +46,8 @@ function producerConfig(wire: WireSettings): Partial<BenchProducerOptions> {
   };
 }
 
-// send() reads acks only from its own options (default: leader only), never from the constructor.
+// acks goes on each send() call, the call shape of Platformatic's own benchmarks; send() falls back to the
+// constructor's acks (default: leader only) only when the call sets none.
 function sendSettings(wire: WireSettings): BenchSendSettings {
   return { acks: wire.acks, compression: wire.compression };
 }

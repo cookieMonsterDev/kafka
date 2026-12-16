@@ -14,14 +14,15 @@
 //
 // Usage:
 //   node scripts/generate-benchmark-docs.mjs --competitors <session dir> --core <session dir>
-//        [--core-fallback <session dir>] [--crc <session dir>]
+//        [--core-fallback <session dir>] [--competitors-fallback <session dir>] [--crc <session dir>]
 //   node scripts/generate-benchmark-docs.mjs --crc <session dir>   # replace only the CRC32C A/B results
 //   node scripts/generate-benchmark-docs.mjs            # re-render from the committed JSON
 //   node scripts/generate-benchmark-docs.mjs --check    # fail if any output is out of date
 //
 // Competitor cells come from `--competitors`. kafka-core cells come from `--core`, and cells that session
 // did not measure come from `--core-fallback` (default: the `--competitors` session, which also measures
-// kafka-core). Pass the same directory to both for a same-session run. All sessions of one dataset must
+// kafka-core). Pass the same directory to both for a same-session run. A competitor the `--competitors`
+// session did not run comes, with all its cells, from `--competitors-fallback`. All sessions of one dataset must
 // use the same payload and record counts. `--crc` takes a session run with `--crc-ab`; its paired kafka-core
 // results fill the CRC32C verification section and are stored next to the dataset. Output is deterministic: no timestamps beyond the sessions'
 // own, fixed ordering and fixed decimals.
@@ -65,11 +66,11 @@ const COMPATIBILITY_PAGE_URL = '../compatibility/';
  * competitor version, so a bump cannot leave this sentence unchecked: re-check it, then update both.
  */
 const CLIENT_COVERAGE_CHECKED_VERSIONS = {
-  '@platformatic/kafka': '2.20.0',
+  '@platformatic/kafka': '2.22.0',
   kafkajs: '2.2.4',
   '@confluentinc/kafka-javascript': '1.11.0',
 };
-const CLIENT_COVERAGE = `kafka-core implements KIP-848 consumer groups, KIP-932 share groups and transactions (see [Compatibility](${COMPATIBILITY_PAGE_URL})), Platformatic and Confluent's client implement KIP-848 and transactions but not share groups, KafkaJS implements transactions but neither KIP-848 nor share groups, and Confluent's client bundles librdkafka as a native addon`;
+const CLIENT_COVERAGE = `kafka-core (see [Compatibility](${COMPATIBILITY_PAGE_URL})) and Platformatic implement KIP-848 consumer groups, KIP-932 share groups and transactions, Confluent's client implements KIP-848 and transactions but not share groups, KafkaJS implements transactions but neither KIP-848 nor share groups, and Confluent's client bundles librdkafka as a native addon`;
 const NEW_ISSUE_URL = 'https://github.com/cookieMonsterDev/kafka/issues/new/choose';
 const SCHEMA_VERSION = 4;
 
@@ -373,8 +374,28 @@ function describeFailure(failure) {
   return `repetition ${repetition}: ${failure.reason}`;
 }
 
+/**
+ * The session a competitor's cells come from: the `--competitors` session when it ran the client, otherwise
+ * `--competitors-fallback`. A client is never split across the two, so its cells, gaps, support and version
+ * all come from one session.
+ */
+function competitorSource(client, sources) {
+  return sources.competitorsFallback === sources.competitors ||
+    sources.competitors.summary.manifest.clients.includes(client)
+    ? ['competitors', sources.competitors]
+    : ['competitors-fallback', sources.competitorsFallback];
+}
+
+/** The competitors whose cells come from `--competitors-fallback`, in page order. */
+function fallbackCompetitors(sources) {
+  if (sources.competitorsFallback === sources.competitors) return [];
+  return CLIENTS.map((client) => client.id).filter(
+    (id) => id !== CORE_CLIENT_ID && competitorSource(id, sources)[0] === 'competitors-fallback',
+  );
+}
+
 function sessionCandidates(client, sources) {
-  if (client !== CORE_CLIENT_ID) return [['competitors', sources.competitors]];
+  if (client !== CORE_CLIENT_ID) return [competitorSource(client, sources)];
   return [
     ['core', sources.core],
     ['core-fallback', sources.coreFallback],
@@ -383,15 +404,11 @@ function sessionCandidates(client, sources) {
 
 /** One chart cell with its provenance, or an explicit unsupported / failed / not-measured marker. */
 function buildCell({ chart, runtime, client, sources }) {
-  const competitorSession = sources.competitors;
-  if (client !== CORE_CLIENT_ID && isUnsupported(competitorSession, runtime, client)) {
-    return {
-      runtime,
-      client,
-      status: 'unsupported',
-      source: 'competitors',
-      sessionId: competitorSession.summary.sessionId,
-    };
+  if (client !== CORE_CLIENT_ID) {
+    const [source, competitorSession] = competitorSource(client, sources);
+    if (isUnsupported(competitorSession, runtime, client)) {
+      return { runtime, client, status: 'unsupported', source, sessionId: competitorSession.summary.sessionId };
+    }
   }
   for (const [source, session] of sessionCandidates(client, sources)) {
     const cell = findCell(session, chart, runtime, client);
@@ -457,7 +474,7 @@ function comparisonSettings(chart, sources) {
 function declaredGaps(chart, sources) {
   const gapsByClient = {};
   for (const client of CLIENTS) {
-    const session = client.id === CORE_CLIENT_ID ? sources.core : sources.competitors;
+    const session = client.id === CORE_CLIENT_ID ? sources.core : competitorSource(client.id, sources)[1];
     const gaps = new Set(
       session.summary.cells
         .filter(
@@ -527,6 +544,8 @@ function countsOf(spec) {
  */
 function buildWorkload(sources) {
   const competitorIds = CLIENTS.map((client) => client.id).filter((id) => id !== CORE_CLIENT_ID);
+  const fallbackIds = fallbackCompetitors(sources);
+  const mainIds = competitorIds.filter((id) => !fallbackIds.includes(id));
   return scenarioIds
     .filter((scenario) => sources.competitors.summary.manifest.scenarios.includes(scenario))
     .map((scenario) => {
@@ -548,7 +567,8 @@ function buildWorkload(sources) {
       const elapsed =
         kind === 'produce' || kind === 'consume'
           ? [
-              ...medianElapsedSeconds(sources.competitors, scenario, competitorIds),
+              ...medianElapsedSeconds(sources.competitors, scenario, mainIds),
+              ...medianElapsedSeconds(sources.competitorsFallback, scenario, fallbackIds),
               ...medianElapsedSeconds(sources.core, scenario, [CORE_CLIENT_ID]),
             ]
           : [];
@@ -594,6 +614,14 @@ function buildDataset(sources) {
       competitors: describeSession(sources.competitors),
       core: describeSession(sources.core),
       coreFallback: describeSession(sources.coreFallback),
+      ...(fallbackCompetitors(sources).length === 0
+        ? {}
+        : {
+            competitorsFallback: {
+              ...describeSession(sources.competitorsFallback),
+              competitors: fallbackCompetitors(sources),
+            },
+          }),
     },
     environment: {
       cpuModel: environment.host.cpuModel,
@@ -1184,22 +1212,36 @@ function wireSettingsText(datasets) {
   ];
 }
 
+/** "KafkaJS and Confluent", for the competitors taken from `--competitors-fallback`. */
+function fallbackCompetitorsText({ competitorsFallback }) {
+  return listText(competitorsFallback.competitors.map(clientLabel));
+}
+
 function sessionCellText(dataset) {
-  const { competitors, core } = dataset.sessions;
-  const text = `\`${competitors.sessionId}\`, ${competitors.tier} tier, count scale ${competitors.countScale}`;
-  if (core.sessionId === competitors.sessionId) return text;
-  return `${text}; kafka-core from \`${core.sessionId}\``;
+  const { competitors, core, competitorsFallback } = dataset.sessions;
+  let text = `\`${competitors.sessionId}\`, ${competitors.tier} tier, count scale ${competitors.countScale}`;
+  if (core.sessionId !== competitors.sessionId) text = `${text}; kafka-core from \`${core.sessionId}\``;
+  if (competitorsFallback === undefined) return text;
+  return `${text}; ${fallbackCompetitorsText(dataset.sessions)} from \`${competitorsFallback.sessionId}\``;
 }
 
 /**
  * One environment value of the competitors session, followed by the kafka-core session's value when kafka-core
- * comes from another session and the two differ.
+ * comes from another session and the two differ, and likewise for the competitors from `--competitors-fallback`.
  */
-function perSessionText({ competitors, core }, describe) {
+function perSessionText(sessions, describe) {
+  const { competitors, core, competitorsFallback } = sessions;
   const text = describe(competitors);
-  if (core.sessionId === competitors.sessionId) return text;
-  const coreText = describe(core);
-  return coreText === text ? text : `${text}; kafka-core: ${coreText}`;
+  const parts = [text];
+  if (core.sessionId !== competitors.sessionId) {
+    const coreText = describe(core);
+    if (coreText !== text) parts.push(`kafka-core: ${coreText}`);
+  }
+  if (competitorsFallback !== undefined) {
+    const fallbackText = describe(competitorsFallback);
+    if (fallbackText !== text) parts.push(`${fallbackCompetitorsText(sessions)}: ${fallbackText}`);
+  }
+  return parts.join('; ');
 }
 
 function environmentText(datasets) {
@@ -1221,7 +1263,12 @@ function environmentText(datasets) {
       ({ sessions }) =>
         listText(
           CLIENTS.map((client) => {
-            const session = client.id === CORE_CLIENT_ID ? sessions.core : sessions.competitors;
+            const session =
+              client.id === CORE_CLIENT_ID
+                ? sessions.core
+                : sessions.competitorsFallback?.competitors.includes(client.id)
+                  ? sessions.competitorsFallback
+                  : sessions.competitors;
             const build = client.id === CORE_CLIENT_ID ? ` (\`${session.coreSha.slice(0, 12)}\`)` : '';
             return `${client.label} ${session.clientVersions[client.id]}${build}`;
           }),
@@ -1488,6 +1535,7 @@ function parseOptions() {
       competitors: { type: 'string' },
       core: { type: 'string' },
       'core-fallback': { type: 'string' },
+      'competitors-fallback': { type: 'string' },
       crc: { type: 'string' },
       check: { type: 'boolean', default: false },
     },
@@ -1527,6 +1575,7 @@ function expectedOutputs(options) {
       competitors: load(options.competitors),
       core: load(options.core),
       coreFallback: load(options['core-fallback'] ?? options.competitors),
+      competitorsFallback: load(options['competitors-fallback'] ?? options.competitors),
     });
     if (dataset.payload !== DOCS_PAYLOAD.id) {
       throw new Error(`The docs page requires a ${DOCS_PAYLOAD.label} session (payload ${DOCS_PAYLOAD.id}).`);

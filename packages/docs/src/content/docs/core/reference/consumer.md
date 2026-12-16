@@ -12,7 +12,9 @@ interface Consumer {
   subscribe(subscription: ConsumerSubscribeTopics | ConsumerSubscribeTopic): Promise<void>;
   assign(topicPartitions: readonly { topic: string; partition: number }[]): Promise<void>;
   run(config?: ConsumerRunConfig): Promise<void>;
-  stream(config?: Omit<ConsumerRunConfig, 'eachBatch' | 'eachMessage'>): AsyncIterableIterator<Batch>;
+  stream(
+    config?: Omit<ConsumerRunConfig, 'eachBatch' | 'eachMessage' | 'keyConcurrency'>,
+  ): AsyncIterableIterator<Batch>;
   stop(): Promise<void>;
   pause(topics: readonly { topic: string; partitions?: number[] }[]): void;
   resume(topics: readonly { topic: string; partitions?: number[] }[]): void;
@@ -75,6 +77,7 @@ consumer - calling one after the other throws, and so does `run`/`stream` if nei
 | `autoCommitInterval`             |         | ms. When both interval and threshold are unset, commit once after each fetched batch |
 | `autoCommitThreshold`            |         | messages. Checked after each `maxRecords` slice and each fetched batch               |
 | `partitionsConsumedConcurrently` | `1`     | Parallel partitions                                                                  |
+| `keyConcurrency`                 | `1`     | Max in-flight `eachMessage` handlers per partition, ordered per key (and `null` key) |
 | `signal`                         |         | Abort to stop                                                                        |
 | `onPartitionsRevoked`            |         | Partitions given up this rebalance, before fetching the new assignment               |
 | `onPartitionsAssigned`           |         | Partitions newly gained this rebalance                                               |

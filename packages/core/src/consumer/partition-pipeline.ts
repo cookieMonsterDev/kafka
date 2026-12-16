@@ -24,6 +24,8 @@ export class PartitionState {
   pendingSeek: bigint | null = null;
   /** Whether a worker is handling one of the partition's batches. */
   isProcessing = false;
+  /** Whether this partition is being revoked; concurrent handlers stop dispatching and drain. */
+  isRevoking = false;
   /** The position as last read from the offset tracker; `null` once something may have moved it. */
   position: bigint | null = null;
   /** Batches returned by a fetch that have not left the fetch pipeline yet. */
@@ -68,6 +70,7 @@ interface FetchPlan {
 export class PartitionPipeline {
   readonly #subscriptionState = new SubscriptionState();
   readonly #states = new Map<string, Map<number, PartitionState>>();
+  readonly #activeDrains = new Map<PartitionState, () => Promise<void>>();
   readonly #readPosition: ReadPosition;
   readonly #fetchableWaiters = new Set<() => void>();
   #wakeCount = 0;
@@ -98,6 +101,7 @@ export class PartitionPipeline {
     for (const [topic, states] of this.#states) {
       const assignedPartitions = assignedPartitionsByTopic.get(topic);
       for (const state of states.values()) {
+        state.isRevoking = false;
         if (state.isAssigned && assignedPartitions?.has(state.partition) === true) continue;
 
         // A batch still holding the state sees it unassigned, even once the state is dropped.
@@ -283,6 +287,51 @@ export class PartitionPipeline {
 
   endProcessing(batch: Batch): void {
     if (batch.partitionState) batch.partitionState.isProcessing = false;
+  }
+
+  /**
+   * Registers a drain callback for a partition currently processing messages concurrently so
+   * revocation can stop new dispatches and wait for in-flight messages to settle.
+   */
+  registerActiveDrain(state: PartitionState, waitUntilDrained: () => Promise<void>): () => void {
+    this.#activeDrains.set(state, waitUntilDrained);
+    return () => {
+      if (this.#activeDrains.get(state) === waitUntilDrained) {
+        this.#activeDrains.delete(state);
+      }
+    };
+  }
+
+  /**
+   * Marks revoked partitions that have an active drain as revoking and waits for them to settle.
+   * Partitions without a registered drain (e.g. when `keyConcurrency` is unset) are left untouched.
+   * Returns `true` when at least one revoked partition had an active drain to wait on.
+   */
+  async drainRevoking(revoked: readonly TopicPartitions[]): Promise<boolean> {
+    const drains: Promise<void>[] = [];
+    for (const { topic, partitions } of revoked) {
+      for (const partition of partitions) {
+        const state = this.state(topic, partition);
+        if (state === undefined) continue;
+        const waitUntilDrained = this.#activeDrains.get(state);
+        if (!waitUntilDrained) continue;
+        state.isRevoking = true;
+        drains.push(waitUntilDrained());
+      }
+    }
+    if (drains.length === 0) return false;
+    await Promise.all(drains);
+    return true;
+  }
+
+  /** Clears `isRevoking` on `revoked` partitions if assignment installation did not complete. */
+  clearRevoking(revoked: readonly TopicPartitions[]): void {
+    for (const { topic, partitions } of revoked) {
+      for (const partition of partitions) {
+        const state = this.state(topic, partition);
+        if (state) state.isRevoking = false;
+      }
+    }
   }
 
   /** Waits up to `timeoutMs`, returning early once a partition may be fetchable again. */

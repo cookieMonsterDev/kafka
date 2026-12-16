@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { isRebalancing, isRejectedMember } from '../cluster/error-classifier';
 import { INT_32_MAX_VALUE } from '../constants';
-import { isKafkaError } from '../errors';
+import { isKafkaError, KafkaNonRetriableError } from '../errors';
 import type { InstrumentationEventEmitter } from '../instrumentation/emitter';
 import type { Logger } from '../loggers/index';
 import { retrier, type RetryOptions } from '../retry/index';
@@ -18,6 +18,7 @@ import {
   START_BATCH_PROCESS,
   type BatchProcessPayload,
 } from './instrumentation-events';
+import { processBatchWithKeyConcurrency } from './key-concurrency-processor';
 import type { ConsumerHooks, ConsumerRunConfig, EachBatchHandler, Offsets } from './types';
 import { DEFAULT_PREFETCH_MAX_BATCHES, DEFAULT_PREFETCH_MAX_BYTES, estimatePrefetchBytes } from './worker-queue';
 
@@ -51,6 +52,7 @@ export interface RunnerOptions {
   instrumentationEmitter: InstrumentationEventEmitter;
   eachBatchAutoResolve?: boolean;
   concurrency: number;
+  keyConcurrency?: number;
   prefetchMaxBatches?: number;
   prefetchMaxBytes?: number;
   eachBatch?: EachBatchHandler | null;
@@ -114,6 +116,8 @@ export class Runner extends EventEmitter {
    * {@link DEFAULT_MAX_RECORDS_EACH_MESSAGE}; `eachBatch` stays unlimited.
    */
   maxRecords: number | null;
+  /** Max in-flight messages per partition for `eachMessage`, ordered per key. `1` keeps the sequential path. */
+  readonly keyConcurrency: number;
   fetchManager: FetchManager<Batch>;
   running = false;
   shuttingDown = false;
@@ -130,6 +134,7 @@ export class Runner extends EventEmitter {
     instrumentationEmitter,
     eachBatchAutoResolve = true,
     concurrency,
+    keyConcurrency = 1,
     prefetchMaxBatches = DEFAULT_PREFETCH_MAX_BATCHES,
     prefetchMaxBytes = DEFAULT_PREFETCH_MAX_BYTES,
     eachBatch,
@@ -142,6 +147,9 @@ export class Runner extends EventEmitter {
     maxRecords,
   }: RunnerOptions) {
     super();
+    if (!Number.isInteger(keyConcurrency) || keyConcurrency < 1) {
+      throw new KafkaNonRetriableError('Consumer keyConcurrency must be a positive integer.');
+    }
     this.logger = logger.namespace('Runner');
     this.consumerGroup = consumerGroup;
     this.instrumentationEmitter = instrumentationEmitter;
@@ -154,6 +162,7 @@ export class Runner extends EventEmitter {
     this.hasAutoCommitCadence = hasAutoCommitCadence;
     this.hooks = hooks;
     this.maxRecords = maxRecords ?? null;
+    this.keyConcurrency = keyConcurrency;
     this.fetchManager = createFetchManager<Batch>({
       logger: this.logger,
       getNodeIds: () => this.consumerGroup.getNodeIds(),
@@ -401,6 +410,33 @@ export class Runner extends EventEmitter {
     // untouched). With `autoCommitInterval` or `autoCommitThreshold` set, a commit can happen
     // between slices; otherwise `handleBatch` commits once after the whole batch.
     const maxRecords = this.maxRecords ?? DEFAULT_MAX_RECORDS_EACH_MESSAGE;
+
+    if (this.keyConcurrency > 1) {
+      const windowSize = Math.max(maxRecords, this.keyConcurrency);
+      await processBatchWithKeyConcurrency({
+        batch,
+        keyConcurrency: this.keyConcurrency,
+        maxRecords,
+        windowSize,
+        eachMessage,
+        hooks: this.hooks,
+        logger: this.logger,
+        isRunning: () => this.running && !this.shuttingDown,
+        resolveOffset,
+        pause,
+        heartbeat,
+        heartbeatIfDue: () => this.heartbeatIfDue(),
+        isHeartbeatDue: () => this.#heartbeatDue,
+        commitBetweenSlices: () => this.autoCommitOffsetsBetweenSlices(),
+        autoCommitOnError: () => this.autoCommitOffsets(),
+        registerActiveDrain: partitionState
+          ? (waitUntilDrained) =>
+              this.consumerGroup.partitionPipeline.registerActiveDrain(partitionState, waitUntilDrained)
+          : undefined,
+      });
+      return;
+    }
+
     let recordsInCurrentSlice = 0;
     let handledMessages = 0;
     let recordsUntilHeartbeatCheck = HEARTBEAT_CLOCK_CHECK_RECORDS;
@@ -639,9 +675,17 @@ export class Runner extends EventEmitter {
 
     this.#emitEndBatchProcess(batch, batchSize, payload, startBatchProcess);
 
-    // With neither autoCommitInterval nor autoCommitThreshold set, this is the batch's only commit.
-    await this.autoCommitOffsetsIfNecessary();
-    await this.heartbeatIfDue();
+    // With `keyConcurrency > 1`, when the partition is revoking or was unassigned during
+    // processing, `changeAssignment` owns the revoked partition's commit and reconciliation
+    // (or the partition was lost and must not be committed).
+    if (
+      this.keyConcurrency <= 1 ||
+      (batch.partitionState?.isRevoking !== true && batch.partitionState?.isAssigned !== false)
+    ) {
+      // With neither autoCommitInterval nor autoCommitThreshold set, this is the batch's only commit.
+      await this.autoCommitOffsetsIfNecessary();
+      await this.heartbeatIfDue();
+    }
   }
 
   #emitEndBatchProcess(

@@ -111,7 +111,11 @@ better fit than a high default when only some traffic is worth the extra CPU.
 `eachBatch` plus `partitionsConsumedConcurrently` is the heavy-load consume API.
 `eachMessage` is the usual per-record path; under load it pays more per-record
 await cost. A synchronous `eachMessage` handler avoids that cost for messages it
-does not need to wait on. The run default for `partitionsConsumedConcurrently` remains `1`
+does not need to wait on. For I/O-bound `eachMessage` handlers on topics with
+few partitions, set `keyConcurrency` on `run()` to process distinct keys within
+each partition concurrently while keeping per-key order and at-least-once
+contiguous offset commits (see [keyConcurrency](../consumer-processing/#keyconcurrency)).
+The run default for `partitionsConsumedConcurrently` remains `1`
 (ordering). The preset raises it to `4`.
 
 ### Fetch sessions

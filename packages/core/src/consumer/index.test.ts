@@ -630,4 +630,41 @@ describe('consumer', () => {
       expect(() => consumer.currentLag({ topic: 't', partition: Number.NaN })).toThrow('Invalid partition');
     });
   });
+
+  describe('keyConcurrency', () => {
+    it('rejects non-positive or non-integer keyConcurrency in run()', async () => {
+      for (const keyConcurrency of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const consumer = createConsumer({ cluster: fakeCluster(), groupId: 'g', logger: silentLogger });
+        await consumer.subscribe({ topic: 't' });
+        await expect(consumer.run({ keyConcurrency, eachMessage: async () => undefined })).rejects.toThrow(
+          KafkaNonRetriableError,
+        );
+      }
+    });
+
+    it('warns and ignores keyConcurrency > 1 when eachMessage is not provided', async () => {
+      const warnings: string[] = [];
+      const logger = createLogger({
+        level: LOG_LEVELS.WARN,
+        logCreator:
+          () =>
+          ({ log }) => {
+            warnings.push(log.message);
+          },
+      });
+      // Throw from connect() so run() exits right after validating options without starting a fetch loop.
+      const cluster = {
+        ...fakeCluster(),
+        connect: vi.fn(async () => {
+          throw new KafkaNonRetriableError('stop-before-connect');
+        }),
+      } as unknown as Cluster;
+      const consumer = createConsumer({ cluster, groupId: 'g', logger });
+      await consumer.subscribe({ topic: 't' });
+      await consumer.run({ keyConcurrency: 4, eachBatch: async () => undefined });
+      await consumer.stop();
+
+      expect(warnings.some((message) => message.includes('keyConcurrency only applies to eachMessage'))).toBe(true);
+    });
+  });
 });

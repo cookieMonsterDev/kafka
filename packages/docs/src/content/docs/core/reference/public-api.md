@@ -38,7 +38,7 @@ Snappy uses xerial snappy-java framing; LZ4 uses the LZ4 Frame format (LZ4F).
 
 ## Types
 
-Exported from the barrel: `KafkaConfig`, `ProducerConfig`, `ConsumerConfig`,
+Exported from the barrel: `KafkaConfig`, `ApiVersionCaps`, `KafkaApiName`, `ProducerConfig`, `ConsumerConfig`,
 `ShareConsumerConfig`, `AdminConfig`, `Producer`, `Consumer`, `ShareConsumer`,
 `Admin`, `Transaction`, `Message`,
 `KafkaMessage`, `ProducerRecord`, `EachMessagePayload`, `EachBatchPayload`,

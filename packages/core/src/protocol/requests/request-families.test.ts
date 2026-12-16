@@ -12,4 +12,15 @@ describe('protocol/requests/request-families', () => {
         .sort((a, b) => a - b),
     );
   });
+
+  it('matches KAFKA_APIS minImplementedVersion with every implemented family', async () => {
+    const apis = await loadImplementedApis();
+    const byKey = new Map(Object.values(KAFKA_APIS).map((api) => [api.apiKey, api]));
+
+    for (const family of apis) {
+      const api = byKey.get(family.apiKey);
+      expect(api).toBeDefined();
+      expect(Math.min(...family.versions)).toBe(api?.minImplementedVersion);
+    }
+  });
 });

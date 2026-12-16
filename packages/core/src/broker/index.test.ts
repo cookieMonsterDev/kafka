@@ -9,6 +9,7 @@ import {
 import { createLogger, LOG_LEVELS } from '../loggers/index';
 import type { ConnectionPool } from '../network/connection-pool';
 import { Decoder } from '../protocol/decoder';
+import { OFFSET_SPECS } from '../protocol/enums/offset-specs';
 import { API_KEYS } from '../protocol/requests/api-keys';
 import type { RequestDefinition } from '../protocol/schema';
 import { Broker } from './index';
@@ -756,6 +757,187 @@ describe('broker/Broker', () => {
       await broker.send(ListGroups, {}, { requestTimeout: 2_000 });
 
       expect(pool.send).toHaveBeenLastCalledWith(expect.objectContaining({ requestTimeoutOverride: 2_000 }));
+    });
+
+    describe('apiVersionCaps', () => {
+      it('caps negotiated request versions on send and keeps Fetch below v13 even with topic ids', async () => {
+        const pool = createFakeConnectionPool();
+        const topicId = Buffer.from('0123456789abcdef');
+        const broker = new Broker({
+          connectionPool: asConnectionPool(pool),
+          logger: silentLogger,
+          versions: {
+            [API_KEYS.Produce]: { minVersion: 0, maxVersion: 13 },
+            [API_KEYS.Fetch]: { minVersion: 4, maxVersion: 18 },
+            [API_KEYS.ListGroups]: { minVersion: 0, maxVersion: 5 },
+          },
+          apiVersionCaps: {
+            [API_KEYS.Produce]: 9,
+            [API_KEYS.Fetch]: 12,
+            [API_KEYS.ListGroups]: 3,
+          },
+        });
+        await broker.connect();
+
+        pool.send.mockResolvedValueOnce({ topics: [], throttleTime: 0 });
+        await broker.send(Produce, {
+          acks: 1,
+          timeout: 1000,
+          topicData: [{ topic: 't', topicId, partitions: [{ partition: 0, messages: [{ value: 'v' }] }] }],
+        });
+
+        pool.send.mockResolvedValueOnce({
+          throttleTime: 0,
+          clientSideThrottleTime: 0,
+          errorCode: 0,
+          sessionId: 0,
+          responses: [],
+        });
+        await broker.send(Fetch, {
+          replicaId: -1,
+          maxWaitTime: 100,
+          minBytes: 1,
+          maxBytes: 1024,
+          topics: [{ topic: 't', topicId, partitions: [{ partition: 0, fetchOffset: 0n, maxBytes: 1024 }] }],
+        });
+
+        pool.send.mockResolvedValueOnce({ throttleTime: 0, groups: [] });
+        await broker.send(ListGroups, {});
+
+        expect(pool.send.mock.calls.map((call) => call[0]?.request.apiVersion)).toEqual([9, 12, 3]);
+      });
+
+      it('caps ApiVersions itself during negotiation, misrouted connection checks, and describeFeatures', async () => {
+        const pool = createFakeConnectionPool();
+        pool.send.mockResolvedValueOnce({
+          errorCode: 0,
+          throttleTime: 0,
+          apiVersions: [{ apiKey: API_KEYS.ApiVersions, minVersion: 0, maxVersion: 5 }],
+        });
+
+        const broker = new Broker({
+          connectionPool: asConnectionPool(pool),
+          logger: silentLogger,
+          apiVersionCaps: { [API_KEYS.ApiVersions]: 2 },
+        });
+        await broker.connect();
+
+        expect(pool.send).toHaveBeenCalledOnce();
+        expect(pool.send.mock.calls[0]?.[0]?.request.apiVersion).toBe(2);
+        expect(broker.versions?.[API_KEYS.ApiVersions]).toEqual({ minVersion: 0, maxVersion: 2 });
+        expect(broker.advertisedVersions?.[API_KEYS.ApiVersions]).toEqual({ minVersion: 0, maxVersion: 5 });
+        await expect(broker.describeFeatures()).rejects.toThrow(
+          'DescribeFeatures requires ApiVersions v3 or newer (capped at 2)',
+        );
+
+        // With ApiVersions capped at 4, a known broker skips the KIP-1242 v5 re-check on connect.
+        const knownPool = createFakeConnectionPool();
+        const knownBroker = new Broker({
+          connectionPool: asConnectionPool(knownPool),
+          logger: silentLogger,
+          nodeId: 2,
+          clusterId: 'cluster-a',
+          versions: { [API_KEYS.ApiVersions]: { minVersion: 0, maxVersion: 5 } },
+          apiVersionCaps: { [API_KEYS.ApiVersions]: 4 },
+        });
+        await knownBroker.connect();
+        expect(knownPool.send).not.toHaveBeenCalled();
+      });
+
+      it('reports the real broker range and cap when a cap is below broker minVersion', async () => {
+        const pool = createFakeConnectionPool();
+        const broker = new Broker({
+          connectionPool: asConnectionPool(pool),
+          logger: silentLogger,
+          versions: { [API_KEYS.Produce]: { minVersion: 3, maxVersion: 12 } },
+          apiVersionCaps: { [API_KEYS.Produce]: 2 },
+        });
+        await broker.connect();
+
+        expect(broker.versions?.[API_KEYS.Produce]).toBeUndefined();
+        await expect(broker.send(Produce, { acks: 1, timeout: 1000, topicData: [] })).rejects.toMatchObject({
+          name: 'KafkaServerDoesNotSupportApiKey',
+          brokerMinVersion: 3,
+          brokerMaxVersion: 12,
+          maxVersionCap: 2,
+        });
+        expect(pool.send).not.toHaveBeenCalled();
+      });
+
+      it('returns raw broker-advertised versions from apiVersions() while capping broker.versions', async () => {
+        const pool = createFakeConnectionPool();
+        pool.send.mockResolvedValueOnce({
+          errorCode: 0,
+          throttleTime: 0,
+          apiVersions: [{ apiKey: API_KEYS.Produce, minVersion: 0, maxVersion: 13 }],
+        });
+        const broker = new Broker({
+          connectionPool: asConnectionPool(pool),
+          logger: silentLogger,
+          apiVersionCaps: { [API_KEYS.Produce]: 9 },
+        });
+
+        await expect(broker.apiVersions()).resolves.toEqual({
+          [API_KEYS.Produce]: { minVersion: 0, maxVersion: 13 },
+        });
+      });
+
+      it('disables SaslAuthenticate framing when SaslHandshake is capped at v0', async () => {
+        const pool = createFakeConnectionPool();
+        pool.send.mockResolvedValueOnce({
+          errorCode: 0,
+          throttleTime: 0,
+          apiVersions: [
+            { apiKey: API_KEYS.SaslHandshake, minVersion: 0, maxVersion: 1 },
+            { apiKey: API_KEYS.SaslAuthenticate, minVersion: 0, maxVersion: 2 },
+          ],
+        });
+        const broker = new Broker({
+          connectionPool: asConnectionPool(pool),
+          logger: silentLogger,
+          apiVersionCaps: { [API_KEYS.SaslHandshake]: 0 },
+        });
+
+        await broker.connect();
+
+        expect(pool.setSupportAuthenticationProtocol).toHaveBeenCalledWith(false);
+      });
+
+      it('keeps preferVersion hooks within the capped version for Produce and ListOffsets', async () => {
+        const pool = createFakeConnectionPool();
+        const topicId = Buffer.from('0123456789abcdef');
+        const broker = new Broker({
+          connectionPool: asConnectionPool(pool),
+          logger: silentLogger,
+          versions: {
+            [API_KEYS.Produce]: { minVersion: 0, maxVersion: 13 },
+            [API_KEYS.ListOffsets]: { minVersion: 0, maxVersion: 11 },
+          },
+          apiVersionCaps: {
+            [API_KEYS.Produce]: 12,
+            [API_KEYS.ListOffsets]: 6,
+          },
+        });
+        await broker.connect();
+
+        // Produce capped at 12 still downgrades to v11 for a transaction outside transaction v2.
+        pool.send.mockResolvedValueOnce({ topics: [], throttleTime: 0 });
+        await broker.send(Produce, {
+          acks: -1,
+          timeout: 1000,
+          transactionalId: 'txn-1',
+          isTransactionV2Enabled: false,
+          topicData: [{ topic: 't', topicId, partitions: [{ partition: 0, messages: [{ value: 'v' }] }] }],
+        });
+        expect(pool.send.mock.calls[0]?.[0]?.request.apiVersion).toBe(11);
+
+        // ListOffsets capped at 6 rejects an offset spec that needs v7+.
+        await expect(
+          broker.send(ListOffsets, {
+            topics: [{ topic: 't', partitions: [{ partition: 0, timestamp: OFFSET_SPECS.MAX_TIMESTAMP }] }],
+          }),
+        ).rejects.toThrow(KafkaServerDoesNotSupportApiKey);
+      });
     });
   });
 });

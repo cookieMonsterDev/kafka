@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Kafka } from './client';
-import { logLevel, Partitioners, type KafkaConfig } from './index';
+import { KafkaNonRetriableError, logLevel, Partitioners, type KafkaConfig } from './index';
 
 function createClient(overrides: Partial<KafkaConfig> = {}): Kafka {
   return new Kafka({
@@ -150,5 +153,38 @@ describe('Kafka', () => {
   it('accepts bootstrapControllers on admin()', () => {
     const admin = createClient().admin({ bootstrapControllers: ['localhost:9093'] });
     expect(typeof admin.describeMetadataQuorum).toBe('function');
+  });
+
+  it('accepts valid apiVersions caps by API name or api key', () => {
+    expect(() =>
+      createClient({ apiVersions: { Fetch: 12, Produce: 9, FindCoordinator: 3, 3: 9 } }).producer(),
+    ).not.toThrow();
+  });
+
+  it('validates apiVersions at construction time, including via Kafka.from() and Kafka.fromConfig()', async () => {
+    expect(() => createClient({ apiVersions: { OffsetFetch: 0 } })).toThrow(KafkaNonRetriableError);
+    expect(() => createClient({ apiVersions: { Produce: -1 } })).toThrow(KafkaNonRetriableError);
+    expect(() => createClient({ apiVersions: { Produce: 9, 0: 9 } })).toThrow(KafkaNonRetriableError);
+    expect(() => Kafka.from({ client: { brokers: ['localhost:9092'], apiVersions: { WriteTxnMarkers: 0 } } })).toThrow(
+      KafkaNonRetriableError,
+    );
+
+    const cwd = mkdtempSync(join(tmpdir(), 'kafka-client-api-versions-'));
+    try {
+      writeFileSync(
+        join(cwd, 'kafka.config.json'),
+        JSON.stringify({ client: { brokers: ['localhost:9092'], apiVersions: { Fetch: 12, Produce: 9 } } }),
+      );
+      const kafka = await Kafka.fromConfig({}, { cwd });
+      expect(kafka.configSource().keys.apiVersions).toBe('file');
+
+      writeFileSync(
+        join(cwd, 'kafka.config.json'),
+        JSON.stringify({ client: { brokers: ['localhost:9092'], apiVersions: { OffsetFetch: 0 } } }),
+      );
+      await expect(Kafka.fromConfig({}, { cwd })).rejects.toThrow(KafkaNonRetriableError);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });

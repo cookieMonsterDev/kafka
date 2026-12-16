@@ -9,7 +9,10 @@ section: reference
 Node.js that speaks the Kafka wire protocol directly — no JVM.
 
 The client negotiates protocol versions from `ApiVersions`. The support floor
-is **Kafka 0.10+**. See
+is **Kafka 0.10+**. To work around a broker that advertises an API version it
+implements incorrectly, cap individual Kafka APIs on
+[`KafkaConfig.apiVersions`](../configuration/#kafkaconfig) (for example
+`apiVersions: { Fetch: 12, Produce: 9 }`, by API name or numeric api key). See
 [Apache Kafka compatibility](https://kafka.apache.org/44/getting-started/compatibility/)
 and the [protocol guide](https://kafka.apache.org/44/design/protocol/).
 

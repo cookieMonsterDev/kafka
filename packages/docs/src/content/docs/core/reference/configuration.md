@@ -34,6 +34,7 @@ for the constructor-defaults table. Source:
 | `logCreator`                        | console          | Custom sink                                                                                                                                                                                                                                              |
 | `metrics`                           | off              | `true` uses the global `@opentelemetry/api` meter (optional peer); `{ meter }` supplies any compatible `Meter`. See [Observability](../../guides/observability/)                                                                                         |
 | `enableMetricsPush`                 | `true`           | KIP-714: subscribe and push client metrics to the broker when it advertises GetTelemetrySubscriptions (Kafka 3.5+). No-ops if the API is missing. [enable.metrics.push](https://kafka.apache.org/44/configuration/producer-configs/#enable.metrics.push) |
+| `apiVersions`                       | unset            | Per-Kafka API version caps (`{ Fetch: 12, Produce: 9 }`, by API name or api key) bounded to `min(clientMax, brokerMax, cap)`. Validated at construction; capping below a feature's floor disables or rejects that feature                                |
 
 Retry defaults (`packages/core/src/retry/defaults.ts`): `retries: 5`,
 `initialRetryTime: 300`, `maxRetryTime: 30000`, `multiplier: 2`, `factor: 0.2`.

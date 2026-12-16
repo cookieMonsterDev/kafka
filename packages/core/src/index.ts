@@ -109,6 +109,7 @@ export type { KafkaConfigErrorOptions, KafkaConfigErrorTag } from './errors';
 export type {
   Admin,
   AdminConfig,
+  ApiVersionCaps,
   Assigner,
   AuthenticationProviderArgs,
   AutoOffsetReset,
@@ -136,6 +137,7 @@ export type {
   GssTokenChallenge,
   GssTokenProvider,
   GssTokenStep,
+  KafkaApiName,
   KafkaConfig,
   KafkaMessage,
   LogCreator,

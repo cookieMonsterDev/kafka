@@ -62,7 +62,7 @@ Every `KafkaError` has `name`, `retriable`, optional `helpUrl`, and `cause`.
 | `KafkaConnectionError`            | Socket / broker unreachable                                              |
 | `KafkaRequestTimeoutError`        | In-flight request exceeded `requestTimeout`                              |
 | `KafkaSASLAuthenticationError`    | SASL handshake failed                                                    |
-| `KafkaServerDoesNotSupportApiKey` | Broker `ApiVersions` has no overlap for a used API                       |
+| `KafkaServerDoesNotSupportApiKey` | No overlap with `ApiVersions` or `apiVersions` cap (`maxVersionCap`)     |
 | `KafkaNumberOfRetriesExceeded`    | Retrier exhausted (`retryCount`, `retryTime`)                            |
 | `KafkaDeliveryTimeoutError`       | Producer `deliveryTimeoutMs` elapsed before a `send`/`sendBatch` settled |
 | `KafkaMessageTooLargeError`       | A record, or a call's records combined, exceeded `maxRequestSize`        |

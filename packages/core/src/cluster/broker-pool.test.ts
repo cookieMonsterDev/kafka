@@ -1346,4 +1346,60 @@ describe('cluster/BrokerPool', () => {
       expect(brokerPool.findTopicPartitionMetadataMap('orders').size).toBe(0);
     });
   });
+
+  describe('apiVersionCaps', () => {
+    it('propagates apiVersionCaps to discovered brokers while preserving raw advertised versions for errors', async () => {
+      const seedPool = fakeConnectionPool({ host: 'seed', port: 9092 });
+      const broker2Pool = fakeConnectionPool({ host: 'broker-2', port: 9093 });
+      seedPool.send = vi
+        .fn()
+        .mockResolvedValueOnce({
+          errorCode: 0,
+          throttleTime: 0,
+          apiVersions: [
+            { apiKey: API_KEYS.Metadata, minVersion: 0, maxVersion: 12 },
+            { apiKey: API_KEYS.Produce, minVersion: 3, maxVersion: 12 },
+            { apiKey: API_KEYS.Fetch, minVersion: 4, maxVersion: 18 },
+          ],
+        })
+        .mockResolvedValueOnce({
+          throttleTime: 0,
+          clientSideThrottleTime: 0,
+          brokers: [
+            { nodeId: 1, host: 'seed', port: 9092, rack: null },
+            { nodeId: 2, host: 'broker-2', port: 9093, rack: null },
+          ],
+          clusterId: 'cluster-a',
+          controllerId: 1,
+          topicMetadata: [],
+          clusterAuthorizedOperations: -2147483648,
+        });
+
+      const build = vi.fn(async (target?: { host?: string; port?: number }) =>
+        target?.host === 'broker-2' ? broker2Pool : seedPool,
+      );
+      const brokerPool = new BrokerPool({
+        connectionPoolBuilder: fakeBuilder(build),
+        logger: silentLogger,
+        apiVersionCaps: {
+          [API_KEYS.Produce]: 2,
+          [API_KEYS.Fetch]: 12,
+        },
+      });
+
+      await brokerPool.connect();
+      await brokerPool.refreshMetadata([]);
+
+      expect(brokerPool.versions?.[API_KEYS.Fetch]).toEqual({ minVersion: 4, maxVersion: 12 });
+      expect(brokerPool.versions?.[API_KEYS.Produce]).toBeUndefined();
+
+      const broker2 = await brokerPool.findBroker({ nodeId: '2' });
+      expect(broker2.versions?.[API_KEYS.Fetch]).toEqual({ minVersion: 4, maxVersion: 12 });
+      expect(broker2.advertisedVersions?.[API_KEYS.Produce]).toEqual({ minVersion: 3, maxVersion: 12 });
+      expect(broker2.apiVersionCaps).toEqual({
+        [API_KEYS.Produce]: 2,
+        [API_KEYS.Fetch]: 12,
+      });
+    });
+  });
 });

@@ -67,11 +67,12 @@ const ALL_KEYS_CONFIG = `export default {
     logCreator: () => () => {},
     metrics: true,
     enableMetricsPush: false,
+    apiVersions: { Fetch: 12, Produce: 9 },
   },
 };`;
 
 describe('resolveKafkaConfig', () => {
-  it('resolves all 21 KafkaConfig keys from a file when brokers is omitted', () => {
+  it('resolves all 22 KafkaConfig keys from a file when brokers is omitted', () => {
     const cwd = tempDir();
     const path = writeConfig(cwd, ALL_KEYS_CONFIG);
 
@@ -98,12 +99,13 @@ describe('resolveKafkaConfig', () => {
       logLevel: 1,
       metrics: true,
       enableMetricsPush: false,
+      apiVersions: { Fetch: 12, Produce: 9 },
     });
     expect(typeof result.config.socketFactory).toBe('function');
     expect(typeof result.config.logCreator).toBe('function');
   });
 
-  it('lets an explicit value win for one key while the file still supplies the other 20', () => {
+  it('lets an explicit value win for one key while the file still supplies the other 21', () => {
     const cwd = tempDir();
     writeConfig(cwd, ALL_KEYS_CONFIG);
 

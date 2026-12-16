@@ -22,6 +22,7 @@ import { createDefaultSocketFactory } from './network/socket-factory';
 import { createProducer, DEFAULT_MAX_IN_FLIGHT_REQUESTS, type Producer } from './producer/index';
 import { createShareConsumer, type ShareConsumer } from './share-consumer/index';
 import { ISOLATION_LEVEL, type IsolationLevel } from './protocol/enums/isolation-level';
+import { normalizeApiVersionCaps } from './protocol/requests/api-version-caps';
 import type { AdminConfig, ConsumerConfig, KafkaConfig, ProducerConfig, ShareConsumerConfig } from './types/index';
 import { once } from './utils/once';
 
@@ -104,7 +105,9 @@ export class Kafka {
       reconnectBackoffMs,
       reconnectBackoffMaxMs,
       enableMetricsPush,
+      apiVersions,
     } = resolved.config;
+    const apiVersionCaps = normalizeApiVersionCaps(apiVersions);
     this.#fileConfig = resolved.fileConfig;
     this.#configSource = buildKafkaConfigSource(explicit, resolved.fileConfig, resolved.path);
     this.#enforceRequestTimeout = enforceRequestTimeout;
@@ -158,6 +161,7 @@ export class Kafka {
         reconnectBackoffMs,
         reconnectBackoffMaxMs,
         enableMetricsPush,
+        apiVersionCaps,
       });
   }
 

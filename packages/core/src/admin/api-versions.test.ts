@@ -84,6 +84,39 @@ describe('admin/api-versions', () => {
     });
   });
 
+  it('keeps raw brokerVersions while reflecting apiVersionCaps in the negotiated version', async () => {
+    const broker = fakeBroker({
+      [API_KEYS.Produce]: { minVersion: 3, maxVersion: 13 },
+      [API_KEYS.Fetch]: { minVersion: 4, maxVersion: 18 },
+    });
+    const cluster = fakeRunCluster(
+      { node: broker },
+      {
+        brokerPool: {
+          brokers: { '1': {} },
+          apiVersionCaps: { [API_KEYS.Produce]: 9, [API_KEYS.Fetch]: 3 },
+        },
+      },
+    );
+
+    const { brokers } = await makeApi(cluster).describeApiVersions();
+    const byKey = new Map(brokers[0]?.apis.map((api) => [api.apiKey, api]));
+
+    expect(byKey.get(API_KEYS.Produce)).toStrictEqual({
+      apiKey: 0,
+      apiName: 'Produce',
+      brokerVersions: { minVersion: 3, maxVersion: 13 },
+      isImplemented: true,
+      version: 9,
+    });
+    expect(byKey.get(API_KEYS.Fetch)).toStrictEqual({
+      apiKey: 1,
+      apiName: 'Fetch',
+      brokerVersions: { minVersion: 4, maxVersion: 18 },
+      isImplemented: true,
+    });
+  });
+
   it('asks every broker in the metadata by default, with a fresh ApiVersions request each', async () => {
     const brokers = {
       '1': fakeBroker({}, { host: 'kafka-1', port: 9092, rack: 'a' }),

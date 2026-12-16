@@ -1,7 +1,15 @@
 import { KafkaInvariantViolation, KafkaServerDoesNotSupportApiKey } from '../../errors';
 import type { Encoder } from '../encoder';
+import type { NormalizedApiVersionCaps } from './api-version-caps';
 import type { KafkaApi } from './kafka-apis';
 
+export {
+  applyApiVersionCaps,
+  normalizeApiVersionCaps,
+  type ApiVersionCaps,
+  type KafkaApiName,
+  type NormalizedApiVersionCaps,
+} from './api-version-caps';
 export type { KafkaApi } from './kafka-apis';
 
 export interface AnyRequestDefinition {
@@ -109,6 +117,7 @@ export function defineRequestFamily<Versions extends AnyVersionFactories, Respon
     apiKey: api.apiKey,
     apiName: api.apiName,
     firstFlexibleVersion: api.firstFlexibleVersion,
+    minImplementedVersion: api.minImplementedVersion,
     versions: Object.freeze(Object.keys(versions).map(Number)),
     protocol({ version }: { version: number }) {
       const factory: Versions[number] | undefined = versions[version];
@@ -133,6 +142,7 @@ export function lazyRequestFamily<Options, Response>(
     apiKey: api.apiKey,
     apiName: api.apiName,
     firstFlexibleVersion: api.firstFlexibleVersion,
+    minImplementedVersion: api.minImplementedVersion,
     load: () => (loaded ??= load()),
   });
 }
@@ -191,13 +201,15 @@ function unsupportedApiKeyError(
     brokerMinVersion?: number;
     brokerMaxVersion?: number;
     implementedVersions?: readonly number[];
+    maxVersionCap?: number;
   } = {},
 ): KafkaServerDoesNotSupportApiKey {
-  const { brokerMinVersion, brokerMaxVersion, implementedVersions } = extras;
+  const { brokerMinVersion, brokerMaxVersion, implementedVersions, maxVersionCap } = extras;
 
   let message = `The Kafka server does not support the requested API version`;
   if (brokerMaxVersion != null && implementedVersions != null) {
-    message = `The Kafka server does not support ${apiName} (${apiKey}). Broker advertised ${brokerMinVersion ?? 0}-${brokerMaxVersion}; client implements ${formatVersionRange(implementedVersions)}.`;
+    const capNote = maxVersionCap != null ? ` (capped at ${maxVersionCap})` : '';
+    message = `The Kafka server does not support ${apiName} (${apiKey}). Broker advertised ${brokerMinVersion ?? 0}-${brokerMaxVersion}; client implements ${formatVersionRange(implementedVersions)}${capNote}.`;
   }
 
   return new KafkaServerDoesNotSupportApiKey(message, {
@@ -206,27 +218,36 @@ function unsupportedApiKeyError(
     brokerMinVersion,
     brokerMaxVersion,
     implementedVersions,
+    maxVersionCap,
   });
 }
 
 /**
- * The highest of `versions` within the range the broker advertised, which is the version `lookup`
- * negotiates, or `null` when the two share none.
+ * The highest of `versions` within the range the broker advertised (and at most `maxVersionCap`,
+ * when given), which is the version `lookup` negotiates, or `null` when the two share none.
  */
-export function highestCommonVersion(versions: readonly number[], advertised: BrokerApiVersion): number | null {
+export function highestCommonVersion(
+  versions: readonly number[],
+  advertised: BrokerApiVersion,
+  maxVersionCap?: number,
+): number | null {
   const brokerMinVersion = advertised.minVersion ?? 0;
-  const overlapping = versions.filter((v) => v >= brokerMinVersion && v <= advertised.maxVersion);
+  const maxVersion =
+    maxVersionCap === undefined ? advertised.maxVersion : Math.min(advertised.maxVersion, maxVersionCap);
+  const overlapping = versions.filter((v) => v >= brokerMinVersion && v <= maxVersion);
   return overlapping.length === 0 ? null : Math.max(...overlapping);
 }
 
 /**
- * `lookup(brokerVersions)(family)` picks the highest `v` in `family.versions` such that
- * `broker.minVersion <= v <= broker.maxVersion`. Throws `KafkaServerDoesNotSupportApiKey` when the
- * broker never advertised the API or when there is no overlap with the versions we implement.
- * The negotiated factory is cached per family, since `brokerVersions` is fixed for one lookup.
+ * `lookup(brokerVersions, apiVersionCaps)(family)` picks the highest `v` in `family.versions` such
+ * that `broker.minVersion <= v <= min(broker.maxVersion, cap)`. Throws
+ * `KafkaServerDoesNotSupportApiKey` when the broker never advertised the API or when there is no
+ * overlap with the versions we implement. The negotiated factory is cached per family, since
+ * `brokerVersions` and `apiVersionCaps` are fixed for one lookup.
  */
 export function lookup(
   brokerVersions: BrokerVersions,
+  apiVersionCaps?: NormalizedApiVersionCaps,
 ): <Options, Response>(family: RequestFamily<Options, Response>) => ProtocolFactory<Options> {
   const negotiatedFactories = new Map<object, ProtocolFactory<never>>();
 
@@ -241,12 +262,14 @@ export function lookup(
       throw unsupportedApiKeyError(family);
     }
 
-    const bestSupportedVersion = highestCommonVersion(family.versions, version);
+    const maxVersionCap = apiVersionCaps?.[family.apiKey];
+    const bestSupportedVersion = highestCommonVersion(family.versions, version, maxVersionCap);
     if (bestSupportedVersion === null) {
       throw unsupportedApiKeyError(family, {
         brokerMinVersion: version.minVersion ?? 0,
         brokerMaxVersion: version.maxVersion,
         implementedVersions: family.versions,
+        maxVersionCap,
       });
     }
 

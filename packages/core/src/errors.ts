@@ -279,6 +279,7 @@ export interface KafkaServerDoesNotSupportApiKeyOptions {
   brokerMinVersion?: number;
   brokerMaxVersion?: number;
   implementedVersions?: readonly number[];
+  maxVersionCap?: number;
 }
 
 export class KafkaServerDoesNotSupportApiKey extends KafkaNonRetriableError {
@@ -288,6 +289,7 @@ export class KafkaServerDoesNotSupportApiKey extends KafkaNonRetriableError {
   readonly brokerMinVersion: number | undefined;
   readonly brokerMaxVersion: number | undefined;
   readonly implementedVersions: readonly number[] | undefined;
+  readonly maxVersionCap: number | undefined;
 
   constructor(e: string | ErrorLike, options: KafkaServerDoesNotSupportApiKeyOptions = {}) {
     super(e);
@@ -296,6 +298,7 @@ export class KafkaServerDoesNotSupportApiKey extends KafkaNonRetriableError {
     this.brokerMinVersion = options.brokerMinVersion;
     this.brokerMaxVersion = options.brokerMaxVersion;
     this.implementedVersions = options.implementedVersions;
+    this.maxVersionCap = options.maxVersionCap;
   }
 }
 

@@ -69,7 +69,10 @@ export class SASLAuthenticator {
 
     const lookupRequest = lookup(versions ?? {});
     this.#saslHandshake = lookupRequest(SaslHandshake);
-    this.#protocolAuthentication = supportAuthenticationProtocol ? lookupRequest(SaslAuthenticate) : null;
+    const saslHandshakeVersion = this.#saslHandshake({ mechanism: '' }).request.apiVersion;
+    // KIP-152: SaslAuthenticate framing requires SaslHandshake v1+.
+    this.#protocolAuthentication =
+      supportAuthenticationProtocol && saslHandshakeVersion >= 1 ? lookupRequest(SaslAuthenticate) : null;
   }
 
   async authenticate(): Promise<void> {

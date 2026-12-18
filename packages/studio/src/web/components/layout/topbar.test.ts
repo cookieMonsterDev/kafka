@@ -12,4 +12,8 @@ describe('getPageInfo', () => {
     expect(getPageInfo('/topics/orders/extra')).toEqual({ title: null, crumbs: [] });
     expect(getPageInfo('/groups/billing/extra')).toEqual({ title: null, crumbs: [] });
   });
+
+  it('titles /terminal as Terminal so the breadcrumb matches the sidebar and terminal header', () => {
+    expect(getPageInfo('/terminal')).toEqual({ title: 'Terminal', crumbs: [{ label: 'Terminal' }] });
+  });
 });

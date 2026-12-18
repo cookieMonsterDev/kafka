@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Command } from 'lucide-react';
-import { useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { cn } from '../../lib/utils';
+import { TERMINAL_ROUTE, useOptionalTerminal } from '../terminal/terminal-context';
 import { WORKSPACE_PAGES, type WorkspacePage } from './workspace-pages';
 
 /**
@@ -16,7 +17,10 @@ export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeFocusAction = useRef<'restore' | 'skip' | 'main'>('restore');
   const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const terminal = useOptionalTerminal();
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -28,6 +32,7 @@ export function CommandPalette() {
   // `query` and `activeIndex` reset together, driven directly by the event that opens the
   // dialog — not by a second effect reacting to the first one's state.
   function openPalette(): void {
+    closeFocusAction.current = 'restore';
     setQuery('');
     setActiveIndex(0);
     setOpen(true);
@@ -53,6 +58,17 @@ export function CommandPalette() {
 
   function go(item: WorkspacePage | undefined): void {
     if (item === undefined) return;
+    if (item.to === pathname) {
+      if (item.to === TERMINAL_ROUTE) {
+        terminal?.open('expanded');
+        closeFocusAction.current = 'skip';
+      } else if (terminal?.mode === 'expanded') {
+        terminal.collapseExpanded();
+        closeFocusAction.current = 'main';
+      }
+    } else {
+      closeFocusAction.current = 'skip';
+    }
     setOpen(false);
     void navigate({ to: item.to });
   }
@@ -80,6 +96,15 @@ export function CommandPalette() {
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             inputRef.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            const action = closeFocusAction.current;
+            closeFocusAction.current = 'restore';
+            if (action === 'restore') return;
+            event.preventDefault();
+            if (action === 'main') {
+              document.getElementById('main-content')?.focus({ preventScroll: true });
+            }
           }}
         >
           <DialogTitle className="sr-only">Command palette</DialogTitle>

@@ -26,8 +26,15 @@ export default function TerminalSurface({
   readonly mode: TerminalMode;
 }) {
   const currentTerminal = useRef<Terminal | null>(null);
+  const previousMode = useRef<TerminalMode>(mode);
   useEffect(() => {
-    if (mode !== 'hidden') currentTerminal.current?.focus();
+    const wasHidden = previousMode.current === 'hidden';
+    previousMode.current = mode;
+    // Focus when opening from hidden or expanding; never steal focus from a destination page when
+    // an expanded terminal downgrades back to docked on route navigation.
+    if (mode === 'expanded' || (wasHidden && mode === 'docked')) {
+      currentTerminal.current?.focus();
+    }
   }, [mode]);
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<unknown>();

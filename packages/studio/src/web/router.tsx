@@ -3,6 +3,7 @@ import { debugRoute } from './routes/debug';
 import { boardRoute } from './routes/board';
 import { clusterRoute } from './routes/cluster';
 import { consoleRoute } from './routes/console';
+import { terminalRoute } from './routes/terminal';
 import { groupDetailRoute } from './routes/group-detail';
 import { groupsRoute } from './routes/groups';
 import { messagesRoute } from './routes/messages';
@@ -18,6 +19,7 @@ const routeTree = rootRoute.addChildren([
   debugRoute,
   clusterRoute,
   consoleRoute,
+  terminalRoute,
   topicsRoute,
   topicDetailRoute,
   producerRoute,

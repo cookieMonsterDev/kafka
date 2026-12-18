@@ -30,6 +30,6 @@ export const WORKSPACE_PAGES: readonly WorkspacePage[] = [
   { label: 'Debugger', icon: Bug, to: '/debug' },
   { label: 'Board', icon: Workflow, to: '/board' },
   { label: 'Consumer groups', icon: Users, to: '/groups' },
-  { label: 'Terminal', icon: Terminal, to: '/console' },
+  { label: 'Terminal', icon: Terminal, to: '/terminal' },
   { label: 'Settings', icon: Settings, to: '/settings' },
 ];

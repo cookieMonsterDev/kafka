@@ -36,7 +36,7 @@ export function SelectInput({
         {...props}
         data-slot="select-trigger"
         className={cn(
-          'flex h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-input/30 px-3 text-sm outline-none hover:bg-input/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-placeholder:text-muted-foreground',
+          'flex h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-input/15 px-3 text-sm hover:bg-input/25 focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 data-placeholder:text-muted-foreground',
           className,
         )}
       >
@@ -61,7 +61,7 @@ export function SelectInput({
                 <SelectPrimitive.Item
                   key={item.value}
                   value={item.value}
-                  className="relative flex min-h-8 cursor-default items-center rounded-md py-1.5 pr-8 pl-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+                  className="relative flex min-h-8 cursor-default items-center rounded-md py-1.5 pr-8 pl-2 text-sm select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
                 >
                   <SelectPrimitive.ItemText className="min-w-0 flex-1 break-words">
                     {item.label}

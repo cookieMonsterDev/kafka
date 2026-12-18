@@ -108,8 +108,8 @@ export function Topbar() {
         )}
         <Separator orientation="vertical" className="h-6" />
         {/*
-          The trail is the page heading — the last crumb *is* the `h1`, so the title, the
-          breadcrumb and `document.title` all come from one place and nothing is repeated.
+          Visual breadcrumb trail. The semantic `h1` lives inside `<main id="main-content">` in
+          `AppShell` so "Skip to content" lands before the page heading; both read from `getPageInfo`.
         */}
         <nav aria-label="Breadcrumb" className="ml-1 min-w-0">
           <ol className="flex min-w-0 items-center gap-2 text-lg">
@@ -121,15 +121,15 @@ export function Topbar() {
                   </span>
                 )}
                 {index === lastCrumbIndex ? (
-                  <h1 className="min-w-0 truncate font-semibold" aria-current="page">
+                  <span className="min-w-0 truncate font-semibold" aria-current="page">
                     {crumb.label}
-                  </h1>
+                  </span>
                 ) : crumb.to === undefined ? (
                   <span className="truncate text-muted-foreground">{crumb.label}</span>
                 ) : (
                   <Link
                     to={crumb.to}
-                    className="truncate rounded-sm text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="truncate rounded-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
                     {crumb.label}
                   </Link>

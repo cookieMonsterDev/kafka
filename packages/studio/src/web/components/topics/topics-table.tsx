@@ -23,7 +23,7 @@ const columns = columnHelper.columns([
           to="/topics/$name"
           params={{ name: info.row.original.name }}
           title={info.getValue()}
-          className="block truncate rounded-sm font-medium outline-none after:absolute after:inset-0 hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="block truncate rounded-sm font-medium after:absolute after:inset-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           {info.getValue()}
         </Link>

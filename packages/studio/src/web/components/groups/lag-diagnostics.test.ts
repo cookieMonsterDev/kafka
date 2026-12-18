@@ -2,6 +2,7 @@
 import { createElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it } from 'vitest';
 import { LagDiagnostics } from './lag-diagnostics';
 import { profilesQueryKey } from '../../lib/profiles-api';
@@ -32,5 +33,36 @@ it('starts a new lag history when switching between unnamed and named default pr
     expect(history()).toHaveLength(2);
     expect(history()[1]?.textContent).toContain('400');
   });
+  client.clear();
+});
+
+it('keeps periodic sample counts out of the live region and lets the user pause and resume sampling', async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  const groupId = 'reader';
+  client.setQueryData(profilesQueryKey, { active: null, profiles: {} });
+  client.setQueryData(
+    ['lag-diagnostics', null, groupId],
+    { partitionLag: [{ topic: 'orders', partition: 0, committedOffset: '1', logEndOffset: '5', lag: '4' }] },
+    { updatedAt: 1000 },
+  );
+
+  render(createElement(QueryClientProvider, { client }, createElement(LagDiagnostics, { groupId })));
+
+  const status = screen.getByRole('status');
+  expect(status.textContent).toBe('');
+  expect(screen.getByText('Collecting samples…').getAttribute('aria-live')).toBeNull();
+
+  const toggle = screen.getByRole('button', { name: 'Pause sampling' });
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+  await user.click(toggle);
+  expect(screen.getByRole('button', { name: 'Resume sampling' }).getAttribute('aria-pressed')).toBe('true');
+  expect(status.textContent).toBe('Lag sampling paused');
+  expect(screen.getByText('Sampling paused · Collecting samples…')).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: 'Resume sampling' }));
+  expect(screen.getByRole('button', { name: 'Pause sampling' }).getAttribute('aria-pressed')).toBe('false');
+  expect(status.textContent).toBe('Lag sampling resumed');
   client.clear();
 });

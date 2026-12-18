@@ -24,14 +24,14 @@ function TabToggle({ tab, onChange }: { readonly tab: Tab; readonly onChange: (t
       onValueChange={(value) => onChange(value as Tab)}
       orientation="horizontal"
       aria-label="Settings section"
-      className="flex flex-wrap gap-1 rounded-lg border border-border p-1"
+      className="flex flex-wrap gap-1 rounded-lg border border-border-strong p-1"
     >
       {(Object.keys(TAB_LABEL) as Tab[]).map((value) => (
         <RadioGroup.Item
           key={value}
           value={value}
           className={cn(
-            'rounded-md px-3 py-1 text-sm outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+            'rounded-md px-3 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
             tab === value ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
           )}
         >

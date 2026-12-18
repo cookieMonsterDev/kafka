@@ -112,13 +112,13 @@ export function SessionBoundary({ children }: { readonly children: ReactNode }) 
               ref={inputRef}
               id={inputId}
               type="password"
-              autoComplete="off"
+              autoComplete="current-password"
               aria-invalid={displayedError !== null}
               aria-describedby={displayedError !== null ? errorId : undefined}
               value={tokenInput}
               onChange={(event) => setTokenInput(event.target.value)}
               placeholder="Paste the configured session token"
-              className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             />
           </div>
           {displayedError !== null && (

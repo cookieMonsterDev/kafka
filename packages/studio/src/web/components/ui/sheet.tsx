@@ -54,7 +54,7 @@ function SheetContent({
         {children}
         {showClose && (
           <SheetPrimitive.Close
-            className="absolute top-4 right-4 rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="absolute top-2.5 right-2.5 flex size-11 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             aria-label="Close"
           >
             <svg

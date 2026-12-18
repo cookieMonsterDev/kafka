@@ -32,8 +32,8 @@ const NAV_ITEMS: readonly NavItem[] = WORKSPACE_PAGES.map((page) => ({ ...page, 
  * tinted icon. Colour alone would fail the contrast rule in CONTRIBUTING.
  */
 const itemClassName = cn(
-  'relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground outline-none transition-colors',
-  'hover:bg-muted/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50',
+  'relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground transition-colors',
+  'hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
   '[&.active]:bg-accent [&.active]:font-medium [&.active]:text-foreground',
   '[&.active_svg]:text-primary',
   'before:absolute before:top-1/2 before:left-0 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-r-full before:bg-primary before:opacity-0',

@@ -1,9 +1,10 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from '@tanstack/react-router';
 import { TooltipProvider } from '../ui/tooltip';
 import { MobileNavSheet } from './mobile-nav-sheet';
 import { Sidebar } from './sidebar';
 import { useTerminal } from '../terminal/terminal-context';
-import { Topbar } from './topbar';
+import { getPageInfo, Topbar } from './topbar';
 import { useFocusMainOnNavigation } from './use-focus-main-on-navigation';
 
 const TerminalDock = lazy(() =>
@@ -77,6 +78,8 @@ export interface AppShellProps {
  */
 export function AppShell({ children }: AppShellProps) {
   const { mode, mounted } = useTerminal();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const { title: pageTitle } = getPageInfo(pathname);
   const isMobile = !useMediaQuery(NOT_MOBILE_QUERY);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
@@ -142,8 +145,9 @@ export function AppShell({ children }: AppShellProps) {
               ref={mainRef}
               tabIndex={-1}
               id="main-content"
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             >
+              {pageTitle !== null && <h1 className="sr-only">{pageTitle}</h1>}
               <div
                 hidden={mode === 'expanded'}
                 className="min-h-0 flex-1 flex-col overflow-y-auto"

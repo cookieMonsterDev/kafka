@@ -1,9 +1,10 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Download, Inbox, Play } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { createLazyRoute } from '@tanstack/react-router';
 import { downloadMessagesAsJsonl } from '../components/messages/export';
 import { MessageDetailRail } from '../components/messages/detail-rail';
+import { MessagesEmptyState } from '../components/messages/empty-state';
 import { MessageFilters, type MessageFiltersValue } from '../components/messages/filters';
 import { messageKey, MessagesTable } from '../components/messages/table';
 import { TopicPicker } from '../components/producer/topic-picker';
@@ -16,6 +17,7 @@ import { matchesSearch } from '../lib/decoded-message';
 import { listMessages, messagesQueryKeys, tailUrl } from '../lib/messages-api';
 import { useMessageTail } from '../lib/sse';
 import { getTopic, topicQueryKeys } from '../lib/topics-api';
+import type { MessagesMode } from './messages';
 
 export const Route = createLazyRoute('/messages')({
   component: MessagesPage,
@@ -23,12 +25,10 @@ export const Route = createLazyRoute('/messages')({
 
 const HISTORY_LIMIT = 200;
 
-type Mode = 'history' | 'live';
-
 function MessagesPage() {
-  const { topic: initialTopic } = Route.useSearch();
+  const { topic: initialTopic, mode: initialMode } = Route.useSearch();
   const [topic, setTopic] = useState<string | null>(initialTopic ?? null);
-  const [mode, setMode] = useState<Mode>('history');
+  const [mode, setMode] = useState<MessagesMode>(initialMode ?? 'history');
   const [filters, setFilters] = useState<MessageFiltersValue>({
     partition: null,
     from: 'latest',
@@ -36,6 +36,15 @@ function MessagesPage() {
     decoder: 'utf8',
   });
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTopic(initialTopic ?? null);
+    setSelectedKey(null);
+  }, [initialTopic]);
+
+  useEffect(() => {
+    setMode(initialMode ?? 'history');
+  }, [initialMode]);
 
   const topicDetail = useQuery({
     queryKey: topic === null ? topicQueryKeys.all : topicQueryKeys.detail(topic),
@@ -128,7 +137,13 @@ function MessagesPage() {
     <PageLayout toolbar={toolbar} rail={rail} railLabel="Message detail">
       <section aria-label="Messages" className="flex flex-col gap-4">
         {topic !== null && (
-          <MessageFilters value={filters} onChange={setFilters} partitions={partitions} showFrom={mode === 'history'} />
+          <MessageFilters
+            value={filters}
+            onChange={setFilters}
+            partitions={partitions}
+            showFrom={mode === 'history'}
+            historyLimit={HISTORY_LIMIT}
+          />
         )}
 
         {topic === null && (
@@ -175,6 +190,19 @@ function MessagesPage() {
             onSelectKey={setSelectedKey}
             droppedCount={tail.droppedCount}
             missedRanges={tail.missedRanges}
+            emptyState={
+              <MessagesEmptyState
+                topic={topic}
+                mode={mode}
+                from={filters.from}
+                partition={filters.partition}
+                search={filters.search}
+                totalMessages={messages.length}
+                onClearFilter={() => setFilters((current) => ({ ...current, search: '' }))}
+                onLoadFromEarliest={() => setFilters((current) => ({ ...current, from: 'earliest' }))}
+                onSwitchToLive={() => setMode('live')}
+              />
+            }
           />
         )}
       </section>

@@ -71,6 +71,23 @@ describe('MessagesTable accessibility', () => {
     expect(html).toContain('aria-rowcount="1"');
     expect(html).not.toContain('aria-pressed');
   });
+
+  it('renders a custom emptyState slot when provided', () => {
+    const html = renderToStaticMarkup(
+      createElement(MessagesTable, {
+        mode: 'history',
+        filtered: [],
+        decoder: 'utf8',
+        selectedKey: null,
+        onSelectKey: () => undefined,
+        droppedCount: 0,
+        missedRanges: [],
+        emptyState: createElement('div', null, 'Custom recovery action'),
+      }),
+    );
+    expect(html).toContain('Custom recovery action');
+    expect(html).not.toContain('No messages found');
+  });
 });
 
 describe('MessagesTable live notices', () => {

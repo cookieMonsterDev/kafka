@@ -23,5 +23,7 @@ describe('SessionBoundary accessibility', () => {
     const input = await screen.findByLabelText('Session token');
     expect(input.getAttribute('type')).toBe('password');
     expect(input.getAttribute('autocomplete')).toBe('current-password');
+    expect(input.className).toContain('text-base');
+    expect(input.className).toContain('md:text-sm');
   });
 });

@@ -47,7 +47,10 @@ describe('command palette focus', () => {
 
     opener.focus();
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Jump to a page' })));
+    const combobox = screen.getByRole('combobox', { name: 'Jump to a page' });
+    await waitFor(() => expect(document.activeElement).toBe(combobox));
+    expect(combobox.className).toContain('text-base');
+    expect(combobox.className).toContain('md:text-sm');
     await user.keyboard('{Escape}');
 
     await waitFor(() => expect(document.activeElement).toBe(opener));

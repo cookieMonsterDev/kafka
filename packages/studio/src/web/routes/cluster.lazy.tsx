@@ -37,8 +37,8 @@ function Stat({
   readonly pending: boolean;
 }) {
   return (
-    <div className="rounded-xl border border-border bg-card p-3">
-      <p className="text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase">{label}</p>
+    <div className="min-w-0 rounded-xl border border-border bg-card p-3">
+      <p className="truncate text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase">{label}</p>
       {pending ? (
         <Skeleton className="mt-1.5 h-6 w-20" />
       ) : (
@@ -122,7 +122,7 @@ function ClusterOverview() {
             <Link to="/groups">Consumer groups</Link>
           </Button>
         </nav>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat
             label="Topics"
             value={topics.data === undefined ? '—' : String(topics.data.topics.length)}

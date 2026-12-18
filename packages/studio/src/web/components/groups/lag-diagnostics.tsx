@@ -5,6 +5,7 @@ import { fetchProfiles, profilesQueryKey } from '../../lib/profiles-api';
 import { lagDiagnostics, type LagSample } from '../../lib/debug-analysis';
 import { Button } from '../ui/button';
 import { ErrorState } from '../ui/error-state';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 
 export function LagDiagnostics({ groupId }: { readonly groupId: string }) {
   const { data } = useQuery({ queryKey: profilesQueryKey, queryFn: fetchProfiles });
@@ -61,12 +62,7 @@ function LagSession({ groupId, profile }: { readonly groupId: string; readonly p
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
-      <div
-        role="region"
-        aria-label="Per-partition lag diagnostics"
-        tabIndex={0}
-        className="mt-3 overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-      >
+      <HorizontalScrollRegion label="Per-partition lag diagnostics" className="mt-3" viewportClassName="overflow-auto">
         <table className="w-full text-left text-sm">
           <thead>
             <tr>
@@ -106,15 +102,10 @@ function LagSession({ groupId, profile }: { readonly groupId: string; readonly p
             ))}
           </tbody>
         </table>
-      </div>
+      </HorizontalScrollRegion>
       <details className="mt-3">
         <summary className="cursor-pointer text-sm">Session history</summary>
-        <div
-          role="region"
-          aria-label="Lag sample history"
-          tabIndex={0}
-          className="max-h-64 overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        >
+        <HorizontalScrollRegion label="Lag sample history" viewportClassName="max-h-64 overflow-auto">
           <table className="w-full text-left text-sm">
             <thead>
               <tr>
@@ -141,7 +132,7 @@ function LagSession({ groupId, profile }: { readonly groupId: string; readonly p
               ))}
             </tbody>
           </table>
-        </div>
+        </HorizontalScrollRegion>
       </details>
     </section>
   );

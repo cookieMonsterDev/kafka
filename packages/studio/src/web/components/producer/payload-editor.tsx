@@ -162,7 +162,7 @@ export function PayloadEditor({ value, onChange, disabled = false }: PayloadEdit
             onChange({ ...value, value: event.target.value });
           }}
           onBlur={() => setTouchedError(payloadEditorValueError(value))}
-          className="min-h-40 font-mono text-xs"
+          className="min-h-40 font-mono text-base md:text-xs"
           aria-invalid={displayedError !== null}
           aria-describedby={displayedError !== null ? `${valueId}-error` : undefined}
           spellCheck={false}

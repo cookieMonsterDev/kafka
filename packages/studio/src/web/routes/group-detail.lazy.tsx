@@ -9,6 +9,7 @@ import { ResetOffsetsDialog } from '../components/groups/reset-dialog';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { ErrorState } from '../components/ui/error-state';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Skeleton } from '../components/ui/skeleton';
 import { deleteGroup, getGroup, groupQueryKeys, resetGroupOffsets } from '../lib/groups-api';
 
@@ -88,7 +89,7 @@ function GroupDetailPage() {
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Members</h2>
-              <div tabIndex={0} role="region" aria-label="Members table" className="mt-3 overflow-x-auto">
+              <HorizontalScrollRegion label="Members table" className="mt-3">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -121,12 +122,12 @@ function GroupDetailPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </HorizontalScrollRegion>
             </div>
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Partition lag</h2>
-              <div tabIndex={0} role="region" aria-label="Partition lag table" className="mt-3 overflow-x-auto">
+              <HorizontalScrollRegion label="Partition lag table" className="mt-3">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -162,7 +163,7 @@ function GroupDetailPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </HorizontalScrollRegion>
             </div>
 
             <div className="rounded-xl border border-destructive/30 bg-card p-4 text-card-foreground">

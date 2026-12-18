@@ -6,6 +6,7 @@ import { decodeMessage } from '../../lib/decoded-message';
 import type { MissedOffsetRange } from '../../lib/message-tail';
 import { MessageTimestamp } from './message-timestamp';
 import { EmptyState } from '../ui/empty-state';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import type { MessageFiltersValue } from './filters';
 
 const ROW_HEIGHT_PX = 36;
@@ -80,12 +81,11 @@ export function MessagesTable({
           ))}
         </div>
       )}
-      <div
-        ref={scrollRef}
-        tabIndex={0}
-        role="region"
-        aria-label="Messages table, scroll horizontally for more columns"
-        className="max-h-[60vh] scroll-pt-10 overflow-auto"
+      <HorizontalScrollRegion
+        label="Messages table, scroll horizontally for more columns"
+        surface="background"
+        viewportRef={scrollRef}
+        viewportClassName="max-h-[60vh] scroll-pt-10 overflow-auto"
       >
         <div className="min-w-2xl">
           <table aria-label="Messages" aria-rowcount={filtered.length + 1} role="table" className="grid w-full text-sm">
@@ -183,7 +183,7 @@ export function MessagesTable({
               />
             ))}
         </div>
-      </div>
+      </HorizontalScrollRegion>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createLazyRoute } from '@tanstack/react-router';
 import { PageLayout } from '../components/layout/page';
 import { ErrorState } from '../components/ui/error-state';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Skeleton } from '../components/ui/skeleton';
 import { getShareGroup, shareGroupQueryKeys } from '../lib/groups-api';
 
@@ -43,7 +44,7 @@ function ShareGroupDetailPage() {
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Members</h2>
-              <div tabIndex={0} role="region" aria-label="Members table" className="mt-3 overflow-x-auto">
+              <HorizontalScrollRegion label="Members table" className="mt-3">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -68,12 +69,12 @@ function ShareGroupDetailPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </HorizontalScrollRegion>
             </div>
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Offsets</h2>
-              <div tabIndex={0} role="region" aria-label="Offsets table" className="mt-3 overflow-x-auto">
+              <HorizontalScrollRegion label="Offsets table" className="mt-3">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -107,7 +108,7 @@ function ShareGroupDetailPage() {
                     )}
                   </tbody>
                 </table>
-              </div>
+              </HorizontalScrollRegion>
             </div>
           </>
         )}

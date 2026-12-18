@@ -90,6 +90,35 @@ describe('DemoApi', () => {
     expect(decode(message?.headers.origin ?? null)).toBe('test');
   });
 
+  it('treats from=latest as a tail read returning the most recent limit records, matching the server', async () => {
+    const api = new DemoApi();
+
+    const [omitted, explicitLatest] = await Promise.all([
+      callJson<MessagesPageResponse>(api, 'GET', '/api/topics/orders/messages?limit=20'),
+      callJson<MessagesPageResponse>(api, 'GET', '/api/topics/orders/messages?from=latest&limit=20'),
+    ]);
+
+    expect(explicitLatest.messages).toHaveLength(20);
+    expect(explicitLatest.messages).toEqual(omitted.messages);
+
+    const singlePartition = await callJson<MessagesPageResponse>(
+      api,
+      'GET',
+      '/api/topics/orders/messages?partition=0&from=latest&limit=5',
+    );
+    expect(singlePartition.messages).toHaveLength(5);
+    const p0Range = singlePartition.ranges.find((range) => range.partition === 0);
+    expect(singlePartition.messages.at(-1)?.offset).toBe(String(Number(p0Range?.high) - 1));
+
+    await callJson(api, 'POST', '/api/topics', { topic: 'empty-topic', numPartitions: 1 });
+    const empty = await callJson<MessagesPageResponse>(
+      api,
+      'GET',
+      '/api/topics/empty-topic/messages?from=latest&limit=200',
+    );
+    expect(empty.messages).toEqual([]);
+  });
+
   it('uses the server error envelope for invalid and conflicting requests', async () => {
     const api = new DemoApi();
 

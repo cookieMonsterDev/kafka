@@ -349,7 +349,7 @@ export class DemoCluster {
 
   // --- Messages --------------------------------------------------------------------------------
 
-  /** Same page semantics as `readMessagesPage` on the server: a seek reads forward, no seek reads the newest records. */
+  /** Same page semantics as `readMessagesPage` on the server: a seek reads forward, no seek or `'latest'` reads the newest records. */
   readMessages(name: string, query: MessagesQuery): MessagesPageResponse {
     const topic = this.requireTopic(name);
     const ranges = topic.partitions.map((partition) => ({
@@ -361,7 +361,7 @@ export class DemoCluster {
       query.partition === undefined
         ? topic.partitions
         : topic.partitions.filter((partition) => partition.index === query.partition);
-    const isTailRead = query.from === undefined && query.timestamp === undefined;
+    const isTailRead = query.timestamp === undefined && (query.from === undefined || query.from === 'latest');
 
     const collected: StoredRecord[] = [];
     for (const partition of targets) {
@@ -369,9 +369,11 @@ export class DemoCluster {
       let start: number;
       if (query.timestamp !== undefined) start = offsetForTimestamp(partition, query.timestamp);
       else if (query.from === 'earliest') start = partition.logStart;
-      else if (query.from === 'latest') start = high;
-      else if (query.from !== undefined) start = Math.max(partition.logStart, Number(query.from));
-      else start = Math.max(partition.logStart, high - query.limit);
+      else if (query.from !== undefined && query.from !== 'latest') {
+        start = Math.max(partition.logStart, Number(query.from));
+      } else {
+        start = Math.max(partition.logStart, high - query.limit);
+      }
       const first = start - partition.logStart;
       collected.push(...partition.records.slice(first, first + query.limit));
     }

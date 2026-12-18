@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Inbox } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MessageRecord } from '../../../shared/contracts/message';
@@ -22,6 +22,8 @@ export interface MessagesTableProps {
   readonly onSelectKey: (key: string | null) => void;
   readonly droppedCount: number;
   readonly missedRanges: readonly MissedOffsetRange[];
+  /** Shown under the column headers when `filtered` is empty. */
+  readonly emptyState?: ReactNode;
 }
 
 function formatOffsetRange({ from, to }: MissedOffsetRange): string {
@@ -37,6 +39,7 @@ export function MessagesTable({
   onSelectKey,
   droppedCount,
   missedRanges,
+  emptyState,
 }: MessagesTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -167,17 +170,18 @@ export function MessagesTable({
               })}
             </tbody>
           </table>
-          {filtered.length === 0 && (
-            <EmptyState
-              icon={Inbox}
-              title={mode === 'live' ? 'Waiting for messages…' : 'No messages found'}
-              description={
-                mode === 'live'
-                  ? 'New messages produced to this topic will appear here.'
-                  : 'Nothing matched, or this topic has no messages yet.'
-              }
-            />
-          )}
+          {filtered.length === 0 &&
+            (emptyState ?? (
+              <EmptyState
+                icon={Inbox}
+                title={mode === 'live' ? 'Waiting for messages…' : 'No messages found'}
+                description={
+                  mode === 'live'
+                    ? 'New messages produced to this topic will appear here.'
+                    : 'Nothing matched, or this topic has no messages yet.'
+                }
+              />
+            ))}
         </div>
       </div>
     </div>

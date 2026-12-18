@@ -22,6 +22,8 @@ export interface MessageFiltersProps {
   readonly partitions: readonly number[];
   /** Hides the "from" seek control — a live tail has no seek position, it only ever starts now. */
   readonly showFrom?: boolean;
+  /** Maximum records loaded in History mode — shown in the `"latest"` option label so it is not confused with `auto.offset.reset=latest`. */
+  readonly historyLimit?: number;
   readonly disabled?: boolean;
 }
 
@@ -30,6 +32,7 @@ export function MessageFilters({
   onChange,
   partitions,
   showFrom = true,
+  historyLimit = 200,
   disabled = false,
 }: MessageFiltersProps) {
   return (
@@ -58,11 +61,11 @@ export function MessageFilters({
           onValueChange={(next) => onChange({ ...value, from: next as MessagesFrom })}
           disabled={disabled}
         >
-          <SelectTrigger size="sm" className="w-32" aria-label="Read from">
+          <SelectTrigger size="sm" className="min-w-44" aria-label="Read from">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="latest">Latest</SelectItem>
+            <SelectItem value="latest">Recent (latest {historyLimit})</SelectItem>
             <SelectItem value="earliest">Earliest</SelectItem>
           </SelectContent>
         </Select>

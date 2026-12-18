@@ -47,7 +47,7 @@ export function ActionsDock({ node, anchorRect, onClose }: ActionsDockProps) {
                 </Link>
               </Button>
               <Button asChild variant="ghost" size="sm" className="justify-start" onClick={onClose}>
-                <Link to="/messages" search={{ topic: node.label }}>
+                <Link to="/messages" search={{ topic: node.label, mode: 'live' }}>
                   <Radio className="size-4" aria-hidden="true" />
                   Tail this topic
                 </Link>

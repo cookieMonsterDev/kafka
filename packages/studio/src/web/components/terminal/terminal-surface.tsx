@@ -146,7 +146,7 @@ export default function TerminalSurface({
       )}
       <div
         hidden={error !== undefined}
-        className="min-h-0 flex-1 overflow-hidden p-3 outline-none focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring"
+        className="min-h-0 flex-1 overflow-hidden p-3 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring"
       >
         <div ref={host} className="h-full w-full" />
       </div>

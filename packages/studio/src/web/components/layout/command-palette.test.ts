@@ -43,7 +43,7 @@ describe('command palette focus', () => {
   it('returns focus to the palette button when Escape closes the palette', async () => {
     const user = userEvent.setup();
     renderShell();
-    const opener = await screen.findByRole('button', { name: 'Open command palette' });
+    const opener = await screen.findByRole('button', { name: 'Jump to…' });
 
     opener.focus();
     await user.keyboard('{Enter}');
@@ -56,7 +56,7 @@ describe('command palette focus', () => {
   it('returns focus to the element focused before ⌘K opened the palette', async () => {
     const user = userEvent.setup();
     renderShell();
-    const opener = await screen.findByRole('button', { name: 'Open command palette' });
+    const opener = await screen.findByRole('button', { name: 'Jump to…' });
 
     opener.focus();
     await user.keyboard('{Meta>}k{/Meta}');
@@ -69,7 +69,7 @@ describe('command palette focus', () => {
   it('moves focus to main when the palette navigates to another page', async () => {
     const user = userEvent.setup();
     renderShell();
-    (await screen.findByRole('button', { name: 'Open command palette' })).focus();
+    (await screen.findByRole('button', { name: 'Jump to…' })).focus();
 
     await user.keyboard('{Enter}');
     await user.keyboard('Topics{Enter}');

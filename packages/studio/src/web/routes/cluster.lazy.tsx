@@ -82,7 +82,7 @@ function TopicsRail() {
                 <Link
                   to="/topics/$name"
                   params={{ name: topic.name }}
-                  className="flex items-center gap-2.5 rounded-lg px-2 py-2 outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${topicAccentClass(topic.name)}`} />
                   <span className="min-w-0 flex-1">

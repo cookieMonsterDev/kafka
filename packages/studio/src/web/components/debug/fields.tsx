@@ -11,7 +11,7 @@ export function Output({ value }: { readonly value: unknown }) {
   return (
     <pre
       tabIndex={0}
-      className="max-h-96 overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs focus-visible:ring-2 focus-visible:ring-ring"
+      className="max-h-96 overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
       {JSON.stringify(value, null, 2)}
     </pre>

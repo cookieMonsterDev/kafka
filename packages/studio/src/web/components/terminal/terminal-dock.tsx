@@ -36,7 +36,7 @@ export function TerminalDock() {
           aria-valuemax={85}
           aria-valuenow={Math.round(height)}
           aria-controls="terminal-panel"
-          className="h-2 shrink-0 cursor-row-resize touch-none bg-muted/30 outline-none hover:bg-primary/30 focus-visible:bg-primary/40 focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-2 shrink-0 cursor-row-resize touch-none bg-muted/30 hover:bg-primary/30 focus-visible:bg-primary/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onKeyDown={(event) => {
             if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault();

@@ -353,7 +353,7 @@ function DebugWorkspace({
               role="region"
               aria-label="Search results"
               tabIndex={0}
-              className="overflow-auto focus-visible:ring-2 focus-visible:ring-ring"
+              className="overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             >
               <table className="w-full text-left text-sm">
                 <thead>
@@ -371,7 +371,7 @@ function DebugWorkspace({
                       <td className="p-2">
                         <input
                           type="checkbox"
-                          className="size-6 focus-visible:ring-2 focus-visible:ring-ring"
+                          className="size-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                           aria-label={`Select ${record.topic} ${String(record.partition)} ${record.offset}`}
                           checked={selected.has(recordId(record))}
                           onChange={(event) =>

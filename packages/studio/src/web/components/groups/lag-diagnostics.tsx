@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getGroup } from '../../lib/groups-api';
 import { fetchProfiles, profilesQueryKey } from '../../lib/profiles-api';
 import { lagDiagnostics, type LagSample } from '../../lib/debug-analysis';
+import { Button } from '../ui/button';
 import { ErrorState } from '../ui/error-state';
 
 export function LagDiagnostics({ groupId }: { readonly groupId: string }) {
@@ -18,10 +19,12 @@ export function LagDiagnostics({ groupId }: { readonly groupId: string }) {
 
 function LagSession({ groupId, profile }: { readonly groupId: string; readonly profile: string | null }) {
   const [samples, setSamples] = useState<readonly LagSample[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
   const query = useQuery({
     queryKey: ['lag-diagnostics', profile, groupId],
     queryFn: () => getGroup(groupId),
-    refetchInterval: 5000,
+    refetchInterval: paused ? false : 5000,
   });
   useEffect(() => {
     if (!query.data) return;
@@ -30,25 +33,39 @@ function LagSession({ groupId, profile }: { readonly groupId: string; readonly p
   }, [query.data, query.dataUpdatedAt]);
   const diagnostics = lagDiagnostics(samples);
   const rate = (value: number | null) => (value === null ? '—' : value.toFixed(1));
+  function togglePaused(): void {
+    setPaused((current) => {
+      const next = !current;
+      setAnnouncement(next ? 'Lag sampling paused' : 'Lag sampling resumed');
+      return next;
+    });
+  }
+  const sampleStatus = samples.length < 2 ? 'Collecting samples…' : `${String(samples.length)} samples collected`;
   return (
     <section className="rounded-xl border border-border bg-card p-4" aria-label="Consumer lag diagnostics">
-      <h2 className="text-sm font-semibold">Lag diagnostics</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Lag diagnostics</h2>
+        <Button type="button" variant="outline" size="sm" aria-pressed={paused} onClick={togglePaused}>
+          {paused ? 'Resume sampling' : 'Pause sampling'}
+        </Button>
+      </div>
       <p className="mt-2 text-xs text-muted-foreground">
-        Samples every five seconds while this page is open; last 60 samples kept in memory. Rates measure committed
-        offset movement, including possible skips, rather than application processing. Catch-up estimates assume these
-        rates continue.
+        Samples every five seconds while running; last 60 samples kept in memory. Rates measure committed offset
+        movement, including possible skips, rather than application processing. Catch-up estimates assume these rates
+        continue.
       </p>
       {query.isError && (
         <ErrorState title="Could not sample lag" error={query.error} onRetry={() => void query.refetch()} />
       )}
-      <p role="status" aria-live="polite" className="mt-3 text-sm">
-        {samples.length < 2 ? 'Collecting samples…' : `${String(samples.length)} samples collected`}
+      <p className="mt-3 text-sm">{paused ? `Sampling paused · ${sampleStatus}` : sampleStatus}</p>
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
       </p>
       <div
         role="region"
         aria-label="Per-partition lag diagnostics"
         tabIndex={0}
-        className="mt-3 overflow-auto focus-visible:ring-2 focus-visible:ring-ring"
+        className="mt-3 overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
         <table className="w-full text-left text-sm">
           <thead>
@@ -96,7 +113,7 @@ function LagSession({ groupId, profile }: { readonly groupId: string; readonly p
           role="region"
           aria-label="Lag sample history"
           tabIndex={0}
-          className="max-h-64 overflow-auto focus-visible:ring-2 focus-visible:ring-ring"
+          className="max-h-64 overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           <table className="w-full text-left text-sm">
             <thead>

@@ -11,6 +11,12 @@
   outline-offset: -2px;
 }
 
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid CanvasText !important;
+  }
+}
+
 /* Keep loading and state changes perceivable without decorative motion. */
 @media (prefers-reduced-motion: reduce) {
   *,

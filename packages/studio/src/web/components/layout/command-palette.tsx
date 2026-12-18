@@ -75,7 +75,7 @@ export function CommandPalette() {
 
   return (
     <>
-      <Button type="button" variant="outline" size="lg" onClick={openPalette} aria-label="Open command palette">
+      <Button type="button" variant="outline" size="lg" onClick={openPalette}>
         <Command className="size-4" aria-hidden="true" />
         <span className="max-lg:sr-only">Jump to…</span>
         <kbd
@@ -109,7 +109,7 @@ export function CommandPalette() {
         >
           <DialogTitle className="sr-only">Command palette</DialogTitle>
           <DialogDescription className="sr-only">Jump to any page in the studio.</DialogDescription>
-          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+          <div className="flex items-center gap-2 rounded-t-xl border-b border-border px-4 py-3 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring">
             <Command className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               ref={inputRef}
@@ -157,7 +157,7 @@ export function CommandPalette() {
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => go(item)}
                   className={cn(
-                    'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm outline-none',
+                    'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
                     index === activeIndex ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-muted/50',
                   )}
                 >

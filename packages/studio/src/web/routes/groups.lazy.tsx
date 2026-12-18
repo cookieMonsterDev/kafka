@@ -56,14 +56,14 @@ function KindToggle({ kind, onChange }: { readonly kind: GroupKind; readonly onC
       onValueChange={(value) => onChange(value as GroupKind)}
       orientation="horizontal"
       aria-label="Group protocol"
-      className="flex flex-wrap gap-1 rounded-lg border border-border p-1"
+      className="flex flex-wrap gap-1 rounded-lg border border-border-strong p-1"
     >
       {(Object.keys(KIND_LABEL) as GroupKind[]).map((value) => (
         <RadioGroup.Item
           key={value}
           value={value}
           className={cn(
-            'rounded-md px-3 py-1 text-sm outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+            'rounded-md px-3 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
             kind === value ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
           )}
         >
@@ -155,7 +155,7 @@ function GroupsPage() {
                     <Link
                       to={KIND_ROUTE[kind]}
                       params={{ groupId: group.groupId }}
-                      className="flex items-center justify-between gap-3 px-4 py-3 text-sm outline-none hover:bg-muted/40 focus-visible:bg-muted/40"
+                      className="flex items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                     >
                       <span className="min-w-0 truncate font-medium">{group.groupId}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">{group.protocolType}</span>

@@ -11,7 +11,7 @@ const badgeVariants = cva(
         default: 'border-transparent bg-muted text-muted-foreground',
         accent: 'border-primary/25 bg-primary/12 text-primary',
         outline: 'border-border text-muted-foreground',
-        destructive: 'border-destructive/30 bg-destructive/15 text-destructive',
+        destructive: 'border-destructive/30 bg-destructive/15 text-destructive-foreground',
       },
     },
     defaultVariants: { variant: 'default' },

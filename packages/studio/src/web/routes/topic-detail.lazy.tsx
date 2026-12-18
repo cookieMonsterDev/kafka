@@ -7,6 +7,7 @@ import { ConfigEditor } from '../components/topics/config-editor';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { ErrorState } from '../components/ui/error-state';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { addPartitions, alterTopicConfigs, deleteTopic, getTopic, topicQueryKeys } from '../lib/topics-api';
@@ -126,34 +127,29 @@ function TopicDetailPage() {
           <>
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Partitions</h2>
-              <div
-                tabIndex={0}
-                role="region"
-                aria-label="Partitions table, scroll horizontally for more columns"
-                className="mt-3 overflow-x-auto"
-              >
+              <HorizontalScrollRegion label="Partitions table, scroll horizontally for more columns" className="mt-3">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                         Partition
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                         Leader
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                         Replicas
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                         ISR
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                         Earliest
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                         Latest
                       </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
+                      <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                         Size
                       </th>
                     </tr>
@@ -161,13 +157,13 @@ function TopicDetailPage() {
                   <tbody>
                     {data.partitions.map((partition) => (
                       <tr key={partition.partitionIndex} className="border-b border-border last:border-0">
-                        <td className="px-3 py-2">{partition.partitionIndex}</td>
-                        <td className="px-3 py-2">{partition.leader}</td>
-                        <td className="px-3 py-2">{partition.replicas.join(', ')}</td>
-                        <td className="px-3 py-2">{partition.isr.join(', ')}</td>
-                        <td className="px-3 py-2">{partition.earliestOffset ?? '—'}</td>
-                        <td className="px-3 py-2">{partition.latestOffset ?? '—'}</td>
-                        <td className="px-3 py-2">{formatBytes(partition.sizeBytes)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{partition.partitionIndex}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{partition.leader}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{partition.replicas.join(', ')}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{partition.isr.join(', ')}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{partition.earliestOffset ?? '—'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{partition.latestOffset ?? '—'}</td>
+                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{formatBytes(partition.sizeBytes)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -177,7 +173,7 @@ function TopicDetailPage() {
                         <td colSpan={6} className="px-3 py-2 text-right font-medium">
                           Total
                         </td>
-                        <td className="px-3 py-2 font-medium text-foreground">
+                        <td className="px-3 py-2 font-medium whitespace-nowrap text-foreground tabular-nums">
                           {formatBytes(
                             String(
                               // `BigInt(0)`, not a `0n` literal: the React Compiler (`compiler: true` in
@@ -195,7 +191,7 @@ function TopicDetailPage() {
                     </tfoot>
                   )}
                 </table>
-              </div>
+              </HorizontalScrollRegion>
               <div className="mt-4">
                 <AddPartitionsControl topic={name} currentCount={data.partitions.length} />
               </div>

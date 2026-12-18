@@ -118,7 +118,7 @@ export function SessionBoundary({ children }: { readonly children: ReactNode }) 
               value={tokenInput}
               onChange={(event) => setTokenInput(event.target.value)}
               placeholder="Paste the configured session token"
-              className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:text-sm"
             />
           </div>
           {displayedError !== null && (

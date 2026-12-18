@@ -3,6 +3,7 @@ import { createLazyRoute } from '@tanstack/react-router';
 import type { StreamsGroupTasks } from '../../shared/contracts/group';
 import { PageLayout } from '../components/layout/page';
 import { ErrorState } from '../components/ui/error-state';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Skeleton } from '../components/ui/skeleton';
 import { getStreamsGroup, streamsGroupQueryKeys } from '../lib/groups-api';
 
@@ -85,7 +86,7 @@ function StreamsGroupDetailPage() {
                   than the topology needs.
                 </p>
               ) : (
-                <div tabIndex={0} role="region" aria-label="Subtopologies table" className="mt-3 overflow-x-auto">
+                <HorizontalScrollRegion label="Subtopologies table" className="mt-3">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -108,13 +109,13 @@ function StreamsGroupDetailPage() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </HorizontalScrollRegion>
               )}
             </div>
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Members</h2>
-              <div tabIndex={0} role="region" aria-label="Members table" className="mt-3 overflow-x-auto">
+              <HorizontalScrollRegion label="Members table" className="mt-3">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -141,7 +142,7 @@ function StreamsGroupDetailPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </HorizontalScrollRegion>
             </div>
           </>
         )}

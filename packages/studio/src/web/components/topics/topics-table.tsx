@@ -4,6 +4,7 @@ import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-tab
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { TopicListEntry } from '../../../shared/contracts/topic';
 import { topicAccentClass } from '../../lib/topic-accent';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 
 const ROW_HEIGHT_PX = 40;
 
@@ -63,75 +64,73 @@ export function TopicsTable({ topics, emptyState }: TopicsTableProps) {
   });
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border">
-      <div
-        ref={scrollRef}
-        tabIndex={0}
-        role="region"
-        aria-label="Topics table, scroll horizontally for more columns"
-        className="max-h-[60vh] scroll-pt-10 overflow-auto"
-      >
-        <div className="min-w-lg">
-          {/* Explicit roles keep table semantics that display: grid/flex/block would otherwise drop. */}
-          <table aria-label="Topics" aria-rowcount={rows.length + 1} role="table" className="grid w-full text-sm">
-            <thead role="rowgroup" className="sticky top-0 z-10 grid bg-card">
-              {table.getHeaderGroups().map((headerGroup) => (
+    <HorizontalScrollRegion
+      label="Topics table, scroll horizontally for more columns"
+      surface="background"
+      viewportRef={scrollRef}
+      className="overflow-hidden rounded-xl border border-border"
+      viewportClassName="max-h-[60vh] scroll-pt-10 overflow-auto"
+    >
+      <div className="min-w-lg">
+        {/* Explicit roles keep table semantics that display: grid/flex/block would otherwise drop. */}
+        <table aria-label="Topics" aria-rowcount={rows.length + 1} role="table" className="grid w-full text-sm">
+          <thead role="rowgroup" className="sticky top-0 z-10 grid bg-card">
+            {table.getHeaderGroups().map((headerGroup) => (
+              <tr
+                key={headerGroup.id}
+                role="row"
+                aria-rowindex={1}
+                className="flex border-b border-border bg-muted/40 text-left"
+              >
+                {headerGroup.headers.map((header) => (
+                  <th
+                    key={header.id}
+                    role="columnheader"
+                    scope="col"
+                    className="min-w-0 flex-1 px-3 py-2 text-xs font-medium text-muted-foreground"
+                  >
+                    {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                  </th>
+                ))}
+              </tr>
+            ))}
+          </thead>
+          <tbody
+            role="rowgroup"
+            style={{ height: `${String(virtualizer.getTotalSize())}px`, position: 'relative', display: 'block' }}
+          >
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const row = rows[virtualRow.index];
+              if (row === undefined) return null;
+              return (
                 <tr
-                  key={headerGroup.id}
+                  key={row.id}
                   role="row"
-                  aria-rowindex={1}
-                  className="flex border-b border-border bg-muted/40 text-left"
+                  data-index={virtualRow.index}
+                  ref={virtualizer.measureElement}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    minHeight: `${String(ROW_HEIGHT_PX)}px`,
+                    transform: `translateY(${String(virtualRow.start)}px)`,
+                  }}
+                  aria-rowindex={virtualRow.index + 2}
+                  className="flex items-center border-b border-border last:border-0 hover:bg-muted/40 focus-within:bg-muted/40"
                 >
-                  {headerGroup.headers.map((header) => (
-                    <th
-                      key={header.id}
-                      role="columnheader"
-                      scope="col"
-                      className="min-w-0 flex-1 px-3 py-2 text-xs font-medium text-muted-foreground"
-                    >
-                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
-                    </th>
+                  {row.getAllCells().map((cell) => (
+                    <td key={cell.id} role="cell" className="min-w-0 flex-1 px-3 py-2">
+                      <table.FlexRender cell={cell} />
+                    </td>
                   ))}
                 </tr>
-              ))}
-            </thead>
-            <tbody
-              role="rowgroup"
-              style={{ height: `${String(virtualizer.getTotalSize())}px`, position: 'relative', display: 'block' }}
-            >
-              {virtualizer.getVirtualItems().map((virtualRow) => {
-                const row = rows[virtualRow.index];
-                if (row === undefined) return null;
-                return (
-                  <tr
-                    key={row.id}
-                    role="row"
-                    data-index={virtualRow.index}
-                    ref={virtualizer.measureElement}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      minHeight: `${String(ROW_HEIGHT_PX)}px`,
-                      transform: `translateY(${String(virtualRow.start)}px)`,
-                    }}
-                    aria-rowindex={virtualRow.index + 2}
-                    className="flex items-center border-b border-border last:border-0 hover:bg-muted/40 focus-within:bg-muted/40"
-                  >
-                    {row.getAllCells().map((cell) => (
-                      <td key={cell.id} role="cell" className="min-w-0 flex-1 px-3 py-2">
-                        <table.FlexRender cell={cell} />
-                      </td>
-                    ))}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {rows.length === 0 && emptyState}
-        </div>
+              );
+            })}
+          </tbody>
+        </table>
+        {rows.length === 0 && emptyState}
       </div>
-    </div>
+    </HorizontalScrollRegion>
   );
 }

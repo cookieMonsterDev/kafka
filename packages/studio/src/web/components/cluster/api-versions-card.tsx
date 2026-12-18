@@ -5,6 +5,7 @@ import { Badge } from '../ui/badge';
 import { SelectInput } from '../ui/base-select';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { EmptyState } from '../ui/empty-state';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import { QueryBoundary } from '../ui/query-boundary';
 import { Skeleton } from '../ui/skeleton';
 import { apiVersionsQueryKey, fetchApiVersions } from '../../lib/api';
@@ -37,11 +38,10 @@ function VersionUsed({ api }: { readonly api: ApiVersionView }) {
 
 function ApiVersionsTable({ broker }: { readonly broker: BrokerApiVersionsView }) {
   return (
-    <div
-      tabIndex={0}
-      role="region"
-      aria-label={`API versions of broker ${String(broker.nodeId)}, scroll for more rows and columns`}
-      className="max-h-112 overflow-auto rounded-lg border border-border"
+    <HorizontalScrollRegion
+      label={`API versions of broker ${String(broker.nodeId)}, scroll for more rows and columns`}
+      className="overflow-hidden rounded-lg border border-border"
+      viewportClassName="max-h-112 overflow-auto"
     >
       <table className="w-full text-sm">
         <caption className="sr-only">
@@ -49,16 +49,16 @@ function ApiVersionsTable({ broker }: { readonly broker: BrokerApiVersionsView }
         </caption>
         <thead className="sticky top-0 z-10 bg-card">
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
               API
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
               Key
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
               Broker versions
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
               Version used
             </th>
           </tr>
@@ -69,18 +69,18 @@ function ApiVersionsTable({ broker }: { readonly broker: BrokerApiVersionsView }
               <th scope="row" className="px-3 py-2 text-left font-normal whitespace-nowrap" translate="no">
                 {api.apiName ?? <span className="text-muted-foreground">Unknown</span>}
               </th>
-              <td className="px-3 py-2 tabular-nums">{api.apiKey}</td>
+              <td className="px-3 py-2 whitespace-nowrap tabular-nums">{api.apiKey}</td>
               <td className="px-3 py-2 tabular-nums whitespace-nowrap">
                 <BrokerRange versions={api.brokerVersions} />
               </td>
-              <td className="px-3 py-2 tabular-nums">
+              <td className="px-3 py-2 whitespace-nowrap tabular-nums">
                 <VersionUsed api={api} />
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-    </div>
+    </HorizontalScrollRegion>
   );
 }
 

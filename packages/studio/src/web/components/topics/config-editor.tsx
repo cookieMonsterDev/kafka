@@ -3,6 +3,7 @@ import type { AlterTopicConfigsRequest, TopicConfigEntry } from '../../../shared
 import { formatConfigDuration } from '../../lib/topic-config-display';
 import { validateTopicConfigValue } from '../../lib/topic-config-schema';
 import { Button } from '../ui/button';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import { Input } from '../ui/input';
 
 export interface ConfigEditorProps {
@@ -113,11 +114,9 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
           {visible.length} of {configs.length} settings
         </p>
       </div>
-      <div
-        tabIndex={0}
-        role="region"
-        aria-label="Topic configuration, scroll horizontally for more columns"
-        className="overflow-x-auto rounded-xl border border-border"
+      <HorizontalScrollRegion
+        label="Topic configuration, scroll horizontally for more columns"
+        className="overflow-hidden rounded-xl border border-border"
       >
         <table className="w-full text-sm">
           <thead>
@@ -195,7 +194,7 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
             })}
           </tbody>
         </table>
-      </div>
+      </HorizontalScrollRegion>
       <div className="flex items-center justify-end gap-2">
         {dirtyCount > 0 && (
           <span className="text-sm text-muted-foreground">

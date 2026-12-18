@@ -19,6 +19,7 @@ import {
 import { parseMessageQuery, correlationPredicates } from '../../shared/message-query';
 import { PageLayout } from '../components/layout/page';
 import { Button } from '../components/ui/button';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Input } from '../components/ui/input';
 import { apiSend, fetchHealth, healthQueryKey } from '../lib/api';
 import { decodeMessageField } from '../lib/decode';
@@ -349,12 +350,7 @@ function DebugWorkspace({
                 Export results and coverage
               </Button>
             </div>
-            <div
-              role="region"
-              aria-label="Search results"
-              tabIndex={0}
-              className="overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-            >
+            <HorizontalScrollRegion label="Search results" viewportClassName="overflow-auto">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr>
@@ -414,7 +410,7 @@ function DebugWorkspace({
                 </tbody>
               </table>
               {records.length === 0 && <p className="p-4">No matches within the reported scan coverage.</p>}
-            </div>
+            </HorizontalScrollRegion>
             <div className="flex items-center gap-2">
               <Button variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>
                 Previous

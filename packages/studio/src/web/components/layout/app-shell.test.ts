@@ -43,13 +43,23 @@ function renderAppShell(initialPath: string, mobile = false) {
       ),
     notFoundComponent: () => createElement('h1', null, 'Page not found'),
   });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: () => createElement('h2', null, 'Cluster overview'),
+  });
   const topicsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/topics',
     component: () => createElement('h2', null, 'Topic list'),
   });
+  const topicDetailRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/topics/$name',
+    component: () => createElement('h2', null, 'Topic detail'),
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([topicsRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, topicsRoute, topicDetailRoute]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   render(createElement(RouterProvider, { router }));
@@ -110,6 +120,24 @@ describe('AppShell accessibility', () => {
 
     await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
     expect(nav.className).toContain('w-16');
+    client.clear();
+  });
+
+  it('hides non-final parent breadcrumb items and separators below sm so the active title does not truncate', async () => {
+    const client = renderAppShell('/', true);
+
+    const breadcrumb = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    const items = within(breadcrumb).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]?.className).toContain('max-sm:hidden');
+    expect(items[1]?.className).not.toContain('max-sm:hidden');
+
+    const separator = within(items[1]!).getByText('/');
+    expect(separator.className).toContain('max-sm:hidden');
+
+    const current = within(breadcrumb).getByText('Overview');
+    expect(current.getAttribute('aria-current')).toBe('page');
+    expect(current.className).not.toContain('max-sm:hidden');
     client.clear();
   });
 });

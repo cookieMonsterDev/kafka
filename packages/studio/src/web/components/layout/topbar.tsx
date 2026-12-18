@@ -114,9 +114,12 @@ export function Topbar() {
         <nav aria-label="Breadcrumb" className="ml-1 min-w-0">
           <ol className="flex min-w-0 items-center gap-2 text-lg">
             {crumbs.map((crumb, index) => (
-              <li key={crumb.label} className="flex min-w-0 items-center gap-2">
+              <li
+                key={crumb.label}
+                className={cn('flex min-w-0 items-center gap-2', index < lastCrumbIndex && 'max-sm:hidden')}
+              >
                 {index > 0 && (
-                  <span aria-hidden="true" className="text-muted-foreground/60">
+                  <span aria-hidden="true" className="text-muted-foreground/60 max-sm:hidden">
                     /
                   </span>
                 )}

@@ -5,7 +5,7 @@ import { useTerminal } from '../components/terminal/terminal-context';
 import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
 
-export const Route = createLazyRoute('/console')({ component: TerminalPage });
+export const Route = createLazyRoute('/terminal')({ component: TerminalPage });
 
 function TerminalPage() {
   const { mode, mounted, open } = useTerminal();

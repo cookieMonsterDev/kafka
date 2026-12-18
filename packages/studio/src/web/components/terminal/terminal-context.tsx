@@ -4,7 +4,14 @@ import { useLocation, useRouter } from '@tanstack/react-router';
 export type TerminalMode = 'hidden' | 'docked' | 'expanded';
 
 /** Dedicated route that shows the terminal expanded across the workspace. */
-export const TERMINAL_ROUTE = '/console';
+export const TERMINAL_ROUTE = '/terminal';
+
+/** Legacy route that redirects to `/terminal` and must not be remembered as a Restore target. */
+const LEGACY_TERMINAL_ROUTE = '/console';
+
+function isTerminalRoute(pathname: string): boolean {
+  return pathname === TERMINAL_ROUTE || pathname === LEGACY_TERMINAL_ROUTE;
+}
 
 /** Matches `AppShell`'s `md` breakpoint so navigation hides an expanded terminal on narrow viewports. */
 const NOT_MOBILE_QUERY = '(min-width: 768px)';
@@ -37,16 +44,16 @@ export function TerminalProvider({ children }: { readonly children: ReactNode })
     pathname === TERMINAL_ROUTE ? 'expanded' : 'unopened',
   );
   const [prevPathname, setPrevPathname] = useState(pathname);
-  const lastNonTerminalHref = useRef<string>(pathname === TERMINAL_ROUTE ? '/' : href);
+  const lastNonTerminalHref = useRef<string>(isTerminalRoute(pathname) ? '/' : href);
 
   useEffect(() => {
-    if (pathname !== TERMINAL_ROUTE) {
+    if (!isTerminalRoute(pathname)) {
       lastNonTerminalHref.current = href;
     }
   }, [pathname, href]);
 
   // Keep terminal presentation synchronized with route transitions during render (no flash frame):
-  // visiting `/console` expands the shell, while navigating to any other route downgrades an
+  // visiting `/terminal` expands the shell, while navigating to any other route downgrades an
   // expanded terminal so the destination page is immediately visible and focusable.
   if (pathname !== prevPathname) {
     setPrevPathname(pathname);

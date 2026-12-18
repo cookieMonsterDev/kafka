@@ -9,6 +9,7 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  redirect,
   RouterProvider,
 } from '@tanstack/react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -108,7 +109,15 @@ function renderWorkspace(options?: { initialPath?: string; basepath?: string; is
   const consoleRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/console',
-    component: function ConsoleFallback() {
+    beforeLoad: () => {
+      redirect({ to: '/terminal', replace: true, throw: true });
+    },
+  });
+
+  const terminalRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/terminal',
+    component: function TerminalFallback() {
       const { mode, mounted, open } = useTerminal();
       if (mode !== 'hidden') return null;
       return createElement(
@@ -131,6 +140,7 @@ function renderWorkspace(options?: { initialPath?: string; basepath?: string; is
       page('/board', 'Board page'),
       page('/groups', 'Consumer groups page'),
       consoleRoute,
+      terminalRoute,
       page('/settings', 'Settings page'),
     ]),
     history: createMemoryHistory({ initialEntries: [options?.initialPath ?? '/'] }),
@@ -142,7 +152,7 @@ function renderWorkspace(options?: { initialPath?: string; basepath?: string; is
 }
 
 describe('TerminalProvider route synchronization', () => {
-  it('stays on /console when Terminal is clicked, with only Terminal active in the sidebar', async () => {
+  it('stays on /terminal when Terminal is clicked, with only Terminal active in the sidebar', async () => {
     const user = userEvent.setup();
     const router = renderWorkspace();
     await screen.findByRole('heading', { name: 'Cluster page' });
@@ -154,16 +164,29 @@ describe('TerminalProvider route synchronization', () => {
 
     await user.click(terminalLink);
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/console'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/terminal'));
     expect(terminalLink.classList.contains('active')).toBe(true);
     expect(clusterLink.classList.contains('active')).toBe(false);
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded');
     expect(screen.getByTestId('route-content').hidden).toBe(true);
   });
 
-  it('downgrades expanded terminal to docked on desktop when navigating to another route', async () => {
+  it('redirects legacy /console links to /terminal and restores cleanly to /', async () => {
     const user = userEvent.setup();
     const router = renderWorkspace({ initialPath: '/console', isMobile: false });
+    await waitFor(() => expect(router.state.location.pathname).toBe('/terminal'));
+    expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded');
+    expect(screen.getByRole('link', { name: 'Terminal' }).classList.contains('active')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Restore terminal' }));
+    await screen.findByRole('heading', { name: 'Cluster page' });
+    expect(router.state.location.pathname).toBe('/');
+    expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('docked');
+  });
+
+  it('downgrades expanded terminal to docked on desktop when navigating to another route', async () => {
+    const user = userEvent.setup();
+    const router = renderWorkspace({ initialPath: '/terminal', isMobile: false });
     await waitFor(() => expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded'));
 
     await user.click(screen.getByRole('link', { name: 'Settings' }));
@@ -178,7 +201,7 @@ describe('TerminalProvider route synchronization', () => {
 
   it('downgrades expanded terminal to hidden on mobile while keeping the session mounted', async () => {
     const user = userEvent.setup();
-    const router = renderWorkspace({ initialPath: '/console', isMobile: true });
+    const router = renderWorkspace({ initialPath: '/terminal', isMobile: true });
     await waitFor(() => expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded'));
 
     await user.click(screen.getByRole('link', { name: 'Settings' }));
@@ -191,7 +214,7 @@ describe('TerminalProvider route synchronization', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
   });
 
-  it('downgrades expanded terminal opened on a non-console route when navigating away or clicking the same route', async () => {
+  it('downgrades expanded terminal opened on a non-terminal route when navigating away or clicking the same route', async () => {
     const user = userEvent.setup();
     renderWorkspace({ initialPath: '/topics', isMobile: false });
     await screen.findByRole('heading', { name: 'Topics page' });
@@ -220,7 +243,7 @@ describe('TerminalProvider route synchronization', () => {
 
   it('downgrades expanded terminal and moves focus to main when navigating via ⌘K from inside the terminal', async () => {
     const user = userEvent.setup();
-    const router = renderWorkspace({ initialPath: '/console', isMobile: false });
+    const router = renderWorkspace({ initialPath: '/terminal', isMobile: false });
     await waitFor(() => expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded'));
 
     const terminalInput = screen.getByRole('textbox', { name: 'Kafka terminal input' });
@@ -238,13 +261,13 @@ describe('TerminalProvider route synchronization', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
   });
 
-  it('returns to the previous route in docked mode when Restore is clicked on /console, preserving basepath', async () => {
+  it('returns to the previous route in docked mode when Restore is clicked on /terminal, preserving basepath', async () => {
     const user = userEvent.setup();
     const router = renderWorkspace({ initialPath: '/kafka/topics/orders', basepath: '/kafka', isMobile: false });
     await screen.findByRole('heading', { name: 'Topic detail page' });
 
     await user.click(screen.getByRole('link', { name: 'Terminal' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/console'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/terminal'));
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded');
 
     await user.click(screen.getByRole('button', { name: 'Restore terminal' }));
@@ -255,9 +278,9 @@ describe('TerminalProvider route synchronization', () => {
     expect(screen.getByTestId('route-content').hidden).toBe(false);
   });
 
-  it('reopens expanded when toggled or clicked again on /console after minimize or terminate', async () => {
+  it('reopens expanded when toggled or clicked again on /terminal after minimize or terminate', async () => {
     const user = userEvent.setup();
-    renderWorkspace({ initialPath: '/console', isMobile: false });
+    renderWorkspace({ initialPath: '/terminal', isMobile: false });
     await waitFor(() => expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded'));
 
     await user.click(screen.getByRole('button', { name: 'Minimize terminal' }));
@@ -265,7 +288,7 @@ describe('TerminalProvider route synchronization', () => {
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('hidden');
     expect(screen.getByTestId('terminal-panel').dataset.mounted).toBe('true');
 
-    // Topbar toggle on /console reopens expanded rather than docked over an empty route.
+    // Topbar toggle on /terminal reopens expanded rather than docked over an empty route.
     await user.click(screen.getByRole('button', { name: 'Toggle terminal' }));
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded');
 
@@ -273,15 +296,15 @@ describe('TerminalProvider route synchronization', () => {
     await screen.findByRole('heading', { name: 'Terminal session ended' });
     expect(screen.getByTestId('terminal-panel').dataset.mounted).toBe('false');
 
-    // Clicking Terminal in the sidebar while already on /console reopens expanded.
+    // Clicking Terminal in the sidebar while already on /terminal reopens expanded.
     await user.click(screen.getByRole('link', { name: 'Terminal' }));
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded');
     expect(screen.getByTestId('terminal-panel').dataset.mounted).toBe('true');
   });
 
-  it('falls back to / in docked mode when Restore is clicked after landing directly on /console', async () => {
+  it('falls back to / in docked mode when Restore is clicked after landing directly on /terminal', async () => {
     const user = userEvent.setup();
-    const router = renderWorkspace({ initialPath: '/kafka/console', basepath: '/kafka', isMobile: false });
+    const router = renderWorkspace({ initialPath: '/kafka/terminal', basepath: '/kafka', isMobile: false });
     await waitFor(() => expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded'));
 
     await user.click(screen.getByRole('button', { name: 'Restore terminal' }));

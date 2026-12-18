@@ -13,7 +13,7 @@ describe('getPageInfo', () => {
     expect(getPageInfo('/groups/billing/extra')).toEqual({ title: null, crumbs: [] });
   });
 
-  it('titles /console as Terminal so the breadcrumb matches the sidebar and terminal header', () => {
-    expect(getPageInfo('/console')).toEqual({ title: 'Terminal', crumbs: [{ label: 'Terminal' }] });
+  it('titles /terminal as Terminal so the breadcrumb matches the sidebar and terminal header', () => {
+    expect(getPageInfo('/terminal')).toEqual({ title: 'Terminal', crumbs: [{ label: 'Terminal' }] });
   });
 });

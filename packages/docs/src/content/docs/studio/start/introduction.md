@@ -53,9 +53,9 @@ Read [Debug event flows](../../guides/debugger/) for coverage limits and setup.
 Use **Terminal** in the top bar to open the Kafka shell below any page. Its header can expand it
 across the workspace, restore the dock, minimize it, or end the session. Drag the top edge to
 resize it, or focus the separator and use arrow keys. The shell keeps its session as you navigate
-or minimize it. Switching profiles or ending the session starts a fresh shell. The sidebar's **Terminal** entry and `/console` route open the expanded shell, and navigating to
-another page automatically returns an expanded terminal to the dock (or minimizes it on narrow
-screens).
+or minimize it. Switching profiles or ending the session starts a fresh shell. The sidebar's **Terminal** entry and `/terminal` route (with older `/console` links redirecting to
+`/terminal`) open the expanded shell, and navigating to another page automatically returns an
+expanded terminal to the dock (or minimizes it on narrow screens).
 
 The shell uses the real `kafka-cli` parser, help, output formatting and confirmation checks.
 A leading `kafka` is optional. Try `help`, `topic list`, `topic create orders --partitions 3`,

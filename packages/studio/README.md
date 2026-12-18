@@ -130,9 +130,9 @@ Use **Terminal** in the top bar to open a resizable shell below any page. Drag i
 focus the separator and use arrow keys) to resize it. The header expands it to fill the workspace,
 restores it to the dock, minimizes it, or ends the session. Navigation and minimizing keep the
 session, history and scrollback; ending the session or switching profiles starts a fresh shell.
-The sidebar's **Terminal** entry and `/console` route open the expanded shell, and navigating to
-another page automatically returns an expanded terminal to the dock (or minimizes it on narrow
-screens).
+The sidebar's **Terminal** entry and `/terminal` route (with older `/console` links redirecting to
+`/terminal`) open the expanded shell, and navigating to another page automatically returns an
+expanded terminal to the dock (or minimizes it on narrow screens).
 
 The prompt follows output like a normal terminal. Enter runs; Tab completes CLI commands, flags,
 allowed values and live topic/group names; arrows edit or recall history. **Ctrl+C** interrupts a

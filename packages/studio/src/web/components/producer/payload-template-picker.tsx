@@ -67,9 +67,9 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
       <Select value={templateId ?? undefined} onValueChange={applyTemplate}>
-        <SelectTrigger size="sm" className="w-56" aria-label="Payload template">
+        <SelectTrigger size="sm" className="min-w-36 flex-1 sm:w-56 sm:flex-none" aria-label="Payload template">
           <SelectValue placeholder="Use a template…" />
         </SelectTrigger>
         <SelectContent>

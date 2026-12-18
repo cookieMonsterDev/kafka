@@ -99,4 +99,17 @@ describe('AppShell accessibility', () => {
     expect(closeButton.className).toContain('size-11');
     client.clear();
   });
+
+  it('collapses the desktop sidebar without animating layout width', async () => {
+    const user = userEvent.setup();
+    const client = renderAppShell('/topics');
+
+    const nav = await screen.findByRole('navigation', { name: 'Primary' });
+    expect(nav.className).not.toContain('transition-[width]');
+    expect(nav.className).toContain('w-64');
+
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(nav.className).toContain('w-16');
+    client.clear();
+  });
 });

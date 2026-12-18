@@ -93,10 +93,7 @@ export function Sidebar() {
   return (
     <nav
       aria-label="Primary"
-      className={cn(
-        'flex shrink-0 flex-col border-r border-border bg-sidebar transition-[width] duration-150',
-        collapsed ? 'w-16' : 'w-64',
-      )}
+      className={cn('flex shrink-0 flex-col border-r border-border bg-sidebar', collapsed ? 'w-16' : 'w-64')}
     >
       <div className={cn('flex h-16 shrink-0 items-center gap-2.5 px-3', collapsed && 'justify-center px-0')}>
         <BrandMark />

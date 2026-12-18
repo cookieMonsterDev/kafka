@@ -101,7 +101,8 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
   records; `consume orders --tail` follows new ones until Ctrl+C.
 - Tab completes, arrows edit/recall history, Ctrl+C interrupts, Ctrl+L or `clear` clears the display,
   Shift+Tab leaves focus, and `exit` ends the session. Destructive commands retain CLI confirmation.
-- Navigation and minimizing retain the session. Changing profiles or ending it starts a new shell.
+- Navigation and minimizing retain the session; navigating to another page while expanded docks
+  the terminal (or minimizes it on narrow screens). Changing profiles or ending it starts a new shell.
 - Server-side read-only mode denies writes and produce. Host-file and connection flags, local
   CLI commands, OS commands and pipelines are unavailable.
 

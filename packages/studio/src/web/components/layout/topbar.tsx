@@ -39,7 +39,7 @@ export function getPageInfo(pathname: string): { readonly title: string | null; 
   if (pathname === '/debug') return { title: 'Debugger', crumbs: [{ label: 'Debugger' }] };
   if (pathname === '/board') return { title: 'Board', crumbs: [{ label: 'Board' }] };
   if (pathname === '/groups') return { title: 'Consumer groups', crumbs: [{ label: 'Consumer groups' }] };
-  if (pathname === '/console') return { title: 'Console', crumbs: [{ label: 'Console' }] };
+  if (pathname === '/console') return { title: 'Terminal', crumbs: [{ label: 'Terminal' }] };
   if (pathname === '/settings') return { title: 'Settings', crumbs: [{ label: 'Settings' }] };
   const topicName = detailName(pathname, '/topics/');
   if (topicName !== undefined) {

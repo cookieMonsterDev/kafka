@@ -1,11 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useLocation } from '@tanstack/react-router';
 import { Badge } from '../ui/badge';
 import { Skeleton } from '../ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { listTopics, topicQueryKeys } from '../../lib/topics-api';
 import { cn } from '../../lib/utils';
+import { TERMINAL_ROUTE, useOptionalTerminal } from '../terminal/terminal-context';
 import { WORKSPACE_PAGES, type PageRoute } from './workspace-pages';
 
 interface NavItem {
@@ -75,6 +76,20 @@ function NavItemContent({ item, collapsed }: { readonly item: NavItem; readonly 
 }
 
 function NavItem({ item, collapsed, onNavigate }: { readonly item: NavItem } & SidebarNavProps) {
+  const terminal = useOptionalTerminal();
+  const pathname = useLocation({ select: (location) => location.pathname });
+
+  function handleClick(): void {
+    if (item.to === pathname) {
+      if (item.to === TERMINAL_ROUTE) {
+        terminal?.open('expanded');
+      } else {
+        terminal?.collapseExpanded();
+      }
+    }
+    onNavigate?.();
+  }
+
   const content =
     item.to === undefined ? (
       <button type="button" disabled className={cn(itemClassName, 'w-full cursor-not-allowed opacity-60')}>
@@ -86,7 +101,7 @@ function NavItem({ item, collapsed, onNavigate }: { readonly item: NavItem } & S
         activeOptions={item.exact === true ? { exact: true } : undefined}
         activeProps={{ className: 'active' }}
         className={cn(itemClassName, collapsed && 'justify-center px-0')}
-        onClick={onNavigate}
+        onClick={handleClick}
       >
         <NavItemContent item={item} collapsed={collapsed} />
       </Link>

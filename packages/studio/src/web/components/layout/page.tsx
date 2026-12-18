@@ -24,20 +24,14 @@ export function PageLayout({ toolbar, rail, railLabel, children }: PageLayoutPro
           {toolbar}
         </div>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 xl:overflow-hidden">
-        <div className="min-w-0 flex-1 overflow-y-auto p-4 scrollbar-gutter-stable lg:p-6">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-stable xl:flex-row xl:overflow-hidden">
+        <div className="min-w-0 shrink-0 overflow-y-auto p-4 max-xl:overflow-y-visible lg:p-6 xl:flex-1 xl:shrink xl:scrollbar-gutter-stable">
           <div className="mx-auto w-full max-w-[110rem]">{children}</div>
-          {rail !== undefined && (
-            <div className="mt-6 flex flex-col gap-4 xl:hidden">
-              <h2 className="sr-only">{railLabel ?? 'Details'}</h2>
-              {rail}
-            </div>
-          )}
         </div>
         {rail !== undefined && (
           <aside
             aria-label={railLabel ?? 'Details'}
-            className="hidden w-80 shrink-0 flex-col gap-4 overflow-y-auto bg-sidebar p-4 scrollbar-gutter-stable xl:flex"
+            className="flex shrink-0 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 max-xl:overflow-y-visible lg:px-6 lg:pt-0 lg:pb-6 xl:w-80 xl:bg-sidebar xl:p-4 xl:scrollbar-gutter-stable"
           >
             {rail}
           </aside>

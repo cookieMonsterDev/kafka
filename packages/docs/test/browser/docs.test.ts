@@ -97,11 +97,14 @@ test('the Studio demo runs on its sample cluster and the toolbar resizes the fra
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(studioDemoPath);
   const demo = page.frameLocator(studioDemoFrame);
-  await expect(demo.getByText('Connected to a Kafka cluster')).toBeVisible();
+  await expect(demo.getByRole('region', { name: 'Cluster status' })).toContainText('Connected');
   // Studio scrolls inside its shell; a scrollable document would slide the sidebar out of view.
   const demoDocument = page.frames().find((frame) => frame.url().includes('/studio-demo/'));
   expect(await demoDocument?.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
-  await demo.getByRole('link', { name: 'Browse topics' }).click();
+  await demo
+    .getByRole('navigation')
+    .getByRole('link', { name: /^Topics/ })
+    .click();
   await expect(demo.getByRole('link', { name: 'orders', exact: true })).toBeVisible();
 
   const frame = page.locator(studioDemoFrame);

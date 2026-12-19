@@ -1,7 +1,7 @@
-import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../shared/contracts/settings';
+import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../shared/contracts/security';
 import { apiGet } from './api';
 
-export const settingsQueryKeys = {
+export const securityQueryKeys = {
   acls: ['acls'] as const,
   quotas: ['quotas'] as const,
   transactions: ['transactions'] as const,

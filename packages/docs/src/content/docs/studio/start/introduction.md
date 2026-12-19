@@ -18,7 +18,7 @@ implementation, no separate config format.
 create, and configure topics; produce messages (single sends and rate-limited bursts); browse and
 tail live messages; inspect consumer groups (members, per-partition lag, offset reset, deletion),
 share groups, and streams groups (subtopologies, members, and tasks); render a live topology board
-of cluster activity; and browse read-only ACL, client quota, and transaction state. Every session is authenticated, and `--read-only` is enforced
+of cluster activity; and browse read-only ACL, client quota, and transaction state on the **Security & quotas** page. Every session is authenticated, and `--read-only` is enforced
 by the server, not just hidden in the UI — see [Security](../../reference/api/#security).
 
 ## Finding your way around
@@ -40,6 +40,12 @@ In Messages, **History** reads stored records and **Live** selects a stream of n
 a mode selector, not a pause button; switch to History to stop tailing. After a dropped connection,
 Live continues from the last record it showed on each partition, and names any offsets it could not
 recover.
+
+Open **Security & quotas** for the cluster's ACLs, client quota overrides, and transactions. All
+three are read-only. One filter, shared by the three tabs, keeps the entries whose text columns
+contain every word you type (quota values are not searched), and a count shows how many entries
+match. ACL permissions show as **ALLOW** and **DENY** badges. Older `/settings` links redirect to
+`/security`.
 
 ## Debugging event flows
 

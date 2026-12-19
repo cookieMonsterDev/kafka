@@ -9,7 +9,7 @@ type TabsSize = 'default' | 'sm';
 const TabsSizeContext = React.createContext<TabsSize>('default');
 
 const tabsListVariants = cva(
-  'inline-flex flex-wrap items-center gap-1 rounded-lg border border-border-strong bg-muted/20 text-muted-foreground',
+  'inline-flex flex-wrap items-center gap-1 rounded-lg border border-border-strong/45 bg-muted/40 text-muted-foreground',
   {
     variants: {
       size: {

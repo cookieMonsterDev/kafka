@@ -110,7 +110,7 @@ function MessagesPage() {
         type="button"
         variant="outline"
         size="sm"
-        className="ml-auto shrink-0"
+        className="ml-auto shrink-0 max-sm:w-8 max-sm:gap-0 max-sm:px-0"
         disabled={filtered.length === 0}
         onClick={() => void downloadMessagesAsJsonl(filtered, filters.decoder, `${topic ?? 'messages'}.jsonl`)}
       >

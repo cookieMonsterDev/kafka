@@ -23,7 +23,7 @@ export function TopicPicker({ value, onChange, disabled = false, size = 'sm' }: 
   });
 
   return (
-    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+    <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:w-auto">
       {isError ? (
         // Compact destructive chip — `ErrorState`'s own layout is a centered full-section block.
         <div
@@ -41,7 +41,7 @@ export function TopicPicker({ value, onChange, disabled = false, size = 'sm' }: 
         </div>
       ) : (
         <Select value={value ?? undefined} onValueChange={onChange} disabled={disabled || isPending}>
-          <SelectTrigger size={size} className="w-56 max-w-full" aria-label="Topic">
+          <SelectTrigger size={size} className="min-w-36 flex-1 sm:w-56 sm:flex-none" aria-label="Topic">
             <SelectValue placeholder={isPending ? 'Loading topics…' : 'Select a topic'} />
           </SelectTrigger>
           <SelectContent>
@@ -53,7 +53,14 @@ export function TopicPicker({ value, onChange, disabled = false, size = 'sm' }: 
           </SelectContent>
         </Select>
       )}
-      <Button type="button" variant="outline" size={size} disabled={disabled} onClick={() => setCreateOpen(true)}>
+      <Button
+        type="button"
+        variant="outline"
+        size={size}
+        className="shrink-0"
+        disabled={disabled}
+        onClick={() => setCreateOpen(true)}
+      >
         <Plus className="size-4" aria-hidden="true" />
         New topic
       </Button>

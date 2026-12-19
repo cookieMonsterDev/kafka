@@ -161,6 +161,7 @@ export function Topbar() {
         <Button
           type="button"
           variant="outline"
+          className="max-sm:w-9 max-sm:gap-0 max-sm:px-0"
           onClick={() => void queryClient.invalidateQueries()}
           aria-label="Refresh data"
         >

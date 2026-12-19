@@ -262,7 +262,8 @@ describe('protocol/records/batch', () => {
   });
 
   it('compressionLevel threads through to the codec: gzip level 1 vs 9 change the encoded size', async () => {
-    const records = [encodeRecord({ key: 'k', value: 'kafka-kafka-kafka-'.repeat(200) })];
+    const payload = Array.from({ length: 8000 }, (_, i) => `record-${i % 37}-value-${(i * 7) % 53}`).join(',');
+    const records = [encodeRecord({ key: 'k', value: payload })];
 
     const fast = await encodeRecordBatch({ compression: COMPRESSION_TYPES.GZIP, compressionLevel: 1, records });
     const best = await encodeRecordBatch({ compression: COMPRESSION_TYPES.GZIP, compressionLevel: 9, records });
@@ -271,8 +272,8 @@ describe('protocol/records/batch', () => {
 
     const decodedFast = await decodeRecordBatch(new Decoder(fast.buffer));
     const decodedBest = await decodeRecordBatch(new Decoder(best.buffer));
-    expect(decodedFast.records[0]?.value?.toString()).toBe('kafka-kafka-kafka-'.repeat(200));
-    expect(decodedBest.records[0]?.value?.toString()).toBe('kafka-kafka-kafka-'.repeat(200));
+    expect(decodedFast.records[0]?.value?.toString()).toBe(payload);
+    expect(decodedBest.records[0]?.value?.toString()).toBe(payload);
   });
 
   describe('checkCrcs', () => {

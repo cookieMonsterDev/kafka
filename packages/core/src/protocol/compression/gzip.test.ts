@@ -44,7 +44,10 @@ describe('protocol/compression/gzip', () => {
   });
 
   it('honors compressionLevel: level 1 produces a larger output than level 9 for compressible data', async () => {
-    const encoder = new Encoder().writeBuffer(Buffer.from('kafka-kafka-kafka-'.repeat(200)));
+    // A single repeated token compresses to the same minimal size at every level on newer DEFLATE
+    // encoders (such as Bun 1.5's), so use structured data with recurring-but-varied matches.
+    const payload = Array.from({ length: 8000 }, (_, i) => `record-${i % 37}-value-${(i * 7) % 53}`).join(',');
+    const encoder = new Encoder().writeBuffer(Buffer.from(payload));
     const fast = await gzipCodec.compress(encoder, 1);
     const best = await gzipCodec.compress(encoder, 9);
 
@@ -76,7 +79,9 @@ describe('protocol/compression/gzip', () => {
       const output = await decompressGzip(gzipSync(raw));
       expect(output).toEqual(raw);
       // The compressed-length estimate alone allocates about 520 KB and then copies.
-      expect(output.buffer.byteLength).toBe(raw.length + 1);
+      // Node and Bun 1.4 keep the one-byte spare (`raw.length + 1`); Bun 1.5 returns exact `raw.length`.
+      expect(output.buffer.byteLength).toBeGreaterThanOrEqual(raw.length);
+      expect(output.buffer.byteLength).toBeLessThanOrEqual(raw.length + 1);
     });
 
     it('decompresses concatenated members whose last member is small', async () => {

@@ -141,7 +141,7 @@ function renderWorkspace(options?: { initialPath?: string; basepath?: string; is
       page('/groups', 'Consumer groups page'),
       consoleRoute,
       terminalRoute,
-      page('/settings', 'Settings page'),
+      page('/security', 'Security page'),
     ]),
     history: createMemoryHistory({ initialEntries: [options?.initialPath ?? '/'] }),
     ...(options?.basepath ? { basepath: options.basepath } : {}),
@@ -189,10 +189,10 @@ describe('TerminalProvider route synchronization', () => {
     const router = renderWorkspace({ initialPath: '/terminal', isMobile: false });
     await waitFor(() => expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded'));
 
-    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    await user.click(screen.getByRole('link', { name: 'Security & quotas' }));
 
-    await screen.findByRole('heading', { name: 'Settings page' });
-    expect(router.state.location.pathname).toBe('/settings');
+    await screen.findByRole('heading', { name: 'Security page' });
+    expect(router.state.location.pathname).toBe('/security');
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('docked');
     expect(screen.getByTestId('terminal-panel').dataset.mounted).toBe('true');
     expect(screen.getByTestId('route-content').hidden).toBe(false);
@@ -204,10 +204,10 @@ describe('TerminalProvider route synchronization', () => {
     const router = renderWorkspace({ initialPath: '/terminal', isMobile: true });
     await waitFor(() => expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('expanded'));
 
-    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    await user.click(screen.getByRole('link', { name: 'Security & quotas' }));
 
-    await screen.findByRole('heading', { name: 'Settings page' });
-    expect(router.state.location.pathname).toBe('/settings');
+    await screen.findByRole('heading', { name: 'Security page' });
+    expect(router.state.location.pathname).toBe('/security');
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('hidden');
     expect(screen.getByTestId('terminal-panel').dataset.mounted).toBe('true');
     expect(screen.getByTestId('route-content').hidden).toBe(false);
@@ -252,10 +252,10 @@ describe('TerminalProvider route synchronization', () => {
 
     await user.keyboard('{Meta>}k{/Meta}');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Jump to a page' })));
-    await user.keyboard('Settings{Enter}');
+    await user.keyboard('Security{Enter}');
 
-    await screen.findByRole('heading', { name: 'Settings page' });
-    expect(router.state.location.pathname).toBe('/settings');
+    await screen.findByRole('heading', { name: 'Security page' });
+    expect(router.state.location.pathname).toBe('/security');
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('docked');
     expect(screen.getByTestId('route-content').hidden).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));

@@ -40,7 +40,7 @@ export function getPageInfo(pathname: string): { readonly title: string | null; 
   if (pathname === '/board') return { title: 'Board', crumbs: [{ label: 'Board' }] };
   if (pathname === '/groups') return { title: 'Consumer groups', crumbs: [{ label: 'Consumer groups' }] };
   if (pathname === '/terminal') return { title: 'Terminal', crumbs: [{ label: 'Terminal' }] };
-  if (pathname === '/settings') return { title: 'Settings', crumbs: [{ label: 'Settings' }] };
+  if (pathname === '/security') return { title: 'Security & quotas', crumbs: [{ label: 'Security & quotas' }] };
   const topicName = detailName(pathname, '/topics/');
   if (topicName !== undefined) {
     return {

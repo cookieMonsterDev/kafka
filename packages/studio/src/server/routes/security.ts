@@ -4,13 +4,13 @@ import {
   AclResourceTypes,
   ResourcePatternTypes,
 } from '@cookiemonsterdev/kafka-core';
-import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../shared/contracts/settings';
+import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../shared/contracts/security';
 import { sendJson } from '../create-server';
 import type { AdminPool } from '../kafka/admin-pool';
 import { isSecurityDisabledError } from '../kafka/protocol-error';
 import type { Router } from '../router';
 
-export interface SettingsRouteContext {
+export interface SecurityRouteContext {
   readonly pool: AdminPool;
   getActiveProfile(): string | null;
 }
@@ -24,7 +24,7 @@ function describeCode(table: Readonly<Record<string, number>>, code: number): st
 }
 
 /** Read-only inspection views: every ACL, every client quota override, and every transaction the cluster currently knows about. */
-export function registerSettingsRoutes(router: Router, context: SettingsRouteContext): void {
+export function registerSecurityRoutes(router: Router, context: SecurityRouteContext): void {
   router.get('/api/acls', async (_req, res) => {
     const admin = await context.pool.get(context.getActiveProfile());
 

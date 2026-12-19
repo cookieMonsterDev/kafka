@@ -3,7 +3,7 @@
 import type { ApiVersionView } from '../../../shared/contracts/cluster';
 import type { GroupMember, StreamsGroupDetailResponse } from '../../../shared/contracts/group';
 import type { ProduceMessage } from '../../../shared/contracts/produce';
-import type { AclEntryView, QuotaEntryView, TransactionListEntry } from '../../../shared/contracts/settings';
+import type { AclEntryView, QuotaEntryView, TransactionListEntry } from '../../../shared/contracts/security';
 
 export type RandomSource = () => number;
 

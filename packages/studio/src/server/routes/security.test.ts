@@ -4,18 +4,18 @@ import { createStudioServer } from '../create-server';
 import { AdminPool } from '../kafka/admin-pool';
 import { createFakeAdmin, type FakeAdminOverrides } from '../kafka/create-fake-admin';
 import { Router } from '../router';
-import { registerSettingsRoutes, type SettingsRouteContext } from './settings';
+import { registerSecurityRoutes, type SecurityRouteContext } from './security';
 
-function buildContext(overrides: FakeAdminOverrides = {}): SettingsRouteContext {
+function buildContext(overrides: FakeAdminOverrides = {}): SecurityRouteContext {
   const pool = new AdminPool(() => ({
     admin: () => createFakeAdmin({ connect: async () => {}, disconnect: async () => {}, ...overrides }),
   }));
   return { pool, getActiveProfile: () => null };
 }
 
-async function withServer<T>(context: SettingsRouteContext, run: (baseUrl: string) => Promise<T>): Promise<T> {
+async function withServer<T>(context: SecurityRouteContext, run: (baseUrl: string) => Promise<T>): Promise<T> {
   const router = new Router();
-  registerSettingsRoutes(router, context);
+  registerSecurityRoutes(router, context);
   const server = createStudioServer({ router });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -28,7 +28,7 @@ async function withServer<T>(context: SettingsRouteContext, run: (baseUrl: strin
   }
 }
 
-describe('registerSettingsRoutes', () => {
+describe('registerSecurityRoutes', () => {
   it('GET /api/acls resolves resource/operation/permission codes to names', async () => {
     const context = buildContext({
       describeAcls: async (filter) => {

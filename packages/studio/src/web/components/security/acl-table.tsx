@@ -1,5 +1,6 @@
-import { ShieldCheck } from 'lucide-react';
+import { Ban, Check, ShieldCheck } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '../ui/badge';
 import {
   DataTableBody,
   DataTableCell,
@@ -10,12 +11,34 @@ import {
 } from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { ErrorState } from '../ui/error-state';
-import { listAcls, settingsQueryKeys } from '../../lib/settings-api';
-import { LoadingRows, TableShell } from './table-shell';
+import { listAcls, securityQueryKeys } from '../../lib/security-api';
+import { filterAcls } from '../../lib/security-filters';
+import { FilteredTable, LoadingRows, type SecurityTableProps } from './table-shell';
 
-export function AclTable() {
+/** `ALLOW` and `DENY` read at a glance: colour, icon, and the word itself, so neither depends on colour alone. */
+function PermissionBadge({ permission }: { readonly permission: string }) {
+  if (permission === 'ALLOW') {
+    return (
+      <Badge variant="accent">
+        <Check className="size-3" aria-hidden="true" />
+        {permission}
+      </Badge>
+    );
+  }
+  if (permission === 'DENY') {
+    return (
+      <Badge variant="destructive">
+        <Ban className="size-3" aria-hidden="true" />
+        {permission}
+      </Badge>
+    );
+  }
+  return <Badge variant="outline">{permission}</Badge>;
+}
+
+export function AclTable({ search, onClearSearch }: SecurityTableProps) {
   const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: settingsQueryKeys.acls,
+    queryKey: securityQueryKeys.acls,
     queryFn: listAcls,
   });
 
@@ -31,8 +54,18 @@ export function AclTable() {
     );
   }
 
+  const visible = filterAcls(data.acls, search);
+
   return (
-    <TableShell label="ACLs">
+    <FilteredTable
+      label="ACLs"
+      singular="ACL"
+      plural="ACLs"
+      shown={visible.length}
+      total={data.acls.length}
+      search={search}
+      onClearSearch={onClearSearch}
+    >
       <DataTableHeader>
         <DataTableHeaderRow>
           <DataTableHead>Resource</DataTableHead>
@@ -44,7 +77,7 @@ export function AclTable() {
         </DataTableHeaderRow>
       </DataTableHeader>
       <DataTableBody>
-        {data.acls.map((acl) => (
+        {visible.map((acl) => (
           <DataTableRow
             key={`${acl.resourceType}:${acl.resourceName}:${acl.resourcePatternType}:${acl.principal}:${acl.host}:${acl.operation}:${acl.permissionType}`}
           >
@@ -55,10 +88,12 @@ export function AclTable() {
             <DataTableCell className="font-mono text-xs">{acl.principal}</DataTableCell>
             <DataTableCell>{acl.host}</DataTableCell>
             <DataTableCell>{acl.operation}</DataTableCell>
-            <DataTableCell>{acl.permissionType}</DataTableCell>
+            <DataTableCell>
+              <PermissionBadge permission={acl.permissionType} />
+            </DataTableCell>
           </DataTableRow>
         ))}
       </DataTableBody>
-    </TableShell>
+    </FilteredTable>
   );
 }

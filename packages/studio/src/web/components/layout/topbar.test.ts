@@ -16,4 +16,8 @@ describe('getPageInfo', () => {
   it('titles /terminal as Terminal so the breadcrumb matches the sidebar and terminal header', () => {
     expect(getPageInfo('/terminal')).toEqual({ title: 'Terminal', crumbs: [{ label: 'Terminal' }] });
   });
+
+  it('titles /security as Security & quotas to match the sidebar', () => {
+    expect(getPageInfo('/security')).toEqual({ title: 'Security & quotas', crumbs: [{ label: 'Security & quotas' }] });
+  });
 });

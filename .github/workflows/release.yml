@@ -249,6 +249,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+          # Look up the newest 26.x patch on every run instead of using the runner's cached copy,
+          # which can lag a Node.js security release.
+          check-latest: true
       - uses: actions/download-artifact@v8
         with:
           name: binaries-${{ matrix.release.package }}

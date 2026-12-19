@@ -2,7 +2,17 @@ import { HardDrive } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '../ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import { QueryBoundary } from '../ui/query-boundary';
 import { Skeleton } from '../ui/skeleton';
 import { fetchLogDirs, logDirsQueryKey } from '../../lib/api';
@@ -13,11 +23,11 @@ import type { LogDirView } from '../../../shared/contracts/cluster';
 /** Used space as text, with a bar that repeats it visually; the text alone carries the value. */
 function UsedSpace({ logDir }: { readonly logDir: LogDirView }) {
   const percent = logDirUsedPercent(logDir);
-  if (percent === null) return <span className="text-muted-foreground">Not reported</span>;
+  if (percent === null) return <span className="whitespace-nowrap text-muted-foreground">Not reported</span>;
 
   return (
-    <div className="flex min-w-40 flex-col gap-1">
-      <span className="tabular-nums">
+    <div className="flex min-w-44 flex-col gap-1">
+      <span className="whitespace-nowrap tabular-nums">
         {formatBytes(logDir.usedBytes)} of {formatBytes(logDir.totalBytes)} ({percent}%)
       </span>
       <span aria-hidden="true" className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -28,8 +38,8 @@ function UsedSpace({ logDir }: { readonly logDir: LogDirView }) {
 }
 
 function CordonedCell({ isCordoned }: { readonly isCordoned: boolean | null }) {
-  if (isCordoned === null) return <span className="text-muted-foreground">Not reported</span>;
-  return isCordoned ? <Badge variant="accent">Cordoned</Badge> : <span className="text-muted-foreground">No</span>;
+  if (isCordoned === null) return <span className="whitespace-nowrap text-muted-foreground">Not reported</span>;
+  return isCordoned ? <Badge variant="warning">Cordoned</Badge> : <span className="text-muted-foreground">No</span>;
 }
 
 function LogDirsTable({ logDirs }: { readonly logDirs: readonly LogDirView[] }) {
@@ -38,49 +48,34 @@ function LogDirsTable({ logDirs }: { readonly logDirs: readonly LogDirView[] }) 
   }
 
   return (
-    <div
-      tabIndex={0}
-      role="region"
-      aria-label="Log directories table, scroll horizontally for more columns"
-      className="overflow-x-auto"
-    >
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">
-              Broker
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Path
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Used
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Usable
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Cordoned
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+    <HorizontalScrollRegion label="Log directories table, scroll horizontally for more columns">
+      <DataTable>
+        <DataTableHeader>
+          <DataTableHeaderRow>
+            <DataTableHead numeric>Broker</DataTableHead>
+            <DataTableHead>Path</DataTableHead>
+            <DataTableHead>Used</DataTableHead>
+            <DataTableHead numeric>Usable</DataTableHead>
+            <DataTableHead>Cordoned</DataTableHead>
+          </DataTableHeaderRow>
+        </DataTableHeader>
+        <DataTableBody>
           {logDirs.map((logDir) => (
-            <tr key={`${String(logDir.brokerId)}:${logDir.path}`} className="border-b border-border last:border-0">
-              <td className="px-3 py-2 tabular-nums">{logDir.brokerId}</td>
-              <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{logDir.path}</td>
-              <td className="px-3 py-2">
+            <DataTableRow key={`${String(logDir.brokerId)}:${logDir.path}`}>
+              <DataTableCell numeric>{logDir.brokerId}</DataTableCell>
+              <DataTableCell className="font-mono text-xs whitespace-nowrap">{logDir.path}</DataTableCell>
+              <DataTableCell>
                 <UsedSpace logDir={logDir} />
-              </td>
-              <td className="px-3 py-2 tabular-nums">{formatBytes(logDir.usableBytes)}</td>
-              <td className="px-3 py-2">
+              </DataTableCell>
+              <DataTableCell numeric>{formatBytes(logDir.usableBytes)}</DataTableCell>
+              <DataTableCell className="whitespace-nowrap">
                 <CordonedCell isCordoned={logDir.isCordoned} />
-              </td>
-            </tr>
+              </DataTableCell>
+            </DataTableRow>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </DataTableBody>
+      </DataTable>
+    </HorizontalScrollRegion>
   );
 }
 

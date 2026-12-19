@@ -54,7 +54,13 @@ export function ProduceHistory({ entries, onReplay, onClear }: ProduceHistoryPro
                 <p className="truncate font-medium">{entry.key === '' ? '(no key)' : entry.key}</p>
                 <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{truncate(entry.value, 80)}</p>
               </div>
-              <Button type="button" variant="outline" size="sm" onClick={() => onReplay(entry)}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="max-sm:w-8 max-sm:gap-0 max-sm:px-0"
+                onClick={() => onReplay(entry)}
+              >
                 <Redo2 className="size-4" aria-hidden="true" />
                 <span className="sr-only sm:not-sr-only">Replay</span>
               </Button>

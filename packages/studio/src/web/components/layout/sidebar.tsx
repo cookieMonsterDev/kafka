@@ -43,8 +43,8 @@ function DocumentationLink({ collapsed, onNavigate }: SidebarContentProps) {
       target="_blank"
       onClick={onNavigate}
       className={cn(
-        'flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground outline-none transition-colors',
-        'hover:bg-muted/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50',
+        'flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground transition-colors',
+        'hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         collapsed && 'justify-center px-0',
       )}
     >
@@ -70,7 +70,7 @@ function DocumentationLink({ collapsed, onNavigate }: SidebarContentProps) {
 export function SidebarContent({ collapsed, onNavigate }: SidebarContentProps) {
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         <SidebarNav collapsed={collapsed} onNavigate={onNavigate} />
         {/* Renders nothing at all when no profiles are configured — a section heading with no
             control under it reads as something failing to load. */}
@@ -93,10 +93,7 @@ export function Sidebar() {
   return (
     <nav
       aria-label="Primary"
-      className={cn(
-        'flex shrink-0 flex-col border-r border-border bg-sidebar transition-[width] duration-150',
-        collapsed ? 'w-16' : 'w-64',
-      )}
+      className={cn('flex shrink-0 flex-col border-r border-border bg-sidebar', collapsed ? 'w-16' : 'w-64')}
     >
       <div className={cn('flex h-16 shrink-0 items-center gap-2.5 px-3', collapsed && 'justify-center px-0')}>
         <BrandMark />

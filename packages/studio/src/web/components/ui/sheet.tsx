@@ -1,7 +1,9 @@
 import * as React from 'react';
+import { X } from 'lucide-react';
 import { Dialog as SheetPrimitive } from 'radix-ui';
 
 import { cn } from '../../lib/utils';
+import { SCRIM_MOTION } from './overlay-motion';
 import { useReturnFocus } from './return-focus';
 
 const Sheet = SheetPrimitive.Root;
@@ -13,17 +15,17 @@ function SheetOverlay({ className, ...props }: React.ComponentProps<typeof Sheet
   return (
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
-      className={cn('fixed inset-0 z-50 bg-black/50', className)}
+      className={cn('fixed inset-0 z-50 bg-scrim', SCRIM_MOTION, className)}
       {...props}
     />
   );
 }
 
 const SHEET_SIDE_CLASSNAME = {
-  left: 'inset-y-0 left-0 h-full w-full max-w-xs border-r',
-  right: 'inset-y-0 right-0 h-full w-full max-w-xs border-l',
-  top: 'inset-x-0 top-0 h-auto max-h-[80vh] border-b',
-  bottom: 'inset-x-0 bottom-0 h-auto max-h-[80vh] border-t',
+  left: 'inset-y-0 left-0 h-full w-full max-w-xs border-r starting:-translate-x-full data-closed:slide-out-to-left',
+  right: 'inset-y-0 right-0 h-full w-full max-w-xs border-l starting:translate-x-full data-closed:slide-out-to-right',
+  top: 'inset-x-0 top-0 h-auto max-h-[80dvh] border-b starting:-translate-y-full data-closed:slide-out-to-top',
+  bottom: 'inset-x-0 bottom-0 h-auto max-h-[80dvh] border-t starting:translate-y-full data-closed:slide-out-to-bottom',
 } as const;
 
 type SheetSide = keyof typeof SHEET_SIDE_CLASSNAME;
@@ -43,7 +45,8 @@ function SheetContent({
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
-          'fixed z-50 flex flex-col gap-4 border-border bg-card p-4 text-card-foreground shadow-lg outline-none',
+          'fixed z-50 flex flex-col gap-4 overscroll-contain border-border bg-card p-4 text-card-foreground shadow-lg outline-none',
+          'transition-[translate] duration-300 ease-drawer data-closed:animate-out data-closed:duration-200',
           SHEET_SIDE_CLASSNAME[side],
           className,
         )}
@@ -54,20 +57,10 @@ function SheetContent({
         {children}
         {showClose && (
           <SheetPrimitive.Close
-            className="absolute top-4 right-4 rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="absolute top-2.5 right-2.5 flex size-11 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             aria-label="Close"
           >
-            <svg
-              className="size-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
+            <X className="size-4" aria-hidden="true" />
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Content>

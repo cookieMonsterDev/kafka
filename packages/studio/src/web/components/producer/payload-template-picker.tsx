@@ -1,5 +1,15 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pencil, Save, Shuffle, Trash2 } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/alert-dialog';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui/select';
 import {
@@ -9,6 +19,7 @@ import {
   savePayloadTemplate,
   type SavedPayloadTemplate,
 } from '../../lib/payload-templates';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { PAYLOAD_TEMPLATES } from './templates';
 import { TemplateNameDialog } from './template-name-dialog';
 
@@ -16,6 +27,40 @@ export interface PayloadTemplatePickerProps {
   readonly currentKey: string;
   readonly currentValue: string;
   readonly onApply: (key: string, value: string) => void;
+}
+
+/** An icon-only button whose name is also shown as a tooltip, so a sighted pointer user can tell what it does. */
+function IconAction({
+  label,
+  className,
+  disabled = false,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly className?: string;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-sm"
+          className={className}
+          disabled={disabled}
+          onClick={onClick}
+          aria-label={label}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 type NameDialogRequest = { readonly mode: 'save' } | { readonly mode: 'rename'; readonly id: string };
@@ -27,6 +72,7 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
     listSavedPayloadTemplates(),
   );
   const [nameDialog, setNameDialog] = useState<NameDialogRequest | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SavedPayloadTemplate | null>(null);
 
   const builtInTemplate = PAYLOAD_TEMPLATES.find((entry) => entry.id === templateId);
   const savedTemplate = savedTemplates.find((entry) => entry.id === templateId);
@@ -67,9 +113,9 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
       <Select value={templateId ?? undefined} onValueChange={applyTemplate}>
-        <SelectTrigger size="sm" className="w-56" aria-label="Payload template">
+        <SelectTrigger size="sm" className="min-w-36 flex-1 sm:w-56 sm:flex-none" aria-label="Payload template">
           <SelectValue placeholder="Use a template…" />
         </SelectTrigger>
         <SelectContent>
@@ -93,47 +139,66 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
           )}
         </SelectContent>
       </Select>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
+      <IconAction
+        label="Regenerate from the selected template"
         disabled={builtInTemplate === undefined}
         onClick={randomizeTemplate}
-        aria-label="Regenerate from the selected template"
       >
         <Shuffle className="size-4" aria-hidden="true" />
-      </Button>
+      </IconAction>
       {savedTemplate !== undefined && (
         <>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
+          <IconAction
+            label="Rename this saved template"
             onClick={() => setNameDialog({ mode: 'rename', id: savedTemplate.id })}
-            aria-label="Rename this saved template"
           >
             <Pencil className="size-4" aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => removeSavedTemplate(savedTemplate.id)}
-            aria-label="Delete this saved template"
+          </IconAction>
+          <IconAction
+            label="Delete this saved template"
+            className="text-destructive hover:border-destructive/50 hover:bg-destructive/15 hover:text-destructive"
+            onClick={() => setDeleteTarget(savedTemplate)}
           >
             <Trash2 className="size-4" aria-hidden="true" />
-          </Button>
+          </IconAction>
         </>
       )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => setNameDialog({ mode: 'save' })}
-        aria-label="Save the current payload as a template"
-      >
+      <IconAction label="Save the current payload as a template" onClick={() => setNameDialog({ mode: 'save' })}>
         <Save className="size-4" aria-hidden="true" />
-      </Button>
+      </IconAction>
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete template?</AlertDialogTitle>
+            <AlertDialogDescription>
+              “{deleteTarget?.label}” is removed from this browser. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel asChild>
+              <Button type="button" variant="outline">
+                Cancel
+              </Button>
+            </AlertDialogCancel>
+            <AlertDialogAction asChild>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => {
+                  if (deleteTarget !== null) removeSavedTemplate(deleteTarget.id);
+                }}
+              >
+                Delete
+              </Button>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {nameDialog?.mode === 'save' && (
         <TemplateNameDialog
           key="save"

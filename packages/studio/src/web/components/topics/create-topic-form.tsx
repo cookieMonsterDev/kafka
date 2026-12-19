@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useForm, type AnyFieldApi } from '@tanstack/react-form';
+import { X } from 'lucide-react';
 import { z } from 'zod';
 import { topicNameSchema } from '../../../shared/contracts/topic';
 import { Button } from '../ui/button';
@@ -238,17 +239,7 @@ export function CreateTopicForm({ onSubmit, onCancel, pending = false }: CreateT
               aria-label="remove config entry"
               onClick={() => setConfigRows((rows) => rows.filter((r) => r.id !== row.id))}
             >
-              <svg
-                className="size-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <path d="M18 6 6 18" />
-                <path d="m6 6 12 12" />
-              </svg>
+              <X className="size-4" aria-hidden="true" />
             </Button>
           </div>
         ))}

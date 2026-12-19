@@ -2,10 +2,20 @@ import { useState } from 'react';
 import { Server } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '../ui/badge';
-import { SelectInput } from '../ui/base-select';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import { QueryBoundary } from '../ui/query-boundary';
+import { SelectInput } from '../ui/select';
 import { Skeleton } from '../ui/skeleton';
 import { apiVersionsQueryKey, fetchApiVersions } from '../../lib/api';
 import { apiVersionStatus, countApiVersionStatuses } from '../../lib/api-version-status';
@@ -37,50 +47,41 @@ function VersionUsed({ api }: { readonly api: ApiVersionView }) {
 
 function ApiVersionsTable({ broker }: { readonly broker: BrokerApiVersionsView }) {
   return (
-    <div
-      tabIndex={0}
-      role="region"
-      aria-label={`API versions of broker ${String(broker.nodeId)}, scroll for more rows and columns`}
-      className="max-h-112 overflow-auto rounded-lg border border-border"
+    <HorizontalScrollRegion
+      label={`API versions of broker ${String(broker.nodeId)}, scroll for more rows and columns`}
+      className="overflow-hidden rounded-lg border border-border"
+      viewportClassName="max-h-112 overflow-auto"
     >
-      <table className="w-full text-sm">
+      <DataTable>
         <caption className="sr-only">
           Kafka APIs of broker {broker.nodeId}: the versions it supports and the version Studio uses
         </caption>
-        <thead className="sticky top-0 z-10 bg-card">
-          <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium">
-              API
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Key
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Broker versions
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Version used
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+        <DataTableHeader className="sticky top-0 z-10 bg-card">
+          <DataTableHeaderRow>
+            <DataTableHead>API</DataTableHead>
+            <DataTableHead numeric>Key</DataTableHead>
+            <DataTableHead>Broker versions</DataTableHead>
+            <DataTableHead>Version used</DataTableHead>
+          </DataTableHeaderRow>
+        </DataTableHeader>
+        <DataTableBody>
           {broker.apis.map((api) => (
-            <tr key={api.apiKey} className="border-b border-border last:border-0">
+            <DataTableRow key={api.apiKey}>
               <th scope="row" className="px-3 py-2 text-left font-normal whitespace-nowrap" translate="no">
                 {api.apiName ?? <span className="text-muted-foreground">Unknown</span>}
               </th>
-              <td className="px-3 py-2 tabular-nums">{api.apiKey}</td>
-              <td className="px-3 py-2 tabular-nums whitespace-nowrap">
+              <DataTableCell numeric>{api.apiKey}</DataTableCell>
+              <DataTableCell className="whitespace-nowrap tabular-nums">
                 <BrokerRange versions={api.brokerVersions} />
-              </td>
-              <td className="px-3 py-2 tabular-nums">
+              </DataTableCell>
+              <DataTableCell className="whitespace-nowrap tabular-nums">
                 <VersionUsed api={api} />
-              </td>
-            </tr>
+              </DataTableCell>
+            </DataTableRow>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </DataTableBody>
+      </DataTable>
+    </HorizontalScrollRegion>
   );
 }
 

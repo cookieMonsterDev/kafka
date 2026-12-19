@@ -10,6 +10,25 @@ export interface GroupListResponse {
   readonly groups: readonly GroupListEntry[];
 }
 
+/**
+ * A consumer group with the figures the groups table shows (`GET /api/groups?summary=true`). Each
+ * figure is `null` when the broker could not report it, so one group the studio cannot read never
+ * hides the rest of the list.
+ */
+export interface ConsumerGroupSummary extends GroupListEntry {
+  /** Such as `Stable` or `Empty`. */
+  readonly state: string | null;
+  /** The assigner the members agreed on, such as `range`; empty while the group has no members. */
+  readonly assigner: string | null;
+  readonly memberCount: number | null;
+  /** The sum of lag over the partitions the group has committed an offset on; `null` when it has none. */
+  readonly totalLag: string | null;
+}
+
+export interface GroupSummaryListResponse {
+  readonly groups: readonly ConsumerGroupSummary[];
+}
+
 export interface GroupMember {
   readonly memberId: string;
   readonly instanceId: string | null;

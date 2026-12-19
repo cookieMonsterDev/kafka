@@ -85,7 +85,15 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
 - **Live** selects the new-message stream; switch to **History** to stop it. After a dropped
   connection it resumes from the last record shown on each partition and names any offsets it
   could not recover.
-- **Studio uptime** describes the local process, not broker uptime.
+- The Messages URL holds the topic, mode, partition, read position, filter text, and decoder; share
+  it to reopen the same view. Opening Messages from the sidebar returns to that tab's last view.
+- A record's detail closes with **×** or Escape. JSON keys and values are indented; **Raw** shows
+  them as stored.
+- The overview's **Total consumer lag** and the **Consumer groups** table sum lag only over
+  partitions a group has committed an offset on; a `—` means the group has no committed offsets
+  or Studio could not read them.
+- `⌘K`/`Ctrl+K` finds pages, topics, consumer groups, and profiles, and runs **Create topic** or
+  **Open terminal**.
 - Opening the `#token=…` URL exchanges it once for an `HttpOnly; SameSite=Strict` session cookie,
   so reloads and new tabs keep working without keeping the token in Web Storage. If the sign-in
   screen appears after a restart with a new random token, open the newly printed URL or paste the
@@ -101,7 +109,8 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
   records; `consume orders --tail` follows new ones until Ctrl+C.
 - Tab completes, arrows edit/recall history, Ctrl+C interrupts, Ctrl+L or `clear` clears the display,
   Shift+Tab leaves focus, and `exit` ends the session. Destructive commands retain CLI confirmation.
-- Navigation and minimizing retain the session. Changing profiles or ending it starts a new shell.
+- Navigation and minimizing retain the session; navigating to another page while expanded docks
+  the terminal (or minimizes it on narrow screens). Changing profiles or ending it starts a new shell.
 - Server-side read-only mode denies writes and produce. Host-file and connection flags, local
   CLI commands, OS commands and pipelines are unavailable.
 

@@ -39,8 +39,8 @@ export function getPageInfo(pathname: string): { readonly title: string | null; 
   if (pathname === '/debug') return { title: 'Debugger', crumbs: [{ label: 'Debugger' }] };
   if (pathname === '/board') return { title: 'Board', crumbs: [{ label: 'Board' }] };
   if (pathname === '/groups') return { title: 'Consumer groups', crumbs: [{ label: 'Consumer groups' }] };
-  if (pathname === '/console') return { title: 'Console', crumbs: [{ label: 'Console' }] };
-  if (pathname === '/settings') return { title: 'Settings', crumbs: [{ label: 'Settings' }] };
+  if (pathname === '/terminal') return { title: 'Terminal', crumbs: [{ label: 'Terminal' }] };
+  if (pathname === '/security') return { title: 'Security & quotas', crumbs: [{ label: 'Security & quotas' }] };
   const topicName = detailName(pathname, '/topics/');
   if (topicName !== undefined) {
     return {
@@ -82,23 +82,17 @@ export function Topbar() {
   }, [title]);
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/80 px-4 shadow-[0_8px_16px_-12px_rgba(0,0,0,0.6)] backdrop-blur lg:px-6">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/80 px-4 shadow-header backdrop-blur lg:px-6">
       <div className="flex min-w-0 items-center gap-2">
         {isMobile ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-lg"
-            onClick={openMobileNav}
-            aria-label="Open navigation menu"
-          >
+          <Button type="button" variant="ghost" size="icon" onClick={openMobileNav} aria-label="Open navigation menu">
             <Menu className="size-5" aria-hidden="true" />
           </Button>
         ) : (
           <Button
             type="button"
             variant="ghost"
-            size="icon-lg"
+            size="icon"
             onClick={toggleCollapsed}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-pressed={collapsed}
@@ -108,28 +102,31 @@ export function Topbar() {
         )}
         <Separator orientation="vertical" className="h-6" />
         {/*
-          The trail is the page heading — the last crumb *is* the `h1`, so the title, the
-          breadcrumb and `document.title` all come from one place and nothing is repeated.
+          Visual breadcrumb trail. The semantic `h1` lives inside `<main id="main-content">` in
+          `AppShell` so "Skip to content" lands before the page heading; both read from `getPageInfo`.
         */}
         <nav aria-label="Breadcrumb" className="ml-1 min-w-0">
           <ol className="flex min-w-0 items-center gap-2 text-lg">
             {crumbs.map((crumb, index) => (
-              <li key={crumb.label} className="flex min-w-0 items-center gap-2">
+              <li
+                key={crumb.label}
+                className={cn('flex min-w-0 items-center gap-2', index < lastCrumbIndex && 'max-sm:hidden')}
+              >
                 {index > 0 && (
-                  <span aria-hidden="true" className="text-muted-foreground/60">
+                  <span aria-hidden="true" className="text-muted-foreground/60 max-sm:hidden">
                     /
                   </span>
                 )}
                 {index === lastCrumbIndex ? (
-                  <h1 className="min-w-0 truncate font-semibold" aria-current="page">
+                  <span className="min-w-0 truncate font-semibold" aria-current="page">
                     {crumb.label}
-                  </h1>
+                  </span>
                 ) : crumb.to === undefined ? (
                   <span className="truncate text-muted-foreground">{crumb.label}</span>
                 ) : (
                   <Link
                     to={crumb.to}
-                    className="truncate rounded-sm text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="truncate rounded-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
                     {crumb.label}
                   </Link>
@@ -151,7 +148,6 @@ export function Topbar() {
           type="button"
           variant="outline"
           size="icon"
-          className="size-9"
           id="terminal-toggle"
           title="Terminal"
           aria-label="Toggle terminal"
@@ -165,7 +161,7 @@ export function Topbar() {
         <Button
           type="button"
           variant="outline"
-          size="lg"
+          className="max-sm:w-9 max-sm:gap-0 max-sm:px-0"
           onClick={() => void queryClient.invalidateQueries()}
           aria-label="Refresh data"
         >

@@ -1,11 +1,27 @@
-import { Activity, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Send } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
 import type { StudioEvent } from '../../../shared/contracts/event';
-import { Badge } from '../ui/badge';
+import { Badge, type BadgeVariant } from '../ui/badge';
+import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { EmptyState } from '../ui/empty-state';
 import { formatBytes } from '../../lib/utils';
 
 const RECENT_ACTIVITY_LIMIT = 25;
+
+type FeedStatus = 'live' | 'listening' | 'disconnected';
+
+// "Live" only once traffic actually flows; a connected feed with nothing on it is listening.
+const FEED_STATUS: Record<FeedStatus, { readonly label: string; readonly variant: BadgeVariant }> = {
+  live: { label: 'Live', variant: 'success' },
+  listening: { label: 'Listening', variant: 'outline' },
+  disconnected: { label: 'Disconnected', variant: 'outline' },
+};
+
+function feedStatusOf(live: boolean, recentCount: number): FeedStatus {
+  if (!live) return 'disconnected';
+  return recentCount > 0 ? 'live' : 'listening';
+}
 
 function Stat({ label, value }: { readonly label: string; readonly value: number }) {
   return (
@@ -55,6 +71,8 @@ export interface BoardMetricsProps {
 export function BoardMetrics({ events, topicCount, groupCount, live }: BoardMetricsProps) {
   const recent = events.slice(-RECENT_ACTIVITY_LIMIT).toReversed();
 
+  const feedStatus = feedStatusOf(live, recent.length);
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <Card className="shrink-0">
@@ -72,9 +90,9 @@ export function BoardMetrics({ events, topicCount, groupCount, live }: BoardMetr
       <Card className="flex min-h-0 flex-1 flex-col">
         <CardHeader className="items-center">
           <CardTitle>Recent activity</CardTitle>
-          <Badge variant={live ? 'accent' : 'outline'} className="gap-1">
+          <Badge variant={FEED_STATUS[feedStatus].variant} className="gap-1">
             <Activity className="size-3" aria-hidden="true" />
-            {live ? 'Live' : 'Disconnected'}
+            {FEED_STATUS[feedStatus].label}
           </Badge>
         </CardHeader>
         <CardContent className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-stable">
@@ -83,6 +101,14 @@ export function BoardMetrics({ events, topicCount, groupCount, live }: BoardMetr
               icon={Activity}
               title="No activity yet"
               description="Produce or tail a topic to see it flow through the board."
+              action={
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/producer">
+                    <Send className="size-4" aria-hidden="true" />
+                    Produce a message
+                  </Link>
+                </Button>
+              }
             />
           ) : (
             <ul className="flex flex-col divide-y divide-border">

@@ -8,7 +8,17 @@ import { LagDiagnostics } from '../components/groups/lag-diagnostics';
 import { ResetOffsetsDialog } from '../components/groups/reset-dialog';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../components/ui/data-table';
 import { ErrorState } from '../components/ui/error-state';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Skeleton } from '../components/ui/skeleton';
 import { deleteGroup, getGroup, groupQueryKeys, resetGroupOffsets } from '../lib/groups-api';
 
@@ -62,7 +72,6 @@ function GroupDetailPage() {
 
         {data && (
           <>
-            <LagDiagnostics groupId={groupId} />
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold">State: {data.state}</h2>
@@ -81,89 +90,70 @@ function GroupDetailPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-muted-foreground">Members</dt>
-                  <dd>{data.members.length}</dd>
+                  <dd className="tabular-nums">{data.members.length}</dd>
                 </div>
               </dl>
             </div>
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Members</h2>
-              <div tabIndex={0} role="region" aria-label="Members table" className="mt-3 overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Member
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Client
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Host
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Assigned partitions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <HorizontalScrollRegion label="Members table" className="mt-3">
+                <DataTable>
+                  <DataTableHeader>
+                    <DataTableHeaderRow>
+                      <DataTableHead>Member</DataTableHead>
+                      <DataTableHead>Client</DataTableHead>
+                      <DataTableHead>Host</DataTableHead>
+                      <DataTableHead>Assigned partitions</DataTableHead>
+                    </DataTableHeaderRow>
+                  </DataTableHeader>
+                  <DataTableBody>
                     {data.members.map((member) => (
-                      <tr key={member.memberId} className="border-b border-border last:border-0">
-                        <td className="px-3 py-2 font-mono text-xs">{member.memberId}</td>
-                        <td className="px-3 py-2">{member.clientId}</td>
-                        <td className="px-3 py-2">{member.clientHost}</td>
-                        <td className="px-3 py-2">
+                      <DataTableRow key={member.memberId}>
+                        <DataTableCell className="font-mono text-xs">{member.memberId}</DataTableCell>
+                        <DataTableCell>{member.clientId}</DataTableCell>
+                        <DataTableCell>{member.clientHost}</DataTableCell>
+                        <DataTableCell>
                           {member.assignedTopicPartitions
                             .map((entry) => `${entry.topic} [${entry.partitions.join(', ')}]`)
                             .join('; ') || '—'}
-                        </td>
-                      </tr>
+                        </DataTableCell>
+                      </DataTableRow>
                     ))}
-                  </tbody>
-                </table>
-              </div>
+                  </DataTableBody>
+                </DataTable>
+              </HorizontalScrollRegion>
             </div>
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Partition lag</h2>
-              <div tabIndex={0} role="region" aria-label="Partition lag table" className="mt-3 overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Topic
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Partition
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Committed
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Log end
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Lag
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <HorizontalScrollRegion label="Partition lag table" className="mt-3">
+                <DataTable>
+                  <DataTableHeader>
+                    <DataTableHeaderRow>
+                      <DataTableHead>Topic</DataTableHead>
+                      <DataTableHead numeric>Partition</DataTableHead>
+                      <DataTableHead numeric>Committed</DataTableHead>
+                      <DataTableHead numeric>Log end</DataTableHead>
+                      <DataTableHead numeric>Lag</DataTableHead>
+                    </DataTableHeaderRow>
+                  </DataTableHeader>
+                  <DataTableBody>
                     {data.partitionLag.map((row) => (
-                      <tr
-                        key={`${row.topic}:${String(row.partition)}`}
-                        className="border-b border-border last:border-0"
-                      >
-                        <td className="px-3 py-2">{row.topic}</td>
-                        <td className="px-3 py-2">{row.partition}</td>
-                        <td className="px-3 py-2">{row.committedOffset ?? '—'}</td>
-                        <td className="px-3 py-2">{row.logEndOffset}</td>
-                        <td className="px-3 py-2">{row.lag ?? '—'}</td>
-                      </tr>
+                      <DataTableRow key={`${row.topic}:${String(row.partition)}`}>
+                        <DataTableCell>{row.topic}</DataTableCell>
+                        <DataTableCell numeric>{row.partition}</DataTableCell>
+                        <DataTableCell numeric>{row.committedOffset ?? '—'}</DataTableCell>
+                        <DataTableCell numeric>{row.logEndOffset}</DataTableCell>
+                        <DataTableCell numeric>{row.lag ?? '—'}</DataTableCell>
+                      </DataTableRow>
                     ))}
-                  </tbody>
-                </table>
-              </div>
+                  </DataTableBody>
+                </DataTable>
+              </HorizontalScrollRegion>
             </div>
+
+            <LagDiagnostics groupId={groupId} />
 
             <div className="rounded-xl border border-destructive/30 bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Delete this group</h2>

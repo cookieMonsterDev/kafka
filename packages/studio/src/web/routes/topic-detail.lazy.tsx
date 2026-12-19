@@ -6,7 +6,18 @@ import { PageLayout } from '../components/layout/page';
 import { ConfigEditor } from '../components/topics/config-editor';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableFooter,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../components/ui/data-table';
 import { ErrorState } from '../components/ui/error-state';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { addPartitions, alterTopicConfigs, deleteTopic, getTopic, topicQueryKeys } from '../lib/topics-api';
@@ -126,58 +137,43 @@ function TopicDetailPage() {
           <>
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Partitions</h2>
-              <div
-                tabIndex={0}
-                role="region"
-                aria-label="Partitions table, scroll horizontally for more columns"
-                className="mt-3 overflow-x-auto"
-              >
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Partition
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Leader
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Replicas
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        ISR
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Earliest
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Latest
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Size
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <HorizontalScrollRegion label="Partitions table, scroll horizontally for more columns" className="mt-3">
+                <DataTable>
+                  <DataTableHeader>
+                    <DataTableHeaderRow>
+                      <DataTableHead numeric>Partition</DataTableHead>
+                      <DataTableHead numeric>Leader</DataTableHead>
+                      <DataTableHead>Replicas</DataTableHead>
+                      <DataTableHead>ISR</DataTableHead>
+                      <DataTableHead numeric>Earliest</DataTableHead>
+                      <DataTableHead numeric>Latest</DataTableHead>
+                      <DataTableHead numeric>Size</DataTableHead>
+                    </DataTableHeaderRow>
+                  </DataTableHeader>
+                  <DataTableBody>
                     {data.partitions.map((partition) => (
-                      <tr key={partition.partitionIndex} className="border-b border-border last:border-0">
-                        <td className="px-3 py-2">{partition.partitionIndex}</td>
-                        <td className="px-3 py-2">{partition.leader}</td>
-                        <td className="px-3 py-2">{partition.replicas.join(', ')}</td>
-                        <td className="px-3 py-2">{partition.isr.join(', ')}</td>
-                        <td className="px-3 py-2">{partition.earliestOffset ?? '—'}</td>
-                        <td className="px-3 py-2">{partition.latestOffset ?? '—'}</td>
-                        <td className="px-3 py-2">{formatBytes(partition.sizeBytes)}</td>
-                      </tr>
+                      <DataTableRow key={partition.partitionIndex}>
+                        <DataTableCell numeric>{partition.partitionIndex}</DataTableCell>
+                        <DataTableCell numeric>{partition.leader}</DataTableCell>
+                        <DataTableCell className="whitespace-nowrap tabular-nums">
+                          {partition.replicas.join(', ')}
+                        </DataTableCell>
+                        <DataTableCell className="whitespace-nowrap tabular-nums">
+                          {partition.isr.join(', ')}
+                        </DataTableCell>
+                        <DataTableCell numeric>{partition.earliestOffset ?? '—'}</DataTableCell>
+                        <DataTableCell numeric>{partition.latestOffset ?? '—'}</DataTableCell>
+                        <DataTableCell numeric>{formatBytes(partition.sizeBytes)}</DataTableCell>
+                      </DataTableRow>
                     ))}
-                  </tbody>
+                  </DataTableBody>
                   {data.partitions.some((partition) => partition.sizeBytes !== null) && (
-                    <tfoot>
+                    <DataTableFooter>
                       <tr className="border-t border-border text-xs text-muted-foreground">
-                        <td colSpan={6} className="px-3 py-2 text-right font-medium">
+                        <DataTableCell colSpan={6} className="text-right font-medium">
                           Total
-                        </td>
-                        <td className="px-3 py-2 font-medium text-foreground">
+                        </DataTableCell>
+                        <DataTableCell numeric className="font-medium text-foreground">
                           {formatBytes(
                             String(
                               // `BigInt(0)`, not a `0n` literal: the React Compiler (`compiler: true` in
@@ -190,12 +186,12 @@ function TopicDetailPage() {
                               ),
                             ),
                           )}
-                        </td>
+                        </DataTableCell>
                       </tr>
-                    </tfoot>
+                    </DataTableFooter>
                   )}
-                </table>
-              </div>
+                </DataTable>
+              </HorizontalScrollRegion>
               <div className="mt-4">
                 <AddPartitionsControl topic={name} currentCount={data.partitions.length} />
               </div>

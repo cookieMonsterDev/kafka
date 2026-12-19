@@ -43,7 +43,7 @@ function TopicsPage() {
           onChange={(event) => setSearch(event.target.value)}
         />
       </label>
-      <Button type="button" onClick={() => setCreateOpen(true)}>
+      <Button type="button" className="max-sm:w-9 max-sm:gap-0 max-sm:px-0" onClick={() => setCreateOpen(true)}>
         <Plus className="size-4" aria-hidden="true" />
         <span className="max-sm:sr-only">Create topic</span>
       </Button>

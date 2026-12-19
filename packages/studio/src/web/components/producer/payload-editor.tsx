@@ -18,10 +18,17 @@ export interface PayloadEditorProps {
   readonly value: PayloadEditorValue;
   readonly onChange: (value: PayloadEditorValue) => void;
   readonly disabled?: boolean;
+  /** Called on ⌘↵ / Ctrl+↵ in the value field: the keyboard shortcut for the page's primary send. */
+  readonly onSubmit?: () => void;
 }
 
+const VALUE_PLACEHOLDER: Record<ValueFormat, string> = {
+  json: '{\n  "orderId": "123",\n  "status": "created"\n}',
+  text: 'Plain text value',
+};
+
 /** Key, JSON/text value, headers, and an optional fixed partition — the fields a produce request needs beyond the topic. */
-export function PayloadEditor({ value, onChange, disabled = false }: PayloadEditorProps) {
+export function PayloadEditor({ value, onChange, disabled = false, onSubmit }: PayloadEditorProps) {
   const [touchedError, setTouchedError] = useState<string | null>(null);
   const keyId = useId();
   const valueId = useId();
@@ -62,6 +69,8 @@ export function PayloadEditor({ value, onChange, disabled = false }: PayloadEdit
             value={value.key}
             disabled={disabled}
             onChange={(event) => onChange({ ...value, key: event.target.value })}
+            spellCheck={false}
+            autoComplete="off"
             placeholder="no key"
           />
         </div>
@@ -72,6 +81,7 @@ export function PayloadEditor({ value, onChange, disabled = false }: PayloadEdit
           <Input
             id={partitionId}
             type="number"
+            inputMode="numeric"
             min={0}
             step={1}
             value={value.partition}
@@ -99,6 +109,8 @@ export function PayloadEditor({ value, onChange, disabled = false }: PayloadEdit
               value={row.key}
               disabled={disabled}
               onChange={(event) => updateHeaderRow(row.id, { key: event.target.value })}
+              spellCheck={false}
+              autoComplete="off"
             />
             <Input
               aria-label="header value"
@@ -106,6 +118,8 @@ export function PayloadEditor({ value, onChange, disabled = false }: PayloadEdit
               value={row.value}
               disabled={disabled}
               onChange={(event) => updateHeaderRow(row.id, { value: event.target.value })}
+              spellCheck={false}
+              autoComplete="off"
             />
             <Button
               type="button"
@@ -162,10 +176,17 @@ export function PayloadEditor({ value, onChange, disabled = false }: PayloadEdit
             onChange({ ...value, value: event.target.value });
           }}
           onBlur={() => setTouchedError(payloadEditorValueError(value))}
-          className="min-h-40 font-mono text-xs"
+          onKeyDown={(event) => {
+            if (onSubmit === undefined || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+            event.preventDefault();
+            onSubmit();
+          }}
+          placeholder={VALUE_PLACEHOLDER[value.valueFormat]}
+          className="min-h-40 font-mono text-base md:text-xs"
           aria-invalid={displayedError !== null}
           aria-describedby={displayedError !== null ? `${valueId}-error` : undefined}
           spellCheck={false}
+          autoComplete="off"
         />
         {displayedError !== null && (
           <p id={`${valueId}-error`} className="text-sm text-destructive" role="alert">

@@ -13,6 +13,11 @@ interface ToastMessage {
 
 type ToastInput = Omit<ToastMessage, 'id'>;
 
+/** A closed toast stays listed so Radix can play its exit; the next toast to arrive clears it out. */
+interface ShownToast extends ToastMessage {
+  readonly open: boolean;
+}
+
 /**
  * A module-level queue rather than a context, so non-React callers can raise a toast — the
  * QueryClient's `MutationCache.onError` in `main.tsx` is the reason this exists.
@@ -41,14 +46,15 @@ function isSameToast(a: ToastMessage, b: ToastMessage): boolean {
  * vanish with the dialog.
  */
 export function Toaster() {
-  const [messages, setMessages] = React.useState<readonly ToastMessage[]>([]);
+  const [messages, setMessages] = React.useState<readonly ShownToast[]>([]);
 
   React.useEffect(() => {
     function onMessage(message: ToastMessage) {
       // Error toasts do not expire, so retrying a failing action would otherwise stack copies.
-      setMessages((current) =>
-        current.some((shown) => isSameToast(shown, message)) ? current : [...current, message],
-      );
+      setMessages((current) => {
+        const open = current.filter((shown) => shown.open);
+        return open.some((shown) => isSameToast(shown, message)) ? current : [...open, { ...message, open: true }];
+      });
     }
     listeners.add(onMessage);
     return () => {
@@ -57,7 +63,7 @@ export function Toaster() {
   }, []);
 
   function dismiss(id: number) {
-    setMessages((current) => current.filter((message) => message.id !== id));
+    setMessages((current) => current.map((message) => (message.id === id ? { ...message, open: false } : message)));
   }
 
   return (
@@ -65,7 +71,7 @@ export function Toaster() {
       {messages.map((message) => (
         <ToastPrimitive.Root
           key={message.id}
-          open
+          open={message.open}
           // An error stays until it is dismissed: someone looking elsewhere, zoomed in or reading
           // slowly would otherwise miss it, and it outlives the view that showed the inline error.
           duration={message.variant === 'destructive' ? Infinity : undefined}
@@ -74,6 +80,8 @@ export function Toaster() {
           }}
           className={cn(
             'flex items-start gap-3 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg',
+            'transition-[opacity,translate] duration-200 ease-out starting:translate-y-2 starting:opacity-0',
+            'data-closed:animate-out data-closed:fade-out-0 data-closed:duration-150',
             'data-[swipe=end]:translate-x-(--radix-toast-swipe-end-x)',
             'data-[swipe=move]:translate-x-(--radix-toast-swipe-move-x) data-[swipe=move]:transition-none',
             message.variant === 'destructive' ? 'border-destructive/40' : 'border-border',
@@ -93,13 +101,14 @@ export function Toaster() {
           </div>
           <ToastPrimitive.Close
             aria-label="Dismiss"
-            className="shrink-0 rounded-md p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="shrink-0 rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <X className="size-4" aria-hidden="true" />
           </ToastPrimitive.Close>
         </ToastPrimitive.Root>
       ))}
-      <ToastPrimitive.Viewport className="fixed right-0 bottom-0 z-100 flex w-full max-w-sm flex-col gap-2 p-4 outline-none" />
+      {/* One layer above the dialogs (`z-50`), so a failure raised behind an open dialog stays visible. */}
+      <ToastPrimitive.Viewport className="fixed right-0 bottom-0 z-60 flex w-full max-w-sm flex-col gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] outline-none" />
     </ToastPrimitive.Provider>
   );
 }

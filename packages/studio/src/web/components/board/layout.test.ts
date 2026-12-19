@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { findNode, layoutBoard, MAX_DISPLAYED_GROUPS, MAX_DISPLAYED_TOPICS, pathForTopic } from './layout';
+import {
+  connectedEdgeIds,
+  findNode,
+  layoutBoard,
+  MAX_DISPLAYED_GROUPS,
+  MAX_DISPLAYED_TOPICS,
+  pathForTopic,
+} from './layout';
 
 function topic(name: string, partitionCount = 3) {
   return { name, partitionCount };
@@ -74,5 +81,24 @@ describe('pathForTopic', () => {
   it('stops at the cluster hub when the topic was capped off the board', () => {
     const layout = layoutBoard([], []);
     expect(pathForTopic(layout, 'orders')).toEqual(['studio', 'cluster']);
+  });
+});
+
+describe('connectedEdgeIds', () => {
+  const layout = layoutBoard([topic('orders'), topic('payments')], [group('billing')]);
+
+  it('follows a topic back to the studio and nowhere else', () => {
+    expect([...connectedEdgeIds(layout, 'topic:orders')].toSorted()).toEqual([
+      'cluster-topic:orders',
+      'studio-cluster',
+    ]);
+  });
+
+  it('follows the cluster hub out to every topic and group', () => {
+    expect(connectedEdgeIds(layout, 'cluster').size).toBe(layout.edges.length);
+  });
+
+  it('is empty for a node that is not on the board', () => {
+    expect(connectedEdgeIds(layout, 'topic:missing').size).toBe(0);
   });
 });

@@ -215,7 +215,7 @@ jobs:
       # The executables embed this Bun; the same version CI's binaries job builds and tests with.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.x
+          bun-version: 1.5.x
       - run: pnpm --filter "@cookiemonsterdev/kafka-${PACKAGE}..." build
       - run: node scripts/build-binaries.mjs "$PACKAGE" --target all --outdir binaries
       - uses: actions/upload-artifact@v7
@@ -249,6 +249,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+          # Look up the newest 26.x patch on every run instead of using the runner's cached copy,
+          # which can lag a Node.js security release.
+          check-latest: true
       - uses: actions/download-artifact@v8
         with:
           name: binaries-${{ matrix.release.package }}

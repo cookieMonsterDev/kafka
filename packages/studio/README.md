@@ -18,7 +18,7 @@ spirit of Prisma Studio. Built on top of
 create and configure topics; produce messages (single sends and rate-limited bursts); browse and
 tail live messages; inspect consumer groups (members, per-partition lag, offset reset, deletion),
 share groups, and streams groups (subtopologies, members, and tasks); render a live topology board
-of cluster activity; and browse read-only ACL, client quota, and transaction state. A command palette (`⌘K`/`Ctrl+K`) jumps between pages. Every
+of cluster activity; and browse read-only ACL, client quota, and transaction state on the **Security & quotas** page. A command palette (`⌘K`/`Ctrl+K`) jumps to pages, topics, and consumer groups, switches profiles, and runs quick actions. Every
 session is authenticated (see [Security](#security)), and `--read-only` is enforced by the server,
 not just hidden in the UI. Launchable standalone (`kafka-studio`, this package's own `bin`) or as
 `kafka studio` from [`@cookiemonsterdev/kafka-cli`](../cli/README.md), which resolves this package
@@ -130,7 +130,9 @@ Use **Terminal** in the top bar to open a resizable shell below any page. Drag i
 focus the separator and use arrow keys) to resize it. The header expands it to fill the workspace,
 restores it to the dock, minimizes it, or ends the session. Navigation and minimizing keep the
 session, history and scrollback; ending the session or switching profiles starts a fresh shell.
-The sidebar's **Terminal** entry and existing `/console` links open the expanded shell.
+The sidebar's **Terminal** entry and `/terminal` route (with older `/console` links redirecting to
+`/terminal`) open the expanded shell, and navigating to another page automatically returns an
+expanded terminal to the dock (or minimizes it on narrow screens).
 
 The prompt follows output like a normal terminal. Enter runs; Tab completes CLI commands, flags,
 allowed values and live topic/group names; arrows edit or recall history. **Ctrl+C** interrupts a
@@ -192,18 +194,24 @@ so none of this is optional:
 ## Design system
 
 The UI is **dark-only** — there is no light palette, no `.dark` class, and no theme toggle. Every
-token lives in the single `:root` block of `src/web/styles/theme.css`, and
-`scripts/check-theme-drift.mjs` keeps that block byte-identical to
+colour token lives in the single `:root` block of `src/web/styles/theme.css`, and
+`scripts/check-theme-drift.mjs` keeps that block and the `@theme inline` block byte-identical to
 `packages/docs/src/styles/global.css`. Change one, change both, then run `pnpm theme:check` from
-the workspace root.
+the workspace root. Studio-only values — the Geist Mono `--font-mono`, the `--ease-out` and
+`--ease-drawer` curves, and `--shadow-header` — sit in a separate `@theme` block in the same file
+that docs does not share.
 
 The accent (`--primary`) is the brand mark's own green, and `--chart-1` … `--chart-5` are a
 categorical set — `src/web/lib/topic-accent.ts` hashes a topic name onto one of them so a topic
-keeps the same colour everywhere it appears.
+keeps the same colour everywhere it appears. `--status-success`, `--status-warning` and
+`--status-info` colour state badges (the `success`, `warning` and `info` `Badge` variants), next to
+`--destructive` for failures; the badge text always names the state too. `--scrim` dims the page
+behind dialogs and sheets.
 
-Two colour literals are duplicated by hand because Vite does not process them through the module
-graph: the `theme-color` meta and the splash screen in `src/web/index.html`. Both mirror
-`--background`; keep them in sync when that token changes.
+Some values are duplicated by hand because Vite does not process them through the module graph:
+the `theme-color` meta and the splash screen in `src/web/index.html` mirror `--background`, and the
+splash's fade mirrors `FADE_MS` in `src/web/lib/splash.ts` and the `--ease-out` curve. Keep them in
+sync when those change.
 
 Loading and failure states go through the shared components in `src/web/components/ui/` —
 `skeleton`, `spinner`, `empty-state`, `error-state`, `query-boundary` and `toast`. A failed read

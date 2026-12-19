@@ -13,6 +13,7 @@ import { PageLayout } from '../components/layout/page';
 import { groupQueryKeys, listGroups } from '../lib/groups-api';
 import { RingBuffer, useRingBuffer } from '../lib/ring-buffer';
 import { useActivityFeed } from '../lib/sse';
+import { useMediaQuery } from '../lib/use-media-query';
 import { listTopics, topicQueryKeys } from '../lib/topics-api';
 import { usePrefersReducedMotion } from '../lib/use-prefers-reduced-motion';
 
@@ -21,6 +22,8 @@ export const Route = createLazyRoute('/board')({
 });
 
 const EVENTS_BUFFER_CAPACITY = 300;
+/** Tailwind's `xl`, where PageLayout puts the rail beside the content. */
+const WIDE_QUERY = '(min-width: 1280px)';
 
 function BoardPage() {
   const topicsQuery = useQuery({ queryKey: topicQueryKeys.list(), queryFn: listTopics });
@@ -39,6 +42,7 @@ function BoardPage() {
   const particleLayerRef = useRef<ParticleLayerHandle | null>(null);
 
   const reducedMotion = usePrefersReducedMotion();
+  const isWide = useMediaQuery(WIDE_QUERY);
   const [paused, setPaused] = useState(reducedMotion);
   const [speed, setSpeed] = useState('1');
 
@@ -107,9 +111,14 @@ function BoardPage() {
     />
   );
 
+  // A filled page has room for a rail only beside the content; on narrower screens the activity
+  // follows the board instead of squeezing it.
   return (
-    <PageLayout toolbar={toolbar} rail={rail} railLabel="Cluster activity">
-      <section aria-label="Flow board" className="relative h-144 max-h-[70vh] w-full min-w-0">
+    <PageLayout toolbar={toolbar} rail={isWide ? rail : undefined} railLabel="Cluster activity" fill>
+      <section
+        aria-label="Flow board"
+        className="relative h-144 max-h-[70dvh] w-full min-w-0 shrink-0 xl:h-auto xl:max-h-none xl:min-h-96 xl:flex-1"
+      >
         <Topology
           layout={layout}
           particleGroupRef={particleGroupRef}
@@ -125,6 +134,11 @@ function BoardPage() {
           }}
         />
       </section>
+      {!isWide && (
+        <section aria-label="Cluster activity" className="mt-4 shrink-0">
+          {rail}
+        </section>
+      )}
     </PageLayout>
   );
 }

@@ -9,7 +9,7 @@ import {
 } from '../../../shared/contracts/group';
 import { deleteRecordsRequestSchema, messagesQuerySchema, tailQuerySchema } from '../../../shared/contracts/message';
 import { burstRequestSchema, produceRequestSchema } from '../../../shared/contracts/produce';
-import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../../shared/contracts/settings';
+import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../../shared/contracts/security';
 import {
   STREAM_CHANNEL_PATH,
   streamSubscriptionSchema,
@@ -338,7 +338,9 @@ export class DemoApi {
       return json(202, { jobId });
     });
 
-    this.request('GET', '/api/groups', () => json(200, cluster.listGroups()));
+    this.request('GET', '/api/groups', ({ url }) =>
+      json(200, url.searchParams.get('summary') === 'true' ? cluster.listGroupSummaries() : cluster.listGroups()),
+    );
     this.request('GET', '/api/groups/:id', ({ params }) => json(200, cluster.groupDetail(param(params, 'id'))));
     this.request('POST', '/api/groups/:id/offsets/reset', ({ params, body }) =>
       json(

@@ -3,6 +3,16 @@ import type { AlterTopicConfigsRequest, TopicConfigEntry } from '../../../shared
 import { formatConfigDuration } from '../../lib/topic-config-display';
 import { validateTopicConfigValue } from '../../lib/topic-config-schema';
 import { Button } from '../ui/button';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
+import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import { Input } from '../ui/input';
 
 export interface ConfigEditorProps {
@@ -95,6 +105,8 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
           <span className="sr-only">Filter configuration keys</span>
           <Input
             type="search"
+            spellCheck={false}
+            autoComplete="off"
             placeholder="Filter configuration keys…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -113,36 +125,28 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
           {visible.length} of {configs.length} settings
         </p>
       </div>
-      <div
-        tabIndex={0}
-        role="region"
-        aria-label="Topic configuration, scroll horizontally for more columns"
-        className="overflow-x-auto rounded-xl border border-border"
+      <HorizontalScrollRegion
+        label="Topic configuration, scroll horizontally for more columns"
+        className="overflow-hidden rounded-xl border border-border"
       >
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-border text-left text-xs text-muted-foreground">
-              <th scope="col" className="px-3 py-2 font-medium">
-                Key
-              </th>
-              <th scope="col" className="px-3 py-2 font-medium">
-                Value
-              </th>
-              <th scope="col" className="px-3 py-2 font-medium">
-                Source
-              </th>
-              <th scope="col" className="px-3 py-2 font-medium">
+        <DataTable>
+          <DataTableHeader>
+            <DataTableHeaderRow>
+              <DataTableHead>Key</DataTableHead>
+              <DataTableHead>Value</DataTableHead>
+              <DataTableHead>Source</DataTableHead>
+              <DataTableHead>
                 <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+              </DataTableHead>
+            </DataTableHeaderRow>
+          </DataTableHeader>
+          <DataTableBody>
             {visible.length === 0 && (
-              <tr>
-                <td colSpan={4} className="px-3 py-6 text-center text-sm text-muted-foreground">
+              <DataTableRow>
+                <DataTableCell colSpan={4} className="py-6 text-center text-muted-foreground">
                   No settings match these filters. Clear the search or turn off Overrides only.
-                </td>
-              </tr>
+                </DataTableCell>
+              </DataTableRow>
             )}
             {visible.map((entry) => {
               const isUnsetQueued = edits[entry.name] === null;
@@ -150,15 +154,18 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
               const duration = formatConfigDuration(entry.name, currentValue(entry));
               const hintId = `${durationId}-${entry.name}`;
               return (
-                <tr key={entry.name} className="border-b border-border last:border-0">
-                  <td className="px-3 py-2 font-mono text-xs">{entry.name}</td>
-                  <td className="px-3 py-2">
+                <DataTableRow key={entry.name}>
+                  <DataTableCell className="font-mono text-xs">{entry.name}</DataTableCell>
+                  <DataTableCell>
                     <Input
+                      size="sm"
                       aria-label={`value for ${entry.name}`}
                       value={currentValue(entry)}
                       disabled={entry.readOnly}
                       placeholder={isUnsetQueued ? 'reverting to default…' : undefined}
                       onChange={(event) => setValue(entry.name, event.target.value)}
+                      spellCheck={false}
+                      autoComplete="off"
                       aria-invalid={error !== null}
                       aria-describedby={duration === null ? undefined : hintId}
                     />
@@ -172,11 +179,11 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
                         {error}
                       </p>
                     )}
-                  </td>
-                  <td className="px-3 py-2 text-xs text-muted-foreground">
+                  </DataTableCell>
+                  <DataTableCell className="text-xs text-muted-foreground">
                     {entry.isDefault ? 'default' : 'override'}
-                  </td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                  </DataTableCell>
+                  <DataTableCell className="text-right whitespace-nowrap">
                     {edits[entry.name] !== undefined ? (
                       <Button type="button" variant="ghost" size="sm" onClick={() => discard(entry.name)}>
                         Undo
@@ -189,13 +196,13 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
                         </Button>
                       )
                     )}
-                  </td>
-                </tr>
+                  </DataTableCell>
+                </DataTableRow>
               );
             })}
-          </tbody>
-        </table>
-      </div>
+          </DataTableBody>
+        </DataTable>
+      </HorizontalScrollRegion>
       <div className="flex items-center justify-end gap-2">
         {dirtyCount > 0 && (
           <span className="text-sm text-muted-foreground">

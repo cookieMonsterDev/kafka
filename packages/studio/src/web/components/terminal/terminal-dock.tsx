@@ -8,7 +8,7 @@ import { useTerminal } from './terminal-context';
 
 const TerminalSurface = lazy(() => import('./terminal-surface'));
 export function TerminalDock() {
-  const { mode, mounted, open, minimize, terminate } = useTerminal();
+  const { mode, mounted, open, restore, minimize, terminate } = useTerminal();
   const [height, setHeight] = useState(42);
   const drag = useRef<{ y: number; height: number; available: number } | null>(null);
   const profiles = useQuery({ queryKey: profilesQueryKey, queryFn: fetchProfiles, enabled: mounted });
@@ -36,7 +36,7 @@ export function TerminalDock() {
           aria-valuemax={85}
           aria-valuenow={Math.round(height)}
           aria-controls="terminal-panel"
-          className="h-2 shrink-0 cursor-row-resize touch-none bg-muted/30 outline-none hover:bg-primary/30 focus-visible:bg-primary/40 focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-2 shrink-0 cursor-row-resize touch-none bg-muted/30 hover:bg-primary/30 focus-visible:bg-primary/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onKeyDown={(event) => {
             if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault();
@@ -87,7 +87,7 @@ export function TerminalDock() {
             size="icon-sm"
             aria-label={expanded ? 'Restore terminal panel' : 'Expand terminal'}
             title={expanded ? 'Restore' : 'Expand'}
-            onClick={() => open(expanded ? 'docked' : 'expanded')}
+            onClick={() => (expanded ? restore() : open('expanded'))}
           >
             {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
           </Button>

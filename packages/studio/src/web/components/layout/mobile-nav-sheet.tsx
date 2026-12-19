@@ -1,4 +1,4 @@
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui/sheet';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { useAppShell } from './app-shell';
 import { BrandMark, SidebarContent } from './sidebar';
 
@@ -18,6 +18,7 @@ export function MobileNavSheet() {
         <SheetHeader className="h-16 flex-row items-center gap-2.5 px-3 py-0">
           <BrandMark />
           <SheetTitle className="text-sm leading-tight font-semibold">Kafka Studio</SheetTitle>
+          <SheetDescription className="sr-only">Workspace navigation and profile switcher.</SheetDescription>
         </SheetHeader>
         <nav aria-label="Primary" className="flex flex-1 flex-col overflow-hidden">
           <SidebarContent collapsed={false} onNavigate={closeMobileNav} />

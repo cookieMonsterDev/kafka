@@ -1,7 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { createLazyRoute } from '@tanstack/react-router';
 import { PageLayout } from '../components/layout/page';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../components/ui/data-table';
 import { ErrorState } from '../components/ui/error-state';
+import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Skeleton } from '../components/ui/skeleton';
 import { getShareGroup, shareGroupQueryKeys } from '../lib/groups-api';
 
@@ -43,71 +53,54 @@ function ShareGroupDetailPage() {
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Members</h2>
-              <div tabIndex={0} role="region" aria-label="Members table" className="mt-3 overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Member
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Client
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Host
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <HorizontalScrollRegion label="Members table" className="mt-3">
+                <DataTable>
+                  <DataTableHeader>
+                    <DataTableHeaderRow>
+                      <DataTableHead>Member</DataTableHead>
+                      <DataTableHead>Client</DataTableHead>
+                      <DataTableHead>Host</DataTableHead>
+                    </DataTableHeaderRow>
+                  </DataTableHeader>
+                  <DataTableBody>
                     {data.members.map((member) => (
-                      <tr key={member.memberId} className="border-b border-border last:border-0">
-                        <td className="px-3 py-2 font-mono text-xs">{member.memberId}</td>
-                        <td className="px-3 py-2">{member.clientId}</td>
-                        <td className="px-3 py-2">{member.clientHost}</td>
-                      </tr>
+                      <DataTableRow key={member.memberId}>
+                        <DataTableCell className="font-mono text-xs">{member.memberId}</DataTableCell>
+                        <DataTableCell>{member.clientId}</DataTableCell>
+                        <DataTableCell>{member.clientHost}</DataTableCell>
+                      </DataTableRow>
                     ))}
-                  </tbody>
-                </table>
-              </div>
+                  </DataTableBody>
+                </DataTable>
+              </HorizontalScrollRegion>
             </div>
 
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Offsets</h2>
-              <div tabIndex={0} role="region" aria-label="Offsets table" className="mt-3 overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Topic
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Partition
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Start offset
-                      </th>
-                      <th scope="col" className="px-3 py-2 font-medium">
-                        Lag
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <HorizontalScrollRegion label="Offsets table" className="mt-3">
+                <DataTable>
+                  <DataTableHeader>
+                    <DataTableHeaderRow>
+                      <DataTableHead>Topic</DataTableHead>
+                      <DataTableHead numeric>Partition</DataTableHead>
+                      <DataTableHead numeric>Start offset</DataTableHead>
+                      <DataTableHead numeric>Lag</DataTableHead>
+                    </DataTableHeaderRow>
+                  </DataTableHeader>
+                  <DataTableBody>
                     {data.offsets.flatMap((topic) =>
                       topic.partitions.map((partition) => (
-                        <tr
-                          key={`${topic.topic}:${String(partition.partition)}`}
-                          className="border-b border-border last:border-0"
-                        >
-                          <td className="px-3 py-2">{topic.topic}</td>
-                          <td className="px-3 py-2">{partition.partition}</td>
-                          <td className="px-3 py-2">{partition.startOffset}</td>
-                          <td className="px-3 py-2">{partition.lag}</td>
-                        </tr>
+                        <DataTableRow key={`${topic.topic}:${String(partition.partition)}`}>
+                          <DataTableCell>{topic.topic}</DataTableCell>
+                          <DataTableCell numeric>{partition.partition}</DataTableCell>
+                          <DataTableCell numeric>{partition.startOffset}</DataTableCell>
+                          <DataTableCell numeric>{partition.lag}</DataTableCell>
+                        </DataTableRow>
                       )),
                     )}
-                  </tbody>
-                </table>
-              </div>
+                  </DataTableBody>
+                </DataTable>
+              </HorizontalScrollRegion>
             </div>
           </>
         )}

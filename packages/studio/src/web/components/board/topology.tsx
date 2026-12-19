@@ -1,15 +1,28 @@
-import { useRef } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
-import { Database, Hash, Minus, Plus, RotateCcw, Server, Users } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Database,
+  Hash,
+  Minus,
+  Plus,
+  RotateCcw,
+  Server,
+  Users,
+} from 'lucide-react';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/utils';
 import { topicAccentClass } from '../../lib/topic-accent';
 import { edgeCurve, edgePathString } from './curve';
 import type { BoardEdge, BoardLayout, BoardNode } from './layout';
-import { CARD_HEIGHT, CARD_WIDTH, VIEWBOX_HEIGHT, VIEWBOX_WIDTH } from './layout';
+import { CARD_HEIGHT, CARD_WIDTH, connectedEdgeIds, VIEWBOX_HEIGHT, VIEWBOX_WIDTH } from './layout';
 import { clampScale, DEFAULT_VIEWPORT, svgGroupTransform, type Viewport } from './viewport';
 
 const ZOOM_STEP = 1.2;
+const PAN_STEP = 80;
 
 function edgePath(nodes: readonly BoardNode[], edge: BoardEdge): string {
   const from = nodes.find((node) => node.id === edge.from);
@@ -60,6 +73,12 @@ const PRIMARY_BORDER_CLASSES = 'border-primary/40';
 const NEUTRAL_BORDER_CLASSES = 'border-muted-foreground/30';
 
 /** A topic keeps the same categorical accent it has everywhere else in the studio (`topicAccentClass` returns `bg-chart-N`). */
+/** A path on the highlighted route is tinted; while one is highlighted the others fade back. */
+function edgeStrokeClass(highlighted: boolean, anyHighlighted: boolean): string {
+  if (highlighted) return 'stroke-primary';
+  return anyHighlighted ? 'stroke-muted-foreground/30' : 'stroke-muted-foreground/70';
+}
+
 function iconClassName(node: BoardNode): string {
   if (node.kind === 'topic') {
     const token = topicAccentClass(node.label).replace('bg-', '');
@@ -83,6 +102,8 @@ interface NodeCardProps {
   readonly node: BoardNode;
   readonly active: boolean;
   readonly onSelect: (node: BoardNode, rect: DOMRect) => void;
+  /** Called with the node's id while the pointer or keyboard focus is on it, and `null` when it leaves. */
+  readonly onHighlight: (nodeId: string | null) => void;
 }
 
 /**
@@ -91,7 +112,7 @@ interface NodeCardProps {
  * "what is this" summary. `foreignObject` content scales and pans with the surrounding `<g>` like
  * any other SVG child, so this costs nothing over hand-drawn shapes.
  */
-function NodeCard({ node, active, onSelect }: NodeCardProps) {
+function NodeCard({ node, active, onSelect, onHighlight }: NodeCardProps) {
   const interactive = node.kind === 'topic' || node.kind === 'group';
   const Icon = NODE_ICON[node.kind];
 
@@ -120,6 +141,10 @@ function NodeCard({ node, active, onSelect }: NodeCardProps) {
       <foreignObject
         width={CARD_WIDTH}
         height={CARD_HEIGHT}
+        onPointerEnter={() => onHighlight(node.id)}
+        onPointerLeave={() => onHighlight(null)}
+        onFocus={() => onHighlight(node.id)}
+        onBlur={() => onHighlight(null)}
         {...(interactive
           ? {
               role: 'button',
@@ -159,21 +184,79 @@ export interface TopologyProps {
  * board without reading the viewport themselves.
  */
 export function Topology({ layout, particleGroupRef, activeNodeId, onNodeSelect }: TopologyProps) {
+  const helpId = useId();
   const groupRef = useRef<SVGGElement>(null);
   const viewportRef = useRef<Viewport>(DEFAULT_VIEWPORT);
   const containerRef = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchStartDistance = useRef<number | null>(null);
   const pinchStartScale = useRef(1);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+
+  // The hovered (or focused) node wins over the selected one, so pointing at another node previews its path.
+  const highlightedNodeId = hoveredNodeId ?? activeNodeId;
+  const highlightedEdges = useMemo(
+    () => (highlightedNodeId === null ? null : connectedEdgeIds(layout, highlightedNodeId)),
+    [layout, highlightedNodeId],
+  );
+  // Highlighted edges are drawn last, so they cross over the dimmed ones instead of under them.
+  const orderedEdges = useMemo(
+    () =>
+      highlightedEdges === null
+        ? layout.edges
+        : layout.edges.toSorted((a, b) => Number(highlightedEdges.has(a.id)) - Number(highlightedEdges.has(b.id))),
+    [layout, highlightedEdges],
+  );
 
   function applyViewport(next: Viewport): void {
     viewportRef.current = next;
     groupRef.current?.setAttribute('transform', svgGroupTransform(next));
   }
 
+  function panBy(dx: number, dy: number): void {
+    const current = viewportRef.current;
+    applyViewport({ ...current, x: current.x + dx, y: current.y + dy });
+  }
+
   function zoomBy(factor: number): void {
     const current = viewportRef.current;
     applyViewport({ ...current, scale: clampScale(current.scale * factor) });
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<SVGSVGElement>): void {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    switch (event.key) {
+      case 'ArrowLeft':
+        event.preventDefault();
+        panBy(PAN_STEP, 0);
+        break;
+      case 'ArrowRight':
+        event.preventDefault();
+        panBy(-PAN_STEP, 0);
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        panBy(0, PAN_STEP);
+        break;
+      case 'ArrowDown':
+        event.preventDefault();
+        panBy(0, -PAN_STEP);
+        break;
+      case '+':
+      case '=':
+        event.preventDefault();
+        zoomBy(ZOOM_STEP);
+        break;
+      case '-':
+      case '_':
+        event.preventDefault();
+        zoomBy(1 / ZOOM_STEP);
+        break;
+      case '0':
+        event.preventDefault();
+        applyViewport(DEFAULT_VIEWPORT);
+        break;
+    }
   }
 
   function handlePointerDown(event: React.PointerEvent<SVGSVGElement>): void {
@@ -230,52 +313,131 @@ export function Topology({ layout, particleGroupRef, activeNodeId, onNodeSelect 
       ref={containerRef}
       className="relative h-full min-h-96 w-full overflow-hidden rounded-xl border border-border bg-card"
     >
+      <p id={helpId} className="sr-only">
+        Use arrow keys to pan, plus and minus to zoom, and 0 to reset the view.
+      </p>
       <svg
         viewBox={`0 0 ${String(VIEWBOX_WIDTH)} ${String(VIEWBOX_HEIGHT)}`}
-        className="h-full w-full touch-none"
+        tabIndex={0}
+        className="h-full w-full touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         role="group"
         aria-label="Cluster topology"
+        aria-describedby={helpId}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
+        onKeyDown={handleKeyDown}
       >
         <g ref={groupRef} transform={svgGroupTransform(DEFAULT_VIEWPORT)}>
-          <g className="stroke-border" fill="none" strokeWidth={1.5}>
-            {layout.edges.map((edge) => (
-              <path key={edge.id} d={edgePath(layout.nodes, edge)} />
-            ))}
+          {/* `--muted-foreground` at 70% keeps 3:1 against the card, as a graphic needs. A highlighted
+              path is thicker as well as tinted, so it never relies on color alone. */}
+          <g data-slot="board-edges" fill="none">
+            {orderedEdges.map((edge) => {
+              const highlighted = highlightedEdges?.has(edge.id) === true;
+              return (
+                <path
+                  key={edge.id}
+                  d={edgePath(layout.nodes, edge)}
+                  strokeWidth={highlighted ? 2.5 : 1.5}
+                  className={cn(
+                    'transition-colors motion-reduce:transition-none',
+                    edgeStrokeClass(highlighted, highlightedEdges !== null),
+                  )}
+                />
+              );
+            })}
           </g>
           <g ref={particleGroupRef} aria-hidden="true" className="pointer-events-none fill-primary" />
           {layout.nodes.map((node) => (
-            <NodeCard key={node.id} node={node} active={node.id === activeNodeId} onSelect={onNodeSelect} />
+            <NodeCard
+              key={node.id}
+              node={node}
+              active={node.id === activeNodeId}
+              onSelect={onNodeSelect}
+              onHighlight={setHoveredNodeId}
+            />
           ))}
         </g>
       </svg>
 
-      <div className="absolute right-3 bottom-3 flex flex-col gap-1 rounded-lg border border-border bg-card/95 p-1 shadow-sm">
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
-          <Plus className="size-4" aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Zoom out"
-          onClick={() => zoomBy(1 / ZOOM_STEP)}
+      <div className="absolute right-3 bottom-3 flex items-end gap-2">
+        <div
+          role="group"
+          aria-label="Pan controls"
+          className="grid grid-cols-3 gap-0.5 rounded-lg border border-border-strong bg-card/95 p-1 shadow-sm"
         >
-          <Minus className="size-4" aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Reset view"
-          onClick={() => applyViewport(DEFAULT_VIEWPORT)}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="col-start-2"
+            aria-label="Pan up"
+            onClick={() => panBy(0, PAN_STEP)}
+          >
+            <ArrowUp className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="col-start-1 row-start-2"
+            aria-label="Pan left"
+            onClick={() => panBy(PAN_STEP, 0)}
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="col-start-2 row-start-2"
+            aria-label="Reset view"
+            onClick={() => applyViewport(DEFAULT_VIEWPORT)}
+          >
+            <RotateCcw className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="col-start-3 row-start-2"
+            aria-label="Pan right"
+            onClick={() => panBy(-PAN_STEP, 0)}
+          >
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="col-start-2 row-start-3"
+            aria-label="Pan down"
+            onClick={() => panBy(0, -PAN_STEP)}
+          >
+            <ArrowDown className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Zoom controls"
+          className="flex flex-col gap-1 rounded-lg border border-border-strong bg-card/95 p-1 shadow-sm"
         >
-          <RotateCcw className="size-4" aria-hidden="true" />
-        </Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
+            <Plus className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Zoom out"
+            onClick={() => zoomBy(1 / ZOOM_STEP)}
+          >
+            <Minus className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
     </div>
   );

@@ -61,22 +61,48 @@ function fadeAt(distance: number, length: number): number {
  * moment it appears in `events`. `group` sits inside the topology's pan/zoom transform, between
  * the edges and the node cards, so particles share the board's coordinate space (they stay on
  * their edge through any pan or zoom, paused or not) and pass beneath the cards instead of over
- * them; the time a particle would spend hidden under a card is skipped. Runs its own
- * `requestAnimationFrame` loop entirely outside React.
+ * them; the time a particle would spend hidden under a card is skipped. Wakes lazily via
+ * `events.subscribe()`, stops scheduling `requestAnimationFrame` as soon as no particles remain,
+ * pauses when the document is hidden or the topology is off-screen, and positions each circle with
+ * CSS `transform: translate3d(...)` so updates stay on the compositor.
  *
- * Events already buffered when the layer attaches, or that arrive while it is paused, are skipped:
- * replaying them would release a burst of particles that never matched live traffic.
+ * Events already buffered when the layer attaches, or that arrive while it is paused/hidden, are
+ * skipped: replaying them would release a burst of particles that never matched live traffic.
  */
 export function attachParticleLayer(group: SVGGElement, options: ParticleLayerOptions): ParticleLayerHandle {
   const routes = new Map<string, Route>();
   let particles: Particle[] = [];
   let lastSeenEventId = latestEventId(options.events.getSnapshot());
-  let paused = options.reducedMotion;
+  let userPaused = options.reducedMotion;
+  let documentHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  let offScreen = false;
   let speed = 1;
   let virtualNow = 0;
   let lastRealTime = performance.now();
   let frame = 0;
   let destroyed = false;
+
+  function isRunning(): boolean {
+    return !destroyed && !userPaused && !documentHidden && !offScreen;
+  }
+
+  let wasRunning = isRunning();
+
+  function cancelScheduledFrame(): void {
+    if (frame === 0) return;
+    cancelAnimationFrame(frame);
+    frame = 0;
+  }
+
+  function scheduleFrame(): void {
+    if (frame !== 0 || !isRunning() || particles.length === 0) return;
+    frame = requestAnimationFrame(tick);
+  }
+
+  function syncVirtualNow(realNow: number): void {
+    virtualNow += (realNow - lastRealTime) * speed;
+    lastRealTime = realNow;
+  }
 
   function routeFor(event: StudioEvent): Route {
     const key = `${event.kind}:${event.topic}`;
@@ -105,9 +131,17 @@ export function attachParticleLayer(group: SVGGElement, options: ParticleLayerOp
 
     const element = document.createElementNS(SVG_NAMESPACE, 'circle');
     element.setAttribute('r', String(PARTICLE_RADIUS));
-    element.setAttribute('opacity', '0');
+    element.style.opacity = '0';
     group.append(element);
     particles.push({ sampler: route.sampler, startedAtVirtualMs: startAt, element });
+  }
+
+  function drainNewEvents(): void {
+    const recent = options.events.getSnapshot();
+    for (const event of recent) {
+      if (event.id > lastSeenEventId) spawnFromEvent(event);
+    }
+    if (recent.length > 0) lastSeenEventId = latestEventId(recent);
   }
 
   function render(): void {
@@ -123,52 +157,86 @@ export function attachParticleLayer(group: SVGGElement, options: ParticleLayerOp
       if (distance < 0) continue;
 
       const point = particle.sampler.pointAt(distance);
-      particle.element.setAttribute('cx', String(point.x));
-      particle.element.setAttribute('cy', String(point.y));
-      particle.element.setAttribute('opacity', String(fadeAt(distance, particle.sampler.length)));
+      particle.element.style.transform = `translate3d(${String(point.x)}px, ${String(point.y)}px, 0)`;
+      particle.element.style.opacity = String(fadeAt(distance, particle.sampler.length));
     }
     particles = remaining;
   }
 
   function tick(): void {
-    // A paused loop stops scheduling itself entirely rather than looping empty. The particles stay
-    // where they are inside the board's transform, so panning or zooming still moves them with it.
-    if (destroyed || paused) return;
-    frame = requestAnimationFrame(tick);
+    frame = 0;
+    // A paused, hidden, or empty loop stops scheduling itself entirely rather than looping idle.
+    // Particles stay where they are inside the board's transform, so panning or zooming still
+    // moves them with it.
+    if (!isRunning()) return;
 
-    const realNow = performance.now();
-    virtualNow += (realNow - lastRealTime) * speed;
-    lastRealTime = realNow;
-
-    const recent = options.events.getSnapshot();
-    for (const event of recent) {
-      if (event.id > lastSeenEventId) spawnFromEvent(event);
-    }
-    lastSeenEventId = latestEventId(recent);
-
+    syncVirtualNow(performance.now());
+    drainNewEvents();
     render();
+    scheduleFrame();
   }
 
-  if (!paused) frame = requestAnimationFrame(tick);
+  function syncRunningState(): void {
+    const running = isRunning();
+    if (running === wasRunning) return;
+    wasRunning = running;
+    if (!running) {
+      cancelScheduledFrame();
+      return;
+    }
+    lastRealTime = performance.now();
+    lastSeenEventId = latestEventId(options.events.getSnapshot());
+    scheduleFrame();
+  }
+
+  function handleEventsChange(): void {
+    if (!isRunning()) return;
+    syncVirtualNow(performance.now());
+    drainNewEvents();
+    scheduleFrame();
+  }
+
+  function handleVisibilityChange(): void {
+    documentHidden = document.visibilityState === 'hidden';
+    syncRunningState();
+  }
+
+  const unsubscribe = options.events.subscribe(handleEventsChange);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+
+  let intersectionObserver: IntersectionObserver | undefined;
+  if (typeof IntersectionObserver === 'function') {
+    intersectionObserver = new IntersectionObserver((entries) => {
+      const latest = entries.at(-1);
+      if (latest === undefined) return;
+      offScreen = !latest.isIntersecting;
+      syncRunningState();
+    });
+    // Observe the enclosing SVG rather than the particle `<g>` itself: an empty `<g>` has a
+    // zero-area bounding box, which browsers can report as non-intersecting while on screen.
+    intersectionObserver.observe(group.ownerSVGElement ?? group);
+  }
 
   return {
     setPaused(next) {
-      const wasPaused = paused;
-      paused = next;
-      if (wasPaused && !next && !destroyed) {
-        lastRealTime = performance.now();
-        lastSeenEventId = latestEventId(options.events.getSnapshot());
-        // A frame requested before the pause may still be pending; one loop must not become two.
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(tick);
-      }
+      userPaused = next;
+      syncRunningState();
     },
     setSpeed(multiplier) {
+      if (isRunning()) syncVirtualNow(performance.now());
       speed = multiplier;
     },
     destroy() {
       destroyed = true;
-      cancelAnimationFrame(frame);
+      wasRunning = false;
+      cancelScheduledFrame();
+      unsubscribe();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      intersectionObserver?.disconnect();
       for (const particle of particles) particle.element.remove();
       particles = [];
     },

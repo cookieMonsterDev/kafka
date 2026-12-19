@@ -1,11 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useLocation } from '@tanstack/react-router';
 import { Badge } from '../ui/badge';
 import { Skeleton } from '../ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { listTopics, topicQueryKeys } from '../../lib/topics-api';
 import { cn } from '../../lib/utils';
+import { TERMINAL_ROUTE, useOptionalTerminal } from '../terminal/terminal-context';
 import { WORKSPACE_PAGES, type PageRoute } from './workspace-pages';
 
 interface NavItem {
@@ -31,8 +32,8 @@ const NAV_ITEMS: readonly NavItem[] = WORKSPACE_PAGES.map((page) => ({ ...page, 
  * tinted icon. Colour alone would fail the contrast rule in CONTRIBUTING.
  */
 const itemClassName = cn(
-  'relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground outline-none transition-colors',
-  'hover:bg-muted/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50',
+  'relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted-foreground transition-colors',
+  'hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
   '[&.active]:bg-accent [&.active]:font-medium [&.active]:text-foreground',
   '[&.active_svg]:text-primary',
   'before:absolute before:top-1/2 before:left-0 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-r-full before:bg-primary before:opacity-0',
@@ -75,6 +76,20 @@ function NavItemContent({ item, collapsed }: { readonly item: NavItem; readonly 
 }
 
 function NavItem({ item, collapsed, onNavigate }: { readonly item: NavItem } & SidebarNavProps) {
+  const terminal = useOptionalTerminal();
+  const pathname = useLocation({ select: (location) => location.pathname });
+
+  function handleClick(): void {
+    if (item.to === pathname) {
+      if (item.to === TERMINAL_ROUTE) {
+        terminal?.open('expanded');
+      } else {
+        terminal?.collapseExpanded();
+      }
+    }
+    onNavigate?.();
+  }
+
   const content =
     item.to === undefined ? (
       <button type="button" disabled className={cn(itemClassName, 'w-full cursor-not-allowed opacity-60')}>
@@ -86,7 +101,7 @@ function NavItem({ item, collapsed, onNavigate }: { readonly item: NavItem } & S
         activeOptions={item.exact === true ? { exact: true } : undefined}
         activeProps={{ className: 'active' }}
         className={cn(itemClassName, collapsed && 'justify-center px-0')}
-        onClick={onNavigate}
+        onClick={handleClick}
       >
         <NavItemContent item={item} collapsed={collapsed} />
       </Link>
@@ -107,7 +122,7 @@ export function SidebarNav({ collapsed, onNavigate }: SidebarNavProps) {
   return (
     <ul className="flex flex-col gap-0.5">
       {!collapsed && (
-        <li className="px-3 pt-1 pb-1.5 text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase">
+        <li className="px-3 pt-1 pb-1.5 text-xs font-medium tracking-widest text-muted-foreground uppercase">
           Workspace
         </li>
       )}

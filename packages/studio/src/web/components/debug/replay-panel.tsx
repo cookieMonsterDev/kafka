@@ -29,7 +29,14 @@ export function ReplayPanel({
         <Input value={target} onChange={(event) => setTarget(event.target.value)} />
       </Field>
       <Field label="Records per second (1–100)">
-        <Input type="number" min={1} max={100} value={rate} onChange={(event) => setRate(event.target.value)} />
+        <Input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={100}
+          value={rate}
+          onChange={(event) => setRate(event.target.value)}
+        />
       </Field>
       <details>
         <summary className="min-h-6 cursor-pointer py-1 text-sm">Edit the first record value as UTF-8</summary>
@@ -54,7 +61,7 @@ export function ReplayPanel({
           </Field>
           <label className="flex items-center gap-2 text-sm">
             <input
-              className="size-6 focus-visible:ring-2 focus-visible:ring-ring"
+              className="size-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               type="checkbox"
               checked={tombstone}
               onChange={(event) => setTombstone(event.target.checked)}

@@ -39,6 +39,17 @@ describe('Toaster', () => {
     expect(screen.queryByText('Copied')).toBeNull();
   });
 
+  it('shows an error again after the earlier copy was dismissed', () => {
+    render(createElement(Toaster));
+
+    act(() => toastError('Request failed', new Error('boom')));
+    act(() => screen.getByRole('button', { name: 'Dismiss' }).click());
+    expect(screen.queryByText('Request failed')).toBeNull();
+
+    act(() => toastError('Request failed', new Error('boom')));
+    expect(screen.getAllByText('Request failed')).toHaveLength(1);
+  });
+
   it('shows a repeated error once', () => {
     render(createElement(Toaster));
 

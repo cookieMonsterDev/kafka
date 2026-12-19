@@ -99,7 +99,7 @@ export function DateTimePicker({
           aria-label={label}
           aria-describedby={valueId}
           className={cn(
-            'h-10 w-full min-w-0 justify-start gap-2 px-3 text-left font-normal',
+            'w-full min-w-0 justify-start gap-2 text-left font-normal',
             !wallClock && 'text-muted-foreground',
             className,
           )}
@@ -137,7 +137,7 @@ export function DateTimePicker({
               Hour (24h)
             </label>
             <Select value={hour} onValueChange={(next) => selectTime(next, minute)}>
-              <SelectTrigger id={hourId} aria-label={`${label}: hour`} className="h-9 w-full px-3">
+              <SelectTrigger id={hourId} aria-label={`${label}: hour`} className="w-full px-3">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
@@ -154,7 +154,7 @@ export function DateTimePicker({
               Minute
             </label>
             <Select value={minute} onValueChange={(next) => selectTime(hour, next)}>
-              <SelectTrigger id={minuteId} aria-label={`${label}: minute`} className="h-9 w-full px-3">
+              <SelectTrigger id={minuteId} aria-label={`${label}: minute`} className="w-full px-3">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
@@ -172,7 +172,7 @@ export function DateTimePicker({
                 Repeated time
               </label>
               <Select value={instant ? String(instant.getTime()) : undefined} onValueChange={selectOccurrence}>
-                <SelectTrigger id={occurrenceId} aria-label={`${label}: occurrence`} className="h-9 w-full px-3">
+                <SelectTrigger id={occurrenceId} aria-label={`${label}: occurrence`} className="w-full px-3">
                   <SelectValue placeholder="Choose an occurrence" />
                 </SelectTrigger>
                 <SelectContent position="popper">

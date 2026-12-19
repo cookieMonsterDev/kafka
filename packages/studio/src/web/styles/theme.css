@@ -2,10 +2,23 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+/* Studio-only theme values, kept out of the `@theme inline` and `:root` blocks shared with docs:
+   docs does not bundle Geist Mono, and the curves are tuned for Studio's overlays. `--ease-out`
+   deliberately replaces Tailwind's default curve for things that appear or respond to a press;
+   `--ease-drawer` is for panels that slide in. */
+@theme {
+  --font-mono:
+    'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --shadow-header: 0 8px 16px -12px oklch(0 0 0 / 60%);
+}
 
 @property --scrollbar-alpha {
   syntax: '<number>';
-  inherits: true;
+  inherits: false;
   initial-value: 0.7;
 }
 
@@ -27,7 +40,13 @@
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
+  --color-scrim: var(--scrim);
+  --color-status-info: var(--status-info);
+  --color-status-warning: var(--status-warning);
+  --color-status-success: var(--status-success);
+  --color-border-strong: var(--border-strong);
   --color-border: var(--border);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
@@ -70,8 +89,14 @@
   --accent: oklch(0.268 0.012 162);
   --accent-foreground: oklch(0.98 0.004 160);
   --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.913 0.051 16.5);
+  --status-success: oklch(0.78 0.15 152);
+  --status-warning: oklch(0.82 0.15 78);
+  --status-info: oklch(0.76 0.12 235);
+  --scrim: oklch(0 0 0 / 70%);
   --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 14%);
+  --border-strong: oklch(1 0 0 / 36%);
+  --input: oklch(1 0 0 / 38%);
   --ring: oklch(0.72 0.16 163);
   --chart-1: oklch(0.76 0.15 163);
   --chart-2: oklch(0.79 0.15 75);
@@ -95,7 +120,7 @@
     color-scheme: dark;
   }
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;

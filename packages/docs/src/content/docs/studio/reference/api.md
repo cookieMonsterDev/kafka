@@ -25,46 +25,47 @@ reason: `404 unknown_group` for an unknown group, `409 group_not_empty` while it
 
 ## Routes
 
-| Method   | Path                                            | What it does                                                 |
-| -------- | ----------------------------------------------- | ------------------------------------------------------------ |
-| `GET`    | `/healthz`                                      | Unauthenticated liveness/readiness probe (`{"status":"ok"}`) |
-| `GET`    | `/api/auth/session`                             | Report session auth state, mode (`token`/`proxy`), and user  |
-| `POST`   | `/api/auth/session`                             | Exchange a session token for an `HttpOnly` session cookie    |
-| `DELETE` | `/api/auth/session`                             | Clear the session cookie                                     |
-| `GET`    | `/api/health`                                   | Version, read-only flag, uptime                              |
-| `GET`    | `/api/profiles`                                 | Configured `cli.profiles`, credentials redacted              |
-| `POST`   | `/api/profiles/active`                          | Switch the active connection profile                         |
-| `GET`    | `/api/cluster`                                  | Connection status                                            |
-| `GET`    | `/api/cluster/log-dirs`                         | Every broker's log dirs: volume usage and cordoning          |
-| `GET`    | `/api/cluster/api-versions`                     | Every broker's API versions and the version Studio uses      |
-| `GET`    | `/api/topics`                                   | List topics with partition/replication counts                |
-| `POST`   | `/api/topics`                                   | Create a topic                                               |
-| `GET`    | `/api/topics/:name`                             | Partitions, ISR, offsets, size, configs                      |
-| `PATCH`  | `/api/topics/:name/configs`                     | Set/unset topic configs                                      |
-| `POST`   | `/api/topics/:name/partitions`                  | Raise the partition count                                    |
-| `DELETE` | `/api/topics/:name`                             | Delete a topic                                               |
-| `POST`   | `/api/topics/:name/records/delete`              | Delete records before a given offset per partition           |
-| `POST`   | `/api/topics/:name/offsets/by-time`             | Resolve offsets at or after a timestamp (read-only)          |
-| `GET`    | `/api/topics/:name/messages`                    | A bounded page read (seek + limit)                           |
-| `GET`    | `/api/topics/:name/tail`                        | **SSE** — live messages as they arrive                       |
-| `POST`   | `/api/produce`                                  | Send one or more messages, waiting for acknowledgment        |
-| `POST`   | `/api/produce/burst`                            | Start a rate-limited burst; returns a `jobId`                |
-| `GET`    | `/api/produce/burst/:jobId`                     | **SSE** — burst progress                                     |
-| `DELETE` | `/api/produce/burst/:jobId`                     | Cancel a running burst                                       |
-| `GET`    | `/api/groups`, `/api/share-groups`              | List consumer groups / share groups (KIP-932)                |
-| `GET`    | `/api/groups/:id`                               | Members and per-partition lag                                |
-| `POST`   | `/api/groups/:id/offsets/reset`                 | Reset committed offsets (earliest/latest/timestamp/explicit) |
-| `DELETE` | `/api/groups/:id/offsets`                       | Delete committed offsets for given topic partitions          |
-| `POST`   | `/api/groups/:id/members/remove`                | Remove members from a group                                  |
-| `DELETE` | `/api/groups/:id`                               | Delete a group                                               |
-| `GET`    | `/api/share-groups/:id`                         | Share group members and offsets (read-only)                  |
-| `GET`    | `/api/streams-groups`                           | List streams groups (KIP-1071)                               |
-| `GET`    | `/api/streams-groups/:id`                       | Streams group topology, members and tasks (read-only)        |
-| `GET`    | `/api/events`                                   | **SSE** — instrumentation firehose behind the flow board     |
-| `GET`    | `/api/streams`                                  | **SSE** — a [stream channel](#stream-channel)                |
-| `POST`   | `/api/streams/:channelId/subscriptions`         | Start a live stream on a channel                             |
-| `DELETE` | `/api/streams/:channelId/subscriptions/:id`     | Stop a live stream on a channel                              |
-| `GET`    | `/api/acls`, `/api/quotas`, `/api/transactions` | Read-only cluster inspection                                 |
+| Method   | Path                                            | What it does                                                                      |
+| -------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GET`    | `/healthz`                                      | Unauthenticated liveness/readiness probe (`{"status":"ok"}`)                      |
+| `GET`    | `/api/auth/session`                             | Report session auth state, mode (`token`/`proxy`), and user                       |
+| `POST`   | `/api/auth/session`                             | Exchange a session token for an `HttpOnly` session cookie                         |
+| `DELETE` | `/api/auth/session`                             | Clear the session cookie                                                          |
+| `GET`    | `/api/health`                                   | Version, read-only flag, uptime                                                   |
+| `GET`    | `/api/profiles`                                 | Configured `cli.profiles`, credentials redacted                                   |
+| `POST`   | `/api/profiles/active`                          | Switch the active connection profile                                              |
+| `GET`    | `/api/cluster`                                  | Connection status                                                                 |
+| `GET`    | `/api/cluster/log-dirs`                         | Every broker's log dirs: volume usage and cordoning                               |
+| `GET`    | `/api/cluster/api-versions`                     | Every broker's API versions and the version Studio uses                           |
+| `GET`    | `/api/topics`                                   | List topics with partition/replication counts                                     |
+| `POST`   | `/api/topics`                                   | Create a topic                                                                    |
+| `GET`    | `/api/topics/:name`                             | Partitions, ISR, offsets, size, configs                                           |
+| `PATCH`  | `/api/topics/:name/configs`                     | Set/unset topic configs                                                           |
+| `POST`   | `/api/topics/:name/partitions`                  | Raise the partition count                                                         |
+| `DELETE` | `/api/topics/:name`                             | Delete a topic                                                                    |
+| `POST`   | `/api/topics/:name/records/delete`              | Delete records before a given offset per partition                                |
+| `POST`   | `/api/topics/:name/offsets/by-time`             | Resolve offsets at or after a timestamp (read-only)                               |
+| `GET`    | `/api/topics/:name/messages`                    | A bounded page read (seek + limit)                                                |
+| `GET`    | `/api/topics/:name/tail`                        | **SSE** — live messages as they arrive                                            |
+| `POST`   | `/api/produce`                                  | Send one or more messages, waiting for acknowledgment                             |
+| `POST`   | `/api/produce/burst`                            | Start a rate-limited burst; returns a `jobId`                                     |
+| `GET`    | `/api/produce/burst/:jobId`                     | **SSE** — burst progress                                                          |
+| `DELETE` | `/api/produce/burst/:jobId`                     | Cancel a running burst                                                            |
+| `GET`    | `/api/groups`                                   | List consumer groups; `?summary=true` adds state, assigner, members and total lag |
+| `GET`    | `/api/share-groups`                             | List share groups (KIP-932)                                                       |
+| `GET`    | `/api/groups/:id`                               | Members and per-partition lag                                                     |
+| `POST`   | `/api/groups/:id/offsets/reset`                 | Reset committed offsets (earliest/latest/timestamp/explicit)                      |
+| `DELETE` | `/api/groups/:id/offsets`                       | Delete committed offsets for given topic partitions                               |
+| `POST`   | `/api/groups/:id/members/remove`                | Remove members from a group                                                       |
+| `DELETE` | `/api/groups/:id`                               | Delete a group                                                                    |
+| `GET`    | `/api/share-groups/:id`                         | Share group members and offsets (read-only)                                       |
+| `GET`    | `/api/streams-groups`                           | List streams groups (KIP-1071)                                                    |
+| `GET`    | `/api/streams-groups/:id`                       | Streams group topology, members and tasks (read-only)                             |
+| `GET`    | `/api/events`                                   | **SSE** — instrumentation firehose behind the flow board                          |
+| `GET`    | `/api/streams`                                  | **SSE** — a [stream channel](#stream-channel)                                     |
+| `POST`   | `/api/streams/:channelId/subscriptions`         | Start a live stream on a channel                                                  |
+| `DELETE` | `/api/streams/:channelId/subscriptions/:id`     | Stop a live stream on a channel                                                   |
+| `GET`    | `/api/acls`, `/api/quotas`, `/api/transactions` | Read-only cluster inspection                                                      |
 
 Message keys/values cross the wire as base64 (they're arbitrary bytes, not necessarily UTF-8); the
 web UI decodes them per the viewer's chosen decoder. Sending a message accepts plain strings for

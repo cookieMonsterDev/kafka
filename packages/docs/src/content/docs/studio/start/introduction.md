@@ -18,14 +18,15 @@ implementation, no separate config format.
 create, and configure topics; produce messages (single sends and rate-limited bursts); browse and
 tail live messages; inspect consumer groups (members, per-partition lag, offset reset, deletion),
 share groups, and streams groups (subtopologies, members, and tasks); render a live topology board
-of cluster activity; and browse read-only ACL, client quota, and transaction state. Every session is authenticated, and `--read-only` is enforced
+of cluster activity; and browse read-only ACL, client quota, and transaction state on the **Security & quotas** page. Every session is authenticated, and `--read-only` is enforced
 by the server, not just hidden in the UI — see [Security](../../reference/api/#security).
 
 ## Finding your way around
 
-The cluster overview shows topic, partition, and broker counts, plus **Studio uptime** (the age
-of the local server process, not the Kafka brokers). Quick actions lead to topics, the producer,
-and consumer groups. Below them, each broker's log directories show their volume usage, and
+The cluster overview opens with a one-line status strip (connection, cluster ID, and whether
+Studio is read-only), then broker, topic, and partition counts and the total lag of every consumer
+group. The side rail lists consumer groups with the most lag first. Below the counts, each broker's log
+directories show their volume usage, and
 **API versions** lists every Kafka API a chosen broker supports with its version range and the
 version Studio uses, marking the APIs Studio does not implement (KIP-1220).
 
@@ -41,6 +42,19 @@ a mode selector, not a pause button; switch to History to stop tailing. After a 
 Live continues from the last record it showed on each partition, and names any offsets it could not
 recover.
 
+Select a record's offset to open its detail beside the table, or in a side sheet on narrower
+screens. Close it with **×** or Escape. A JSON object or array in the key or value is indented by
+default; switch to **Raw** to see the bytes as stored. The timestamp column names your time zone
+once in its header. The URL holds the topic, mode, partition, read position, filter text, and
+decoder, so a link reopens the same view. Opening Messages from the sidebar returns to the last view
+in that browser tab.
+
+Open **Security & quotas** for the cluster's ACLs, client quota overrides, and transactions. All
+three are read-only. One filter, shared by the three tabs, keeps the entries whose text columns
+contain every word you type (quota values are not searched), and a count shows how many entries
+match. ACL permissions show as **ALLOW** and **DENY** badges. Older `/settings` links redirect to
+`/security`.
+
 ## Debugging event flows
 
 Open **Debugger** to search JSON fields and headers across topics, correlate events, replay
@@ -53,8 +67,9 @@ Read [Debug event flows](../../guides/debugger/) for coverage limits and setup.
 Use **Terminal** in the top bar to open the Kafka shell below any page. Its header can expand it
 across the workspace, restore the dock, minimize it, or end the session. Drag the top edge to
 resize it, or focus the separator and use arrow keys. The shell keeps its session as you navigate
-or minimize it. Switching profiles or ending the session starts a fresh shell. The sidebar's
-**Terminal** entry and older `/console` links open the expanded shell.
+or minimize it. Switching profiles or ending the session starts a fresh shell. The sidebar's **Terminal** entry and `/terminal` route (with older `/console` links redirecting to
+`/terminal`) open the expanded shell, and navigating to another page automatically returns an
+expanded terminal to the dock (or minimizes it on narrow screens).
 
 The shell uses the real `kafka-cli` parser, help, output formatting and confirmation checks.
 A leading `kafka` is optional. Try `help`, `topic list`, `topic create orders --partitions 3`,

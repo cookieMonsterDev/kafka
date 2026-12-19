@@ -32,7 +32,7 @@ import { registerHealthRoutes } from './server/routes/health';
 import { registerMessageRoutes } from './server/routes/messages';
 import { registerProduceRoutes } from './server/routes/produce';
 import { registerProfileRoutes } from './server/routes/profiles';
-import { registerSettingsRoutes } from './server/routes/settings';
+import { registerSecurityRoutes } from './server/routes/security';
 import { registerStreamRoutes } from './server/routes/streams';
 import { registerTerminalRoutes } from './server/routes/terminal';
 import { registerTopicRoutes } from './server/routes/topics';
@@ -305,7 +305,7 @@ export async function startStudio(options: StudioOptions, runtime: Runtime): Pro
   registerGroupRoutes(router, { pool, getActiveProfile: () => activeProfile });
   registerEventRoutes(router, { events, streams });
   registerStreamRoutes(router, streams);
-  registerSettingsRoutes(router, { pool, getActiveProfile: () => activeProfile });
+  registerSecurityRoutes(router, { pool, getActiveProfile: () => activeProfile });
 
   const terminals = registerTerminalRoutes(router, {
     connection,

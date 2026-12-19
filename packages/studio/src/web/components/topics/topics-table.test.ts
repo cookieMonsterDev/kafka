@@ -53,4 +53,11 @@ describe('TopicsTable accessibility', () => {
     expect(html).toContain('aria-rowcount="1"');
     expect(html).not.toContain('aria-rowindex="2"');
   });
+
+  it('right-aligns numeric columns with tabular-nums', () => {
+    const html = render();
+    expect(html).toMatch(/<th[^>]*text-right[^>]*>Partitions<\/th>/);
+    expect(html).toMatch(/<th[^>]*text-right[^>]*>Replication factor<\/th>/);
+    expect(html).toMatch(/<td[^>]*text-right[^>]*tabular-nums[^>]*>3<\/td>/);
+  });
 });

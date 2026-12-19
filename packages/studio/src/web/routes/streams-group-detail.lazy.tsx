@@ -2,6 +2,15 @@ import { useQuery } from '@tanstack/react-query';
 import { createLazyRoute } from '@tanstack/react-router';
 import type { StreamsGroupTasks } from '../../shared/contracts/group';
 import { PageLayout } from '../components/layout/page';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../components/ui/data-table';
 import { ErrorState } from '../components/ui/error-state';
 import { HorizontalScrollRegion } from '../components/ui/horizontal-scroll-region';
 import { Skeleton } from '../components/ui/skeleton';
@@ -19,14 +28,6 @@ function formatTasks(tasks: readonly StreamsGroupTasks[]): string {
 
 function formatTopics(topics: readonly string[]): string {
   return topics.length === 0 ? '—' : topics.join(', ');
-}
-
-function HeaderCell({ children }: { readonly children: string }) {
-  return (
-    <th scope="col" className="px-3 py-2 font-medium">
-      {children}
-    </th>
-  );
 }
 
 /** Read-only, like share groups: the studio only inspects streams groups (KIP-1071), which a Kafka Streams runtime joins. */
@@ -87,28 +88,28 @@ function StreamsGroupDetailPage() {
                 </p>
               ) : (
                 <HorizontalScrollRegion label="Subtopologies table" className="mt-3">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                        <HeaderCell>Subtopology</HeaderCell>
-                        <HeaderCell>Source topics</HeaderCell>
-                        <HeaderCell>Repartition topics</HeaderCell>
-                        <HeaderCell>Changelog topics</HeaderCell>
-                      </tr>
-                    </thead>
-                    <tbody>
+                  <DataTable>
+                    <DataTableHeader>
+                      <DataTableHeaderRow>
+                        <DataTableHead>Subtopology</DataTableHead>
+                        <DataTableHead>Source topics</DataTableHead>
+                        <DataTableHead>Repartition topics</DataTableHead>
+                        <DataTableHead>Changelog topics</DataTableHead>
+                      </DataTableHeaderRow>
+                    </DataTableHeader>
+                    <DataTableBody>
                       {data.subtopologies.map((subtopology) => (
-                        <tr key={subtopology.subtopologyId} className="border-b border-border last:border-0">
-                          <td className="px-3 py-2 font-mono text-xs">{subtopology.subtopologyId}</td>
-                          <td className="px-3 py-2">
+                        <DataTableRow key={subtopology.subtopologyId}>
+                          <DataTableCell className="font-mono text-xs">{subtopology.subtopologyId}</DataTableCell>
+                          <DataTableCell>
                             {formatTopics([...subtopology.sourceTopics, ...subtopology.repartitionSourceTopics])}
-                          </td>
-                          <td className="px-3 py-2">{formatTopics(subtopology.repartitionSinkTopics)}</td>
-                          <td className="px-3 py-2">{formatTopics(subtopology.stateChangelogTopics)}</td>
-                        </tr>
+                          </DataTableCell>
+                          <DataTableCell>{formatTopics(subtopology.repartitionSinkTopics)}</DataTableCell>
+                          <DataTableCell>{formatTopics(subtopology.stateChangelogTopics)}</DataTableCell>
+                        </DataTableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </DataTableBody>
+                  </DataTable>
                 </HorizontalScrollRegion>
               )}
             </div>
@@ -116,32 +117,32 @@ function StreamsGroupDetailPage() {
             <div className="rounded-xl border border-border bg-card p-4 text-card-foreground">
               <h2 className="text-sm font-semibold">Members</h2>
               <HorizontalScrollRegion label="Members table" className="mt-3">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <HeaderCell>Member</HeaderCell>
-                      <HeaderCell>Process</HeaderCell>
-                      <HeaderCell>Client</HeaderCell>
-                      <HeaderCell>Host</HeaderCell>
-                      <HeaderCell>Active tasks</HeaderCell>
-                      <HeaderCell>Standby tasks</HeaderCell>
-                      <HeaderCell>Warm-up tasks</HeaderCell>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <DataTable>
+                  <DataTableHeader>
+                    <DataTableHeaderRow>
+                      <DataTableHead>Member</DataTableHead>
+                      <DataTableHead>Process</DataTableHead>
+                      <DataTableHead>Client</DataTableHead>
+                      <DataTableHead>Host</DataTableHead>
+                      <DataTableHead>Active tasks</DataTableHead>
+                      <DataTableHead>Standby tasks</DataTableHead>
+                      <DataTableHead>Warm-up tasks</DataTableHead>
+                    </DataTableHeaderRow>
+                  </DataTableHeader>
+                  <DataTableBody>
                     {data.members.map((member) => (
-                      <tr key={member.memberId} className="border-b border-border last:border-0">
-                        <td className="px-3 py-2 font-mono text-xs">{member.memberId}</td>
-                        <td className="px-3 py-2 font-mono text-xs">{member.processId}</td>
-                        <td className="px-3 py-2">{member.clientId}</td>
-                        <td className="px-3 py-2">{member.clientHost}</td>
-                        <td className="px-3 py-2 font-mono text-xs">{formatTasks(member.activeTasks)}</td>
-                        <td className="px-3 py-2 font-mono text-xs">{formatTasks(member.standbyTasks)}</td>
-                        <td className="px-3 py-2 font-mono text-xs">{formatTasks(member.warmupTasks)}</td>
-                      </tr>
+                      <DataTableRow key={member.memberId}>
+                        <DataTableCell className="font-mono text-xs">{member.memberId}</DataTableCell>
+                        <DataTableCell className="font-mono text-xs">{member.processId}</DataTableCell>
+                        <DataTableCell>{member.clientId}</DataTableCell>
+                        <DataTableCell>{member.clientHost}</DataTableCell>
+                        <DataTableCell className="font-mono text-xs">{formatTasks(member.activeTasks)}</DataTableCell>
+                        <DataTableCell className="font-mono text-xs">{formatTasks(member.standbyTasks)}</DataTableCell>
+                        <DataTableCell className="font-mono text-xs">{formatTasks(member.warmupTasks)}</DataTableCell>
+                      </DataTableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </DataTableBody>
+                </DataTable>
               </HorizontalScrollRegion>
             </div>
           </>

@@ -1,5 +1,13 @@
 import { Gauge } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import {
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { ErrorState } from '../ui/error-state';
 import { listQuotas, settingsQueryKeys } from '../../lib/settings-api';
@@ -21,20 +29,14 @@ export function QuotaTable() {
 
   return (
     <TableShell label="Quotas">
-      <thead>
-        <tr className="border-b border-border text-left text-xs text-muted-foreground">
-          <th scope="col" className="px-3 py-2 font-medium">
-            Entity
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Key
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Value
-          </th>
-        </tr>
-      </thead>
-      <tbody>
+      <DataTableHeader>
+        <DataTableHeaderRow>
+          <DataTableHead>Entity</DataTableHead>
+          <DataTableHead>Key</DataTableHead>
+          <DataTableHead numeric>Value</DataTableHead>
+        </DataTableHeaderRow>
+      </DataTableHeader>
+      <DataTableBody>
         {data.quotas.flatMap((entry, entryIndex) => {
           const entityLabel =
             entry.entity.length === 0
@@ -44,27 +46,27 @@ export function QuotaTable() {
                   .join(', ');
           if (entry.values.length === 0) {
             return (
-              <tr key={entryIndex} className="border-b border-border last:border-0">
-                <td className="px-3 py-2">{entityLabel}</td>
-                <td className="px-3 py-2 text-muted-foreground" colSpan={2}>
+              <DataTableRow key={entryIndex}>
+                <DataTableCell>{entityLabel}</DataTableCell>
+                <DataTableCell className="text-muted-foreground" colSpan={2}>
                   (none)
-                </td>
-              </tr>
+                </DataTableCell>
+              </DataTableRow>
             );
           }
           return entry.values.map((value, valueIndex) => (
-            <tr key={`${String(entryIndex)}:${value.key}`} className="border-b border-border last:border-0">
+            <DataTableRow key={`${String(entryIndex)}:${value.key}`}>
               {valueIndex === 0 && (
-                <td className="px-3 py-2 align-top" rowSpan={entry.values.length}>
+                <DataTableCell className="align-top" rowSpan={entry.values.length}>
                   {entityLabel}
-                </td>
+                </DataTableCell>
               )}
-              <td className="px-3 py-2">{value.key}</td>
-              <td className="px-3 py-2">{value.value}</td>
-            </tr>
+              <DataTableCell>{value.key}</DataTableCell>
+              <DataTableCell numeric>{value.value}</DataTableCell>
+            </DataTableRow>
           ));
         })}
-      </tbody>
+      </DataTableBody>
     </TableShell>
   );
 }

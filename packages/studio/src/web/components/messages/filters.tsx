@@ -42,7 +42,7 @@ export function MessageFilters({
         onValueChange={(next) => onChange({ ...value, partition: next === ALL_PARTITIONS ? null : Number(next) })}
         disabled={disabled}
       >
-        <SelectTrigger size="sm" className="w-36" aria-label="Partition">
+        <SelectTrigger size="sm" className="w-36 shrink-0" aria-label="Partition">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -61,7 +61,7 @@ export function MessageFilters({
           onValueChange={(next) => onChange({ ...value, from: next as MessagesFrom })}
           disabled={disabled}
         >
-          <SelectTrigger size="sm" className="min-w-44" aria-label="Read from">
+          <SelectTrigger size="sm" className="min-w-44 flex-1 sm:flex-none" aria-label="Read from">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -72,7 +72,7 @@ export function MessageFilters({
       )}
 
       <Select value={value.decoder} onValueChange={(next) => onChange({ ...value, decoder: next as MessageDecoder })}>
-        <SelectTrigger size="sm" className="w-28" aria-label="Decode as">
+        <SelectTrigger size="sm" className="w-28 shrink-0" aria-label="Decode as">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -87,6 +87,7 @@ export function MessageFilters({
       <label className="flex min-w-0 flex-1 items-center sm:max-w-xs">
         <span className="sr-only">Filter messages</span>
         <Input
+          size="sm"
           type="search"
           placeholder="Filter key, value, headers…"
           value={value.search}

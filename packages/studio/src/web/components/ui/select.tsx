@@ -1,8 +1,29 @@
 import * as React from 'react';
+import { cva, type VariantProps } from 'class-variance-authority';
 import { Select as SelectPrimitive } from 'radix-ui';
 
 import { cn } from '../../lib/utils';
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from 'lucide-react';
+
+export interface SelectOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+const selectTriggerVariants = cva(
+  "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input/45 bg-secondary/50 py-1 pr-2 text-sm whitespace-nowrap transition-colors select-none hover:border-input/65 hover:bg-accent/60 focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive data-placeholder:text-muted-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  {
+    variants: {
+      size: {
+        default: 'h-9 pointer-coarse:min-h-11 pl-3',
+        sm: 'h-8 rounded-[min(var(--radius-md),12px)] pl-2.5',
+      },
+    },
+    defaultVariants: {
+      size: 'default',
+    },
+  },
+);
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
   return <SelectPrimitive.Root data-slot="select" {...props} />;
@@ -21,17 +42,12 @@ function SelectTrigger({
   size = 'default',
   children,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
-  size?: 'sm' | 'default';
-}) {
+}: React.ComponentProps<typeof SelectPrimitive.Trigger> & VariantProps<typeof selectTriggerVariants>) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       data-size={size}
-      className={cn(
-        "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-input/15 py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors select-none hover:bg-input/25 focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        className,
-      )}
+      className={cn(selectTriggerVariants({ size, className }))}
       {...props}
     >
       {children}
@@ -153,15 +169,78 @@ function SelectScrollDownButton({
   );
 }
 
+/**
+ * Radix `SelectItem` forbids `value=""`, so `SelectInput` maps an empty-string option to a
+ * collision-free sentinel internally while exposing the caller's exact string values.
+ */
+const EMPTY_VALUE_SENTINEL = '__select_empty__';
+
+function encodeOptionValue(value: string): string {
+  if (value === '') return EMPTY_VALUE_SENTINEL;
+  if (value.startsWith(EMPTY_VALUE_SENTINEL)) return `${EMPTY_VALUE_SENTINEL}${value}`;
+  return value;
+}
+
+function decodeOptionValue(value: string): string {
+  if (value === EMPTY_VALUE_SENTINEL) return '';
+  if (value.startsWith(EMPTY_VALUE_SENTINEL)) return value.slice(EMPTY_VALUE_SENTINEL.length);
+  return value;
+}
+
+/** Controlled label/value Select built on Radix Select, supporting empty-string option values. */
+function SelectInput({
+  value,
+  onValueChange,
+  items,
+  placeholder,
+  size = 'default',
+  className,
+  disabled,
+  ...props
+}: {
+  readonly value: string;
+  readonly onValueChange: (value: string) => void;
+  readonly items: readonly SelectOption[];
+  readonly placeholder?: string;
+  readonly size?: VariantProps<typeof selectTriggerVariants>['size'];
+} & Omit<React.ComponentProps<typeof SelectPrimitive.Trigger>, 'value' | 'onChange' | 'children'>) {
+  const selectedItem = items.find((item) => item.value === value);
+  const encodedValue = selectedItem !== undefined ? encodeOptionValue(value) : undefined;
+
+  return (
+    <Select value={encodedValue} disabled={disabled} onValueChange={(next) => onValueChange(decodeOptionValue(next))}>
+      <SelectTrigger
+        size={size}
+        className={cn('w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1', className)}
+        {...props}
+      >
+        <SelectValue placeholder={placeholder}>{selectedItem?.label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent position="popper" align="start">
+        {items.map((item) => {
+          const itemValue = encodeOptionValue(item.value);
+          return (
+            <SelectItem key={itemValue} value={itemValue}>
+              {item.label}
+            </SelectItem>
+          );
+        })}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export {
   Select,
   SelectContent,
   SelectGroup,
+  SelectInput,
   SelectItem,
   SelectLabel,
   SelectScrollDownButton,
   SelectScrollUpButton,
   SelectSeparator,
   SelectTrigger,
+  selectTriggerVariants,
   SelectValue,
 };

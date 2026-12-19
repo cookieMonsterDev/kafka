@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { DataTable } from '../ui/data-table';
 import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import { Skeleton } from '../ui/skeleton';
 
@@ -10,7 +11,7 @@ export function TableShell({ label, children }: { readonly label: string; readon
       surface="background"
       className="overflow-hidden rounded-xl border border-border"
     >
-      <table className="w-full text-sm">{children}</table>
+      <DataTable>{children}</DataTable>
     </HorizontalScrollRegion>
   );
 }

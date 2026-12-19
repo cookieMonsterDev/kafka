@@ -4,9 +4,16 @@ import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-tab
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { TopicListEntry } from '../../../shared/contracts/topic';
 import { topicAccentClass } from '../../lib/topic-accent';
+import { dataTableCellClass, dataTableHeadClass } from '../ui/data-table';
 import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 
 const ROW_HEIGHT_PX = 40;
+const NUMERIC_COLUMN_IDS = new Set(['partitionCount', 'replicationFactor']);
+const COLUMN_WIDTH_CLASS: Record<string, string> = {
+  name: 'min-w-0 flex-1',
+  partitionCount: 'w-32 shrink-0',
+  replicationFactor: 'w-40 shrink-0',
+};
 
 // No sorting/filtering/pagination features are registered — this table only ever renders rows the
 // page has already filtered client-side, so the core row model (always available) is enough.
@@ -82,16 +89,19 @@ export function TopicsTable({ topics, emptyState }: TopicsTableProps) {
                 aria-rowindex={1}
                 className="flex border-b border-border bg-muted/40 text-left"
               >
-                {headerGroup.headers.map((header) => (
-                  <th
-                    key={header.id}
-                    role="columnheader"
-                    scope="col"
-                    className="min-w-0 flex-1 px-3 py-2 text-xs font-medium text-muted-foreground"
-                  >
-                    {header.isPlaceholder ? null : <table.FlexRender header={header} />}
-                  </th>
-                ))}
+                {headerGroup.headers.map((header) => {
+                  const numeric = NUMERIC_COLUMN_IDS.has(header.column.id);
+                  return (
+                    <th
+                      key={header.id}
+                      role="columnheader"
+                      scope="col"
+                      className={dataTableHeadClass(numeric, COLUMN_WIDTH_CLASS[header.column.id] ?? 'min-w-0 flex-1')}
+                    >
+                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                    </th>
+                  );
+                })}
               </tr>
             ))}
           </thead>
@@ -119,11 +129,18 @@ export function TopicsTable({ topics, emptyState }: TopicsTableProps) {
                   aria-rowindex={virtualRow.index + 2}
                   className="flex items-center border-b border-border last:border-0 hover:bg-muted/40 focus-within:bg-muted/40"
                 >
-                  {row.getAllCells().map((cell) => (
-                    <td key={cell.id} role="cell" className="min-w-0 flex-1 px-3 py-2">
-                      <table.FlexRender cell={cell} />
-                    </td>
-                  ))}
+                  {row.getAllCells().map((cell) => {
+                    const numeric = NUMERIC_COLUMN_IDS.has(cell.column.id);
+                    return (
+                      <td
+                        key={cell.id}
+                        role="cell"
+                        className={dataTableCellClass(numeric, COLUMN_WIDTH_CLASS[cell.column.id] ?? 'min-w-0 flex-1')}
+                      >
+                        <table.FlexRender cell={cell} />
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })}

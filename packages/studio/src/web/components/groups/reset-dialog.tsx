@@ -2,6 +2,15 @@ import { DateTimePicker } from '../ui/date-time-picker';
 import { useMemo, useState } from 'react';
 import type { GroupOffsetResetTarget, GroupPartitionLag } from '../../../shared/contracts/group';
 import { Button } from '../ui/button';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
@@ -141,30 +150,36 @@ export function ResetOffsetsDialog({ open, onOpenChange, partitionLag, pending, 
 
           {rows.length > 0 && (
             <div className="overflow-hidden rounded-lg border border-border">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                    <th scope="col" className="px-3 py-1.5 font-medium">
+              <DataTable>
+                <DataTableHeader>
+                  <DataTableHeaderRow>
+                    <DataTableHead numeric className="py-1.5">
                       Partition
-                    </th>
-                    <th scope="col" className="px-3 py-1.5 font-medium">
+                    </DataTableHead>
+                    <DataTableHead numeric className="py-1.5">
                       Committed
-                    </th>
-                    <th scope="col" className="px-3 py-1.5 font-medium">
+                    </DataTableHead>
+                    <DataTableHead numeric className="py-1.5">
                       Lag
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </DataTableHead>
+                  </DataTableHeaderRow>
+                </DataTableHeader>
+                <DataTableBody>
                   {rows.map((row) => (
-                    <tr key={row.partition} className="border-b border-border last:border-0">
-                      <td className="px-3 py-1.5">{row.partition}</td>
-                      <td className="px-3 py-1.5">{row.committedOffset ?? '—'}</td>
-                      <td className="px-3 py-1.5">{row.lag ?? '—'}</td>
-                    </tr>
+                    <DataTableRow key={row.partition}>
+                      <DataTableCell numeric className="py-1.5">
+                        {row.partition}
+                      </DataTableCell>
+                      <DataTableCell numeric className="py-1.5">
+                        {row.committedOffset ?? '—'}
+                      </DataTableCell>
+                      <DataTableCell numeric className="py-1.5">
+                        {row.lag ?? '—'}
+                      </DataTableCell>
+                    </DataTableRow>
                   ))}
-                </tbody>
-              </table>
+                </DataTableBody>
+              </DataTable>
             </div>
           )}
         </div>

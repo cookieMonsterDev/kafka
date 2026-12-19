@@ -1,5 +1,13 @@
 import { ShieldCheck } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import {
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { ErrorState } from '../ui/error-state';
 import { listAcls, settingsQueryKeys } from '../../lib/settings-api';
@@ -25,45 +33,32 @@ export function AclTable() {
 
   return (
     <TableShell label="ACLs">
-      <thead>
-        <tr className="border-b border-border text-left text-xs text-muted-foreground">
-          <th scope="col" className="px-3 py-2 font-medium">
-            Resource
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Pattern
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Principal
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Host
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Operation
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Permission
-          </th>
-        </tr>
-      </thead>
-      <tbody>
+      <DataTableHeader>
+        <DataTableHeaderRow>
+          <DataTableHead>Resource</DataTableHead>
+          <DataTableHead>Pattern</DataTableHead>
+          <DataTableHead>Principal</DataTableHead>
+          <DataTableHead>Host</DataTableHead>
+          <DataTableHead>Operation</DataTableHead>
+          <DataTableHead>Permission</DataTableHead>
+        </DataTableHeaderRow>
+      </DataTableHeader>
+      <DataTableBody>
         {data.acls.map((acl) => (
-          <tr
+          <DataTableRow
             key={`${acl.resourceType}:${acl.resourceName}:${acl.resourcePatternType}:${acl.principal}:${acl.host}:${acl.operation}:${acl.permissionType}`}
-            className="border-b border-border last:border-0"
           >
-            <td className="px-3 py-2">
+            <DataTableCell>
               <span className="text-xs text-muted-foreground">{acl.resourceType}</span> {acl.resourceName}
-            </td>
-            <td className="px-3 py-2">{acl.resourcePatternType}</td>
-            <td className="px-3 py-2 font-mono text-xs">{acl.principal}</td>
-            <td className="px-3 py-2">{acl.host}</td>
-            <td className="px-3 py-2">{acl.operation}</td>
-            <td className="px-3 py-2">{acl.permissionType}</td>
-          </tr>
+            </DataTableCell>
+            <DataTableCell>{acl.resourcePatternType}</DataTableCell>
+            <DataTableCell className="font-mono text-xs">{acl.principal}</DataTableCell>
+            <DataTableCell>{acl.host}</DataTableCell>
+            <DataTableCell>{acl.operation}</DataTableCell>
+            <DataTableCell>{acl.permissionType}</DataTableCell>
+          </DataTableRow>
         ))}
-      </tbody>
+      </DataTableBody>
     </TableShell>
   );
 }

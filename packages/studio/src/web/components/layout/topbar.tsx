@@ -85,20 +85,14 @@ export function Topbar() {
     <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/80 px-4 shadow-[0_8px_16px_-12px_rgba(0,0,0,0.6)] backdrop-blur lg:px-6">
       <div className="flex min-w-0 items-center gap-2">
         {isMobile ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-lg"
-            onClick={openMobileNav}
-            aria-label="Open navigation menu"
-          >
+          <Button type="button" variant="ghost" size="icon" onClick={openMobileNav} aria-label="Open navigation menu">
             <Menu className="size-5" aria-hidden="true" />
           </Button>
         ) : (
           <Button
             type="button"
             variant="ghost"
-            size="icon-lg"
+            size="icon"
             onClick={toggleCollapsed}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-pressed={collapsed}
@@ -154,7 +148,6 @@ export function Topbar() {
           type="button"
           variant="outline"
           size="icon"
-          className="size-9"
           id="terminal-toggle"
           title="Terminal"
           aria-label="Toggle terminal"
@@ -168,7 +161,7 @@ export function Topbar() {
         <Button
           type="button"
           variant="outline"
-          size="lg"
+          className="max-sm:w-9 max-sm:gap-0 max-sm:px-0"
           onClick={() => void queryClient.invalidateQueries()}
           aria-label="Refresh data"
         >

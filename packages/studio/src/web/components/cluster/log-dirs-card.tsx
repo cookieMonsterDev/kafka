@@ -2,6 +2,15 @@ import { HardDrive } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '../ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import { QueryBoundary } from '../ui/query-boundary';
@@ -40,42 +49,32 @@ function LogDirsTable({ logDirs }: { readonly logDirs: readonly LogDirView[] }) 
 
   return (
     <HorizontalScrollRegion label="Log directories table, scroll horizontally for more columns">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
-              Broker
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
-              Path
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
-              Used
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
-              Usable
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
-              Cordoned
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+      <DataTable>
+        <DataTableHeader>
+          <DataTableHeaderRow>
+            <DataTableHead numeric>Broker</DataTableHead>
+            <DataTableHead>Path</DataTableHead>
+            <DataTableHead>Used</DataTableHead>
+            <DataTableHead numeric>Usable</DataTableHead>
+            <DataTableHead>Cordoned</DataTableHead>
+          </DataTableHeaderRow>
+        </DataTableHeader>
+        <DataTableBody>
           {logDirs.map((logDir) => (
-            <tr key={`${String(logDir.brokerId)}:${logDir.path}`} className="border-b border-border last:border-0">
-              <td className="px-3 py-2 whitespace-nowrap tabular-nums">{logDir.brokerId}</td>
-              <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{logDir.path}</td>
-              <td className="px-3 py-2">
+            <DataTableRow key={`${String(logDir.brokerId)}:${logDir.path}`}>
+              <DataTableCell numeric>{logDir.brokerId}</DataTableCell>
+              <DataTableCell className="font-mono text-xs whitespace-nowrap">{logDir.path}</DataTableCell>
+              <DataTableCell>
                 <UsedSpace logDir={logDir} />
-              </td>
-              <td className="px-3 py-2 whitespace-nowrap tabular-nums">{formatBytes(logDir.usableBytes)}</td>
-              <td className="px-3 py-2 whitespace-nowrap">
+              </DataTableCell>
+              <DataTableCell numeric>{formatBytes(logDir.usableBytes)}</DataTableCell>
+              <DataTableCell className="whitespace-nowrap">
                 <CordonedCell isCordoned={logDir.isCordoned} />
-              </td>
-            </tr>
+              </DataTableCell>
+            </DataTableRow>
           ))}
-        </tbody>
-      </table>
+        </DataTableBody>
+      </DataTable>
     </HorizontalScrollRegion>
   );
 }

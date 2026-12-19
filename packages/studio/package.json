@@ -102,7 +102,6 @@
     "@xterm/xterm": "^6.0.0",
     "@xterm/addon-fit": "^0.11.0",
     "@cookiemonsterdev/kafka-cli": "workspace:*",
-    "@base-ui/react": "^1.9.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "date-fns": "^4.4.0",

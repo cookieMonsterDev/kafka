@@ -8,8 +8,10 @@ section: guides
 Open **Debugger** from the sidebar or command palette. Operations use the active profile,
 short-lived readers, and the existing producer. They never commit consumer-group offsets.
 Changing profiles cancels the browser's operation and clears its results and drafts. Changing
-Debugger modes keeps drafts. Replay and scenario execution require a writable Studio; the
-server also rejects direct HTTP writes in read-only mode.
+Debugger modes keeps drafts. The modes are grouped by intent: **Query** (Search, Correlate),
+**Test** (Replay, Scenarios), and **Inspect** (State, Partitions, Schemas, Compare). Replay and
+scenario execution require a writable Studio; the server also rejects direct HTTP writes in
+read-only mode.
 
 ## Search and correlate
 
@@ -21,7 +23,8 @@ moving to the next hour. When clocks go back and a local time happens twice, **R
 chooses which occurrence to use. The same picker sets the timestamp for **Reset offsets** on a
 consumer group, which also shows the UTC instant it will send.
 
-Enter up to eight comma-separated topic names. **Scan snapshot** captures partition high
+Choose up to eight topics with **Choose topics**, which lists the cluster's topics and filters them
+as you type; remove one with its chip's **×** button. **Scan snapshot** captures partition high
 watermarks and reads retained history, optionally starting at a local date/time. The through-time
 filter includes records with timestamps equal to the boundary. It does not stop at the first
 later timestamp because record timestamps need not be monotonic.

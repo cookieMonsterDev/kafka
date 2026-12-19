@@ -23,9 +23,10 @@ by the server, not just hidden in the UI — see [Security](../../reference/api/
 
 ## Finding your way around
 
-The cluster overview shows topic, partition, and broker counts, plus **Studio uptime** (the age
-of the local server process, not the Kafka brokers). Quick actions lead to topics, the producer,
-and consumer groups. Below them, each broker's log directories show their volume usage, and
+The cluster overview opens with a one-line status strip (connection, cluster ID, and whether
+Studio is read-only), then broker, topic, and partition counts and the total lag of every consumer
+group. The side rail lists consumer groups with the most lag first. Below the counts, each broker's log
+directories show their volume usage, and
 **API versions** lists every Kafka API a chosen broker supports with its version range and the
 version Studio uses, marking the APIs Studio does not implement (KIP-1220).
 

@@ -89,7 +89,11 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
   it to reopen the same view. Opening Messages from the sidebar returns to that tab's last view.
 - A record's detail closes with **×** or Escape. JSON keys and values are indented; **Raw** shows
   them as stored.
-- **Studio uptime** describes the local process, not broker uptime.
+- The overview's **Total consumer lag** and the **Consumer groups** table sum lag only over
+  partitions a group has committed an offset on; a `—` means the group has no committed offsets
+  or Studio could not read them.
+- `⌘K`/`Ctrl+K` finds pages, topics, consumer groups, and profiles, and runs **Create topic** or
+  **Open terminal**.
 - Opening the `#token=…` URL exchanges it once for an `HttpOnly; SameSite=Strict` session cookie,
   so reloads and new tabs keep working without keeping the token in Web Storage. If the sign-in
   screen appears after a restart with a new random token, open the newly printed URL or paste the

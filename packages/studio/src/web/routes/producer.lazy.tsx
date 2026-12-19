@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Play, Send, Square } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createLazyRoute } from '@tanstack/react-router';
@@ -46,6 +46,7 @@ function ProducerPage() {
   const [jobId, setJobId] = useState<string | null>(null);
 
   const payloadError = payloadEditorValueError(payload);
+  const sendHintId = useId();
   const { data: progress } = useEventSource<BurstProgress>(jobId !== null ? burstProgressUrl(jobId) : null, 'progress');
   const queryClient = useQueryClient();
 
@@ -128,6 +129,11 @@ function ProducerPage() {
     void queryClient.invalidateQueries({ queryKey: [...messagesQueryKeys.all, 'page', burstTopic] });
   }, [progress?.status, burstTopic, queryClient]);
 
+  const canSend = topic !== null && payloadError === null && !sendMutation.isPending;
+  function send(): void {
+    if (canSend) sendMutation.mutate();
+  }
+
   const countValid = /^\d+$/.test(count.trim()) && Number(count) > 0;
   const rail = (
     <ProduceHistory
@@ -158,15 +164,28 @@ function ProducerPage() {
           </div>
 
           <div className="mt-4">
-            <PayloadEditor value={payload} onChange={setPayload} disabled={sendMutation.isPending} />
+            <PayloadEditor value={payload} onChange={setPayload} disabled={sendMutation.isPending} onSubmit={send} />
           </div>
 
-          <div className="mt-4 flex justify-end">
-            <Button
-              type="button"
-              disabled={topic === null || payloadError !== null || sendMutation.isPending}
-              onClick={() => sendMutation.mutate()}
-            >
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            {/* With no topic this says why Send and Burst are disabled; otherwise it shows the shortcut. */}
+            <p id={sendHintId} className="text-sm text-muted-foreground">
+              {topic === null ? (
+                'Select a topic to send.'
+              ) : (
+                <>
+                  <kbd
+                    aria-hidden="true"
+                    className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-xs"
+                    title="Command or Control + Enter in the value field"
+                  >
+                    ⌘↵
+                  </kbd>
+                  <span className="sr-only">Command or Control plus Enter in the value field</span> to send
+                </>
+              )}
+            </p>
+            <Button type="button" disabled={!canSend} onClick={send} aria-describedby={sendHintId}>
               <Send className="size-4" aria-hidden="true" />
               {sendMutation.isPending ? 'Sending…' : 'Send message'}
             </Button>
@@ -226,8 +245,10 @@ function ProducerPage() {
             ) : (
               <Button
                 type="button"
+                variant="outline"
                 disabled={topic === null || payloadError !== null || !countValid || burstMutation.isPending}
                 onClick={() => burstMutation.mutate()}
+                aria-describedby={topic === null ? sendHintId : undefined}
               >
                 <Play className="size-4" aria-hidden="true" />
                 {burstMutation.isPending ? 'Starting…' : 'Start burst'}

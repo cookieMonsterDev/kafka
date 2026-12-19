@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatTimestampWithoutZone, formatTimestamp, localTimeZoneName, parseTimestamp } from './utils';
+import {
+  formatBytes,
+  formatCount,
+  formatTimestampWithoutZone,
+  formatTimestamp,
+  localTimeZoneName,
+  parseTimestamp,
+} from './utils';
 
 describe('formatBytes', () => {
   it('formats null as an em dash', () => {
@@ -66,5 +73,12 @@ describe('localTimeZoneName', () => {
     const date = new Date(Date.UTC(2026, 6, 1));
     expect(localTimeZoneName(date)).not.toBe('');
     expect(formatTimestamp(date)).toContain(localTimeZoneName(date));
+  });
+});
+
+describe('formatCount', () => {
+  it('groups digits and keeps precision past Number.MAX_SAFE_INTEGER', () => {
+    expect(formatCount('9007199254740993')).toBe(9007199254740993n.toLocaleString());
+    expect(formatCount(null)).toBe('—');
   });
 });

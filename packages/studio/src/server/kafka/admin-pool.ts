@@ -22,6 +22,7 @@ export type PooledAdmin = Pick<
   | 'listGroups'
   | 'describeGroups'
   | 'fetchOffsets'
+  | 'listConsumerGroupOffsets'
   | 'setOffsets'
   | 'resetOffsets'
   | 'deleteGroups'

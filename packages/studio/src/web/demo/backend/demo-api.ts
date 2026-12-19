@@ -338,7 +338,9 @@ export class DemoApi {
       return json(202, { jobId });
     });
 
-    this.request('GET', '/api/groups', () => json(200, cluster.listGroups()));
+    this.request('GET', '/api/groups', ({ url }) =>
+      json(200, url.searchParams.get('summary') === 'true' ? cluster.listGroupSummaries() : cluster.listGroups()),
+    );
     this.request('GET', '/api/groups/:id', ({ params }) => json(200, cluster.groupDetail(param(params, 'id'))));
     this.request('POST', '/api/groups/:id/offsets/reset', ({ params, body }) =>
       json(

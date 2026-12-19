@@ -9,10 +9,12 @@ import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 
 const ROW_HEIGHT_PX = 40;
 const NUMERIC_COLUMN_IDS = new Set(['partitionCount', 'replicationFactor']);
+// The name takes the spare width and each count stays compact, so the counts sit near the names
+// they describe instead of at the far edge of a wide screen.
 const COLUMN_WIDTH_CLASS: Record<string, string> = {
-  name: 'min-w-0 flex-1',
-  partitionCount: 'w-32 shrink-0',
-  replicationFactor: 'w-40 shrink-0',
+  name: 'min-w-0 flex-[3]',
+  partitionCount: 'min-w-28 max-w-40 flex-1',
+  replicationFactor: 'min-w-36 max-w-48 flex-1',
 };
 
 // No sorting/filtering/pagination features are registered — this table only ever renders rows the

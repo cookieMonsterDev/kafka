@@ -12,12 +12,14 @@ export const predicateSchema = z.object({
   value: z.union([z.string().max(4096), z.number().finite(), z.boolean(), z.null()]),
 });
 export type MessagePredicate = z.infer<typeof predicateSchema>;
+/** The most topics one scan reads. */
+export const MAX_SCAN_TOPICS = 8;
 export const scanRequestSchema = z
   .object({
     topics: z
       .array(topicNameSchema)
       .min(1)
-      .max(8)
+      .max(MAX_SCAN_TOPICS)
       .refine((topics) => new Set(topics).size === topics.length, 'duplicate topics'),
     predicates: z.array(predicateSchema).max(16).default([]),
     startTime: z.number().int().nonnegative().optional(),

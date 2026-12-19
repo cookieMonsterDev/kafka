@@ -65,3 +65,8 @@ export function formatTimestampWithoutZone(date: Date): string {
 export function localTimeZoneName(date: Date = new Date()): string {
   return TIMESTAMP_FORMAT.formatToParts(date).find((part) => part.type === 'timeZoneName')?.value ?? '';
 }
+
+/** Formats a count (a lag, a member count) with digit grouping, keeping full precision for decimal strings; `—` when unknown. */
+export function formatCount(value: string | number | bigint | null): string {
+  return value === null ? '—' : BigInt(value).toLocaleString();
+}

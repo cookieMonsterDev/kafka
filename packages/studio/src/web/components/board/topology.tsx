@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import {
   ArrowDown,
@@ -18,7 +18,7 @@ import { cn } from '../../lib/utils';
 import { topicAccentClass } from '../../lib/topic-accent';
 import { edgeCurve, edgePathString } from './curve';
 import type { BoardEdge, BoardLayout, BoardNode } from './layout';
-import { CARD_HEIGHT, CARD_WIDTH, VIEWBOX_HEIGHT, VIEWBOX_WIDTH } from './layout';
+import { CARD_HEIGHT, CARD_WIDTH, connectedEdgeIds, VIEWBOX_HEIGHT, VIEWBOX_WIDTH } from './layout';
 import { clampScale, DEFAULT_VIEWPORT, svgGroupTransform, type Viewport } from './viewport';
 
 const ZOOM_STEP = 1.2;
@@ -73,6 +73,12 @@ const PRIMARY_BORDER_CLASSES = 'border-primary/40';
 const NEUTRAL_BORDER_CLASSES = 'border-muted-foreground/30';
 
 /** A topic keeps the same categorical accent it has everywhere else in the studio (`topicAccentClass` returns `bg-chart-N`). */
+/** A path on the highlighted route is tinted; while one is highlighted the others fade back. */
+function edgeStrokeClass(highlighted: boolean, anyHighlighted: boolean): string {
+  if (highlighted) return 'stroke-primary';
+  return anyHighlighted ? 'stroke-muted-foreground/30' : 'stroke-muted-foreground/70';
+}
+
 function iconClassName(node: BoardNode): string {
   if (node.kind === 'topic') {
     const token = topicAccentClass(node.label).replace('bg-', '');
@@ -96,6 +102,8 @@ interface NodeCardProps {
   readonly node: BoardNode;
   readonly active: boolean;
   readonly onSelect: (node: BoardNode, rect: DOMRect) => void;
+  /** Called with the node's id while the pointer or keyboard focus is on it, and `null` when it leaves. */
+  readonly onHighlight: (nodeId: string | null) => void;
 }
 
 /**
@@ -104,7 +112,7 @@ interface NodeCardProps {
  * "what is this" summary. `foreignObject` content scales and pans with the surrounding `<g>` like
  * any other SVG child, so this costs nothing over hand-drawn shapes.
  */
-function NodeCard({ node, active, onSelect }: NodeCardProps) {
+function NodeCard({ node, active, onSelect, onHighlight }: NodeCardProps) {
   const interactive = node.kind === 'topic' || node.kind === 'group';
   const Icon = NODE_ICON[node.kind];
 
@@ -133,6 +141,10 @@ function NodeCard({ node, active, onSelect }: NodeCardProps) {
       <foreignObject
         width={CARD_WIDTH}
         height={CARD_HEIGHT}
+        onPointerEnter={() => onHighlight(node.id)}
+        onPointerLeave={() => onHighlight(null)}
+        onFocus={() => onHighlight(node.id)}
+        onBlur={() => onHighlight(null)}
         {...(interactive
           ? {
               role: 'button',
@@ -179,6 +191,22 @@ export function Topology({ layout, particleGroupRef, activeNodeId, onNodeSelect 
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchStartDistance = useRef<number | null>(null);
   const pinchStartScale = useRef(1);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+
+  // The hovered (or focused) node wins over the selected one, so pointing at another node previews its path.
+  const highlightedNodeId = hoveredNodeId ?? activeNodeId;
+  const highlightedEdges = useMemo(
+    () => (highlightedNodeId === null ? null : connectedEdgeIds(layout, highlightedNodeId)),
+    [layout, highlightedNodeId],
+  );
+  // Highlighted edges are drawn last, so they cross over the dimmed ones instead of under them.
+  const orderedEdges = useMemo(
+    () =>
+      highlightedEdges === null
+        ? layout.edges
+        : layout.edges.toSorted((a, b) => Number(highlightedEdges.has(a.id)) - Number(highlightedEdges.has(b.id))),
+    [layout, highlightedEdges],
+  );
 
   function applyViewport(next: Viewport): void {
     viewportRef.current = next;
@@ -303,14 +331,33 @@ export function Topology({ layout, particleGroupRef, activeNodeId, onNodeSelect 
         onKeyDown={handleKeyDown}
       >
         <g ref={groupRef} transform={svgGroupTransform(DEFAULT_VIEWPORT)}>
-          <g className="stroke-border-strong" fill="none" strokeWidth={1.5}>
-            {layout.edges.map((edge) => (
-              <path key={edge.id} d={edgePath(layout.nodes, edge)} />
-            ))}
+          {/* `--muted-foreground` at 70% keeps 3:1 against the card, as a graphic needs. A highlighted
+              path is thicker as well as tinted, so it never relies on color alone. */}
+          <g data-slot="board-edges" fill="none">
+            {orderedEdges.map((edge) => {
+              const highlighted = highlightedEdges?.has(edge.id) === true;
+              return (
+                <path
+                  key={edge.id}
+                  d={edgePath(layout.nodes, edge)}
+                  strokeWidth={highlighted ? 2.5 : 1.5}
+                  className={cn(
+                    'transition-colors motion-reduce:transition-none',
+                    edgeStrokeClass(highlighted, highlightedEdges !== null),
+                  )}
+                />
+              );
+            })}
           </g>
           <g ref={particleGroupRef} aria-hidden="true" className="pointer-events-none fill-primary" />
           {layout.nodes.map((node) => (
-            <NodeCard key={node.id} node={node} active={node.id === activeNodeId} onSelect={onNodeSelect} />
+            <NodeCard
+              key={node.id}
+              node={node}
+              active={node.id === activeNodeId}
+              onSelect={onNodeSelect}
+              onHighlight={setHoveredNodeId}
+            />
           ))}
         </g>
       </svg>

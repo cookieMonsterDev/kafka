@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { MessageRecord } from '../../../shared/contracts/message';
 import type { MissedOffsetRange } from '../../lib/message-tail';
+import { formatTimestampWithoutZone, formatTimestamp, localTimeZoneName } from '../../lib/utils';
 import { MessagesTable } from './table';
 
 vi.mock('@tanstack/react-virtual', () => ({
@@ -94,6 +95,18 @@ describe('MessagesTable accessibility', () => {
     expect(html).toMatch(/<th[^>]*text-right[^>]*>Partition<\/th>/);
     expect(html).toMatch(/<th[^>]*text-right[^>]*>Offset<\/th>/);
     expect(html).toMatch(/<td[^>]*text-right[^>]*tabular-nums[^>]*>2<\/td>/);
+  });
+});
+
+describe('MessagesTable timestamps', () => {
+  it('names the time zone once in the header and keeps each cell on one line', () => {
+    const html = render(null);
+    const date = new Date(Number(message.timestamp));
+    expect(html).toContain(`>Timestamp (${localTimeZoneName()})</th>`);
+    expect(html).toMatch(/<th[^>]*whitespace-nowrap[^>]*>Timestamp /);
+    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><time /);
+    expect(html).toContain(`>${formatTimestampWithoutZone(date)}</time>`);
+    expect(html).toContain(`title="${formatTimestamp(date)}"`);
   });
 });
 

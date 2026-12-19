@@ -29,7 +29,7 @@ export function formatBytes(value: string | null): string {
   return `${amount.toFixed(precision)} ${BYTE_UNITS[unitIndex]}`;
 }
 
-const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
+const TIMESTAMP_FIELDS: Intl.DateTimeFormatOptions = {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -38,8 +38,10 @@ const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
   second: '2-digit',
   fractionalSecondDigits: 3,
   hourCycle: 'h23',
-  timeZoneName: 'short',
-});
+};
+
+const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, { ...TIMESTAMP_FIELDS, timeZoneName: 'short' });
+const TIMESTAMP_WITHOUT_ZONE_FORMAT = new Intl.DateTimeFormat(undefined, TIMESTAMP_FIELDS);
 
 /** A decimal-string epoch-millisecond timestamp (as the server serializes every `bigint` timestamp), or `undefined` when it is negative or out of range. */
 export function parseTimestamp(value: string): Date | undefined {
@@ -52,4 +54,14 @@ export function parseTimestamp(value: string): Date | undefined {
 /** A local date-time with milliseconds and the time zone, so records within one second stay distinguishable. */
 export function formatTimestamp(date: Date): string {
   return TIMESTAMP_FORMAT.format(date);
+}
+
+/** {@link formatTimestamp} without the time zone, for a column whose header names the zone once. */
+export function formatTimestampWithoutZone(date: Date): string {
+  return TIMESTAMP_WITHOUT_ZONE_FORMAT.format(date);
+}
+
+/** The short name of the browser's time zone at `date`, such as `GMT+2` or `CET`. */
+export function localTimeZoneName(date: Date = new Date()): string {
+  return TIMESTAMP_FORMAT.formatToParts(date).find((part) => part.type === 'timeZoneName')?.value ?? '';
 }

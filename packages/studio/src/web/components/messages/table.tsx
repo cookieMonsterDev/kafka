@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MessageRecord } from '../../../shared/contracts/message';
 import { decodeMessage } from '../../lib/decoded-message';
 import type { MissedOffsetRange } from '../../lib/message-tail';
+import { localTimeZoneName } from '../../lib/utils';
 import { MessageTimestamp } from './message-timestamp';
 import { dataTableCellClass, dataTableHeadClass } from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
@@ -14,6 +15,11 @@ const ROW_HEIGHT_PX = 36;
 
 export function messageKey(message: MessageRecord): string {
   return `${String(message.partition)}:${message.offset}`;
+}
+
+/** Moves focus to the offset button of the row for `key`, when the virtualized table has it rendered. */
+export function focusMessageRow(key: string): void {
+  document.querySelector<HTMLElement>(`[data-message-key="${CSS.escape(key)}"]`)?.focus();
 }
 
 export interface MessagesTableProps {
@@ -44,6 +50,7 @@ export function MessagesTable({
   emptyState,
 }: MessagesTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const timeZone = localTimeZoneName();
 
   const virtualizer = useVirtualizer({
     count: filtered.length,
@@ -61,7 +68,8 @@ export function MessagesTable({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border">
+    // Sized to its rows, shrinking to the space its flex parent leaves and scrolling the rest.
+    <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border">
       {mode === 'live' && (
         // Always rendered while live, so screen readers announce notices that appear mid-stream.
         <div aria-live="polite">
@@ -85,8 +93,9 @@ export function MessagesTable({
       <HorizontalScrollRegion
         label="Messages table, scroll horizontally for more columns"
         surface="background"
+        className="flex min-h-0 flex-1 flex-col"
         viewportRef={scrollRef}
-        viewportClassName="max-h-[60vh] scroll-pt-10 overflow-auto"
+        viewportClassName="min-h-0 flex-1 scroll-pt-10 overflow-auto"
       >
         <div className="min-w-2xl">
           <table aria-label="Messages" aria-rowcount={filtered.length + 1} role="table" className="grid w-full text-sm">
@@ -101,8 +110,12 @@ export function MessagesTable({
                 <th role="columnheader" scope="col" className={dataTableHeadClass(true, 'w-24 shrink-0')}>
                   Offset
                 </th>
-                <th role="columnheader" scope="col" className={dataTableHeadClass(false, 'w-60 shrink-0')}>
-                  Timestamp
+                <th
+                  role="columnheader"
+                  scope="col"
+                  className={dataTableHeadClass(false, 'w-60 shrink-0 whitespace-nowrap')}
+                >
+                  Timestamp{timeZone === '' ? '' : ` (${timeZone})`}
                 </th>
                 <th role="columnheader" scope="col" className={dataTableHeadClass(false, 'w-1/4 shrink-0')}>
                   Key
@@ -148,6 +161,7 @@ export function MessagesTable({
                         type="button"
                         aria-label={`Show message at partition ${String(message.partition)}, offset ${message.offset}`}
                         aria-pressed={key === selectedKey}
+                        data-message-key={key}
                         className="min-h-6 min-w-6 rounded px-1 underline underline-offset-2"
                         onClick={(event) => {
                           event.stopPropagation();
@@ -159,9 +173,12 @@ export function MessagesTable({
                     </td>
                     <td
                       role="cell"
-                      className={dataTableCellClass(false, 'w-60 shrink-0 py-1.5 text-muted-foreground tabular-nums')}
+                      className={dataTableCellClass(
+                        false,
+                        'w-60 shrink-0 py-1.5 whitespace-nowrap text-muted-foreground tabular-nums',
+                      )}
                     >
-                      <MessageTimestamp value={message.timestamp} />
+                      <MessageTimestamp value={message.timestamp} showZone={false} />
                     </td>
                     <td
                       role="cell"

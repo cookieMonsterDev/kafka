@@ -50,4 +50,14 @@ describe('PageLayout', () => {
     );
     expect(screen.getByRole('complementary', { name: 'Details' })).toBeTruthy();
   });
+
+  it('bounds the content to the canvas height in fill mode', () => {
+    render(createElement(PageLayout, { fill: true, children: createElement('p', null, 'Main canvas') }));
+
+    const wrapper = screen.getByText('Main canvas').parentElement;
+    expect(wrapper?.className).toContain('flex-1');
+    expect(wrapper?.className).toContain('min-h-0');
+    expect(wrapper?.parentElement?.className).toContain('overflow-y-auto');
+    expect(wrapper?.parentElement?.className).not.toContain('shrink-0');
+  });
 });

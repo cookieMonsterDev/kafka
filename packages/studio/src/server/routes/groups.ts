@@ -1,6 +1,7 @@
-import type { KafkaDeleteGroupsError } from '@cookiemonsterdev/kafka-core';
+import type { KafkaDeleteGroupsError, ListedGroup } from '@cookiemonsterdev/kafka-core';
 import {
   deleteGroupOffsetsRequestSchema,
+  type ConsumerGroupSummary,
   removeGroupMembersRequestSchema,
   resetGroupOffsetsRequestSchema,
   type DeleteGroupOffsetsResponse,
@@ -9,6 +10,7 @@ import {
   type GroupMember,
   type GroupOffsetResetTarget,
   type GroupPartitionLag,
+  type GroupSummaryListResponse,
   type RemoveGroupMembersResponse,
   type ResetGroupOffsetsResponse,
   type ShareGroupDetailResponse,
@@ -16,6 +18,7 @@ import {
   type StreamsGroupDetailResponse,
   type StreamsGroupListResponse,
 } from '../../shared/contracts/group';
+import { sumKnownLags } from '../../shared/group-lag';
 import { sendError, sendJson } from '../create-server';
 import type { AdminPool, PooledAdmin } from '../kafka/admin-pool';
 import { hasErrorName } from '../kafka/has-error-name';
@@ -64,30 +67,19 @@ function toGroupMember(member: { memberId: string; clientId: string; clientHost:
   };
 }
 
-/**
- * A group's own describe response has no per-partition consumption telemetry — the studio derives
- * lag itself from two real reads: the group's own committed offsets (`fetchOffsets` with no topic
- * filter, which the OffsetFetch protocol treats as "every topic this group has committed to" — not
- * every topic on the cluster) and each of those topics' current high watermark (`fetchTopicOffsets`).
- */
-async function computePartitionLag(admin: PooledAdmin, groupId: string): Promise<GroupPartitionLag[]> {
-  const committedByTopic = await admin.fetchOffsets({ groupId });
-  const topicList = committedByTopic.map((entry) => entry.topic);
-  if (topicList.length === 0) return [];
+type CommittedOffsets = Awaited<ReturnType<PooledAdmin['fetchOffsets']>>;
+/** Each topic's high watermark by partition; `null` for a topic whose offsets could not be read. */
+type EndOffsets = ReadonlyMap<string, ReadonlyMap<number, bigint> | null>;
 
-  const endOffsetsByTopic = await Promise.all(
-    topicList.map(async (topic) => ({ topic, offsets: await admin.fetchTopicOffsets(topic) })),
-  );
+async function fetchHighWatermarks(admin: PooledAdmin, topic: string): Promise<ReadonlyMap<number, bigint>> {
+  return new Map((await admin.fetchTopicOffsets(topic)).map((offset) => [offset.partition, offset.high]));
+}
 
-  const endOffsetByTopicPartition = new Map<string, bigint>();
-  for (const { topic, offsets } of endOffsetsByTopic) {
-    for (const offset of offsets) endOffsetByTopicPartition.set(`${topic}:${String(offset.partition)}`, offset.high);
-  }
-
+function partitionLag(committedByTopic: CommittedOffsets, endOffsets: EndOffsets): GroupPartitionLag[] {
   const lag: GroupPartitionLag[] = [];
   for (const entry of committedByTopic) {
     for (const partitionEntry of entry.partitions) {
-      const logEndOffset = endOffsetByTopicPartition.get(`${entry.topic}:${String(partitionEntry.partition)}`) ?? 0n;
+      const logEndOffset = endOffsets.get(entry.topic)?.get(partitionEntry.partition) ?? 0n;
       const hasCommitted = partitionEntry.offset >= 0n;
       lag.push({
         topic: entry.topic,
@@ -99,6 +91,132 @@ async function computePartitionLag(admin: PooledAdmin, groupId: string): Promise
     }
   }
   return lag;
+}
+
+/**
+ * A group's own describe response has no per-partition consumption telemetry — the studio derives
+ * lag itself from two real reads: the group's own committed offsets (`fetchOffsets` with no topic
+ * filter, which the OffsetFetch protocol treats as "every topic this group has committed to" — not
+ * every topic on the cluster) and each of those topics' current high watermark (`fetchTopicOffsets`).
+ */
+async function computePartitionLag(admin: PooledAdmin, groupId: string): Promise<GroupPartitionLag[]> {
+  const committedByTopic = await admin.fetchOffsets({ groupId });
+  const endOffsets = await Promise.all(
+    committedByTopic.map(async ({ topic }) => [topic, await fetchHighWatermarks(admin, topic)] as const),
+  );
+  return partitionLag(committedByTopic, new Map(endOffsets));
+}
+
+/** Runs `read`, answering `null` instead of throwing — for summaries that degrade per field. */
+async function orNull<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Runs a batched read over many groups. A protocol error, which one failing group raises for the
+ * whole batch, falls back to `readEach` group by group, so only the failing groups lose their
+ * figures. Any other failure, such as a timeout or a dropped connection, answers `null` for every
+ * group instead of multiplying the requests.
+ */
+async function readBatchOrEach<T>(readBatch: () => Promise<T>, readEach: () => Promise<T>): Promise<T | null> {
+  try {
+    return await readBatch();
+  } catch (error) {
+    return hasErrorName(error, 'KafkaProtocolError') ? readEach() : null;
+  }
+}
+
+/** Each group's committed offsets in one OffsetFetch per coordinator (KIP-709); `null` for a group that could not be read. */
+async function fetchCommittedOffsets(
+  admin: PooledAdmin,
+  groupIds: readonly string[],
+): Promise<ReadonlyMap<string, CommittedOffsets | null>> {
+  const entries = await readBatchOrEach(
+    async () =>
+      (await admin.listConsumerGroupOffsets({ groups: groupIds.map((groupId) => ({ groupId })) })).groups.map(
+        (group) => [group.groupId, group.topics] as const,
+      ),
+    () =>
+      Promise.all(
+        groupIds.map(async (groupId) => [groupId, await orNull(() => admin.fetchOffsets({ groupId }))] as const),
+      ),
+  );
+  return new Map(entries ?? []);
+}
+
+/**
+ * Each group's total lag, or `null` for a group whose committed offsets, or the high watermark of
+ * any topic it committed on, could not be read. Topics several groups consume are read once.
+ */
+async function totalLagByGroup(admin: PooledAdmin, groupIds: readonly string[]): Promise<Map<string, string | null>> {
+  const committed = await fetchCommittedOffsets(admin, groupIds);
+  const topics = new Set([...committed.values()].flatMap((offsets) => (offsets ?? []).map(({ topic }) => topic)));
+  const endOffsets: EndOffsets = new Map(
+    await Promise.all(
+      [...topics].map(async (topic) => [topic, await orNull(() => fetchHighWatermarks(admin, topic))] as const),
+    ),
+  );
+
+  const totals = new Map<string, string | null>();
+  for (const groupId of groupIds) {
+    const offsets = committed.get(groupId) ?? null;
+    const readable = offsets !== null && offsets.every(({ topic }) => endOffsets.get(topic) !== null);
+    totals.set(groupId, readable ? sumKnownLags(partitionLag(offsets, endOffsets).map(({ lag }) => lag)) : null);
+  }
+  return totals;
+}
+
+type DescribedGroup = Awaited<ReturnType<PooledAdmin['describeGroups']>>['groups'][number];
+
+/**
+ * Describes every group in one batch, or group by group when the batch fails with a protocol error,
+ * such as DescribeGroups v6 on a KIP-848 group. Groups that cannot be described are left out.
+ */
+async function describeEachGroup(admin: PooledAdmin, groupIds: readonly string[]): Promise<DescribedGroup[]> {
+  const described = await readBatchOrEach(
+    async () => (await admin.describeGroups([...groupIds])).groups,
+    async () =>
+      (
+        await Promise.all(groupIds.map((groupId) => orNull(async () => (await admin.describeGroups([groupId])).groups)))
+      ).flatMap((groups) => groups ?? []),
+  );
+  return described ?? [];
+}
+
+/**
+ * Adds state, assigner, member count and total lag to each listed consumer group. The listing's
+ * own state (ListGroups v4+) wins; DescribeGroups fills it in on older brokers. A read that fails
+ * leaves the affected figures `null` instead of failing the whole list.
+ */
+async function summarizeConsumerGroups(
+  admin: PooledAdmin,
+  listings: readonly ListedGroup[],
+): Promise<ConsumerGroupSummary[]> {
+  if (listings.length === 0) return [];
+  const groupIds = listings.map((listing) => listing.groupId);
+  const [described, totalLags] = await Promise.all([
+    describeEachGroup(admin, groupIds),
+    totalLagByGroup(admin, groupIds),
+  ]);
+  const describedById = new Map(
+    described.filter((group) => !isGroupErrored(group)).map((group) => [group.groupId, group]),
+  );
+
+  return listings.map((listing) => {
+    const group = describedById.get(listing.groupId);
+    return {
+      groupId: listing.groupId,
+      protocolType: listing.protocolType,
+      state: listing.groupState ?? group?.state ?? null,
+      assigner: group?.protocol ?? null,
+      memberCount: group?.members.length ?? null,
+      totalLag: totalLags.get(listing.groupId) ?? null,
+    };
+  });
 }
 
 /** Resolves every reset target to a concrete offset before committing — the same client-side resolution `kafka-consumer-groups.sh --reset-offsets` does, since `Admin.setOffsets` only accepts explicit offsets. */
@@ -157,10 +275,18 @@ function groupDeletionError(error: unknown, groupId: string): unknown {
  * (KIP-932) and streams group (KIP-1071) inspection.
  */
 export function registerGroupRoutes(router: Router, context: GroupsRouteContext): void {
-  router.get('/api/groups', async (_req, res) => {
+  // `?summary=true` adds each group's figures, which cost a describe and offset reads; the plain
+  // listing stays one ListGroups call for callers that only need the ids, such as the flow board.
+  router.get('/api/groups', async (_req, res, _params, url) => {
     const admin = await context.pool.get(context.getActiveProfile());
     const { groups } = await admin.listGroups();
-    const response: GroupListResponse = { groups: listingsByProtocol(groups, CONSUMER_PROTOCOL_TYPE) };
+    if (url.searchParams.get('summary') !== 'true') {
+      const response: GroupListResponse = { groups: listingsByProtocol(groups, CONSUMER_PROTOCOL_TYPE) };
+      sendJson(res, 200, response);
+      return;
+    }
+    const listings = groups.filter((group) => group.protocolType === CONSUMER_PROTOCOL_TYPE);
+    const response: GroupSummaryListResponse = { groups: await summarizeConsumerGroups(admin, listings) };
     sendJson(res, 200, response);
   });
 

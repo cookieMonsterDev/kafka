@@ -6,6 +6,7 @@ import type {
   DeleteGroupOffsetsResponse,
   GroupDetailResponse,
   GroupListResponse,
+  GroupSummaryListResponse,
   GroupMember,
   RemoveGroupMembersRequest,
   RemoveGroupMembersResponse,
@@ -30,6 +31,7 @@ import type {
   TopicDetailResponse,
   TopicListResponse,
 } from '../../../shared/contracts/topic';
+import { sumKnownLags } from '../../../shared/group-lag';
 import { matchesPredicates } from '../../../shared/message-query';
 // Browser-safe: the bus only imports a contract type. Sharing it keeps the demo's board feed identical to the server's.
 import { StudioEventBus, type StudioEventInput } from '../../../server/kafka/events';
@@ -479,6 +481,23 @@ export class DemoCluster {
 
   listGroups(): GroupListResponse {
     return { groups: this.groupListings('consumer') };
+  }
+
+  /** Built from each group's detail, so the summary and the detail page can never disagree. */
+  listGroupSummaries(): GroupSummaryListResponse {
+    return {
+      groups: this.groupListings('consumer').map(({ groupId, protocolType }) => {
+        const detail = this.groupDetail(groupId);
+        return {
+          groupId,
+          protocolType,
+          state: detail.state,
+          assigner: detail.assignorName,
+          memberCount: detail.members.length,
+          totalLag: sumKnownLags(detail.partitionLag.map(({ lag }) => lag)),
+        };
+      }),
+    };
   }
 
   listShareGroups(): ShareGroupListResponse {

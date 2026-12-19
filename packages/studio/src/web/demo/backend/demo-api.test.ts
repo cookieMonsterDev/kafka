@@ -5,8 +5,10 @@ import type { StudioEvent } from '../../../shared/contracts/event';
 import type {
   GroupDetailResponse,
   GroupListResponse,
+  GroupSummaryListResponse,
   RemoveGroupMembersResponse,
   StreamsGroupDetailResponse,
+  StreamsGroupListResponse,
 } from '../../../shared/contracts/group';
 import type { MessageRecord, MessagesPageResponse } from '../../../shared/contracts/message';
 import type { BurstProgress, ProduceResponse } from '../../../shared/contracts/produce';
@@ -131,10 +133,23 @@ describe('DemoApi', () => {
     expect(call(api, 'GET', '/api/topics/missing').status).toBe(404);
   });
 
+  it('summarizes each consumer group from the same figures as its detail page', async () => {
+    const api = new DemoApi();
+
+    const plain = await callJson<GroupListResponse>(api, 'GET', '/api/groups');
+    const listed = await callJson<GroupSummaryListResponse>(api, 'GET', '/api/groups?summary=true');
+    expect(listed.groups.map(({ groupId }) => groupId)).toEqual(plain.groups.map(({ groupId }) => groupId));
+    for (const group of listed.groups) {
+      const detail = await callJson<GroupDetailResponse>(api, 'GET', `/api/groups/${group.groupId}`);
+      expect(group).toMatchObject({ state: detail.state, memberCount: detail.members.length });
+    }
+    expect(listed.groups.some((group) => group.totalLag !== null)).toBe(true);
+  });
+
   it('lists and describes a seeded streams group, and 404s an unknown one', async () => {
     const api = new DemoApi();
 
-    const listed = await callJson<GroupListResponse>(api, 'GET', '/api/streams-groups');
+    const listed = await callJson<StreamsGroupListResponse>(api, 'GET', '/api/streams-groups');
     expect(listed.groups).toEqual([{ groupId: 'order-totals', protocolType: 'streams' }]);
     const detail = await callJson<StreamsGroupDetailResponse>(api, 'GET', '/api/streams-groups/order-totals');
     expect(detail).toMatchObject({ groupId: 'order-totals', state: 'Stable' });

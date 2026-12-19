@@ -108,8 +108,11 @@ function BoardPage() {
   );
 
   return (
-    <PageLayout toolbar={toolbar} rail={rail} railLabel="Cluster activity">
-      <section aria-label="Flow board" className="relative h-144 max-h-[70vh] w-full min-w-0">
+    <PageLayout toolbar={toolbar} rail={rail} railLabel="Cluster activity" fill>
+      <section
+        aria-label="Flow board"
+        className="relative h-144 max-h-[70vh] w-full min-w-0 xl:h-auto xl:max-h-none xl:min-h-96 xl:flex-1"
+      >
         <Topology
           layout={layout}
           particleGroupRef={particleGroupRef}

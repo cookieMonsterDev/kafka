@@ -133,3 +133,27 @@ export function pathForTopic(layout: BoardLayout, topic: string): readonly strin
   const topicNodeId = `topic:${topic}`;
   return findNode(layout, topicNodeId) !== undefined ? ['studio', 'cluster', topicNodeId] : ['studio', 'cluster'];
 }
+
+/**
+ * Every edge on a path through `nodeId`: the edges leading back to the studio and the edges leading
+ * on from it. Hovering a topic lights up studio → cluster → topic, so one flow stands out of the
+ * bundle of curves.
+ */
+export function connectedEdgeIds(layout: BoardLayout, nodeId: string): ReadonlySet<string> {
+  const connected = new Set<string>();
+  // The board is a DAG (studio → cluster → topic → group), so each walk ends at a source or a sink.
+  const follow = (end: 'from' | 'to') => {
+    const other = end === 'from' ? 'to' : 'from';
+    const pending = [nodeId];
+    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+      for (const edge of layout.edges) {
+        if (edge[end] !== current || connected.has(edge.id)) continue;
+        connected.add(edge.id);
+        pending.push(edge[other]);
+      }
+    }
+  };
+  follow('to');
+  follow('from');
+  return connected;
+}

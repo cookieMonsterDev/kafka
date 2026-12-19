@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatTimestamp, parseTimestamp } from './utils';
+import { formatBytes, formatCount, formatTimestamp, parseTimestamp } from './utils';
 
 describe('formatBytes', () => {
   it('formats null as an em dash', () => {
@@ -49,5 +49,12 @@ describe('formatTimestamp', () => {
       .formatToParts(new Date(Date.UTC(2026, 0, 1)))
       .find((part) => part.type === 'timeZoneName')?.value;
     expect(text).toContain(zoneName);
+  });
+});
+
+describe('formatCount', () => {
+  it('groups digits and keeps precision past Number.MAX_SAFE_INTEGER', () => {
+    expect(formatCount('9007199254740993')).toBe(9007199254740993n.toLocaleString());
+    expect(formatCount(null)).toBe('—');
   });
 });

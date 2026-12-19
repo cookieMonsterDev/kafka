@@ -45,11 +45,11 @@ const classicMember = {
 };
 
 describe('registerGroupRoutes', () => {
-  it('GET /api/groups lists only consumer-protocol groups', async () => {
+  it('GET /api/groups lists only consumer-protocol groups, with one ListGroups call', async () => {
     const context = buildContext({
       listGroups: async () => ({
         groups: [
-          { groupId: 'checkout', protocolType: 'consumer' },
+          { groupId: 'checkout', protocolType: 'consumer', groupState: 'Stable' },
           { groupId: 'shares', protocolType: 'share' },
         ],
       }),
@@ -60,6 +60,187 @@ describe('registerGroupRoutes', () => {
       expect(res.status).toBe(200);
       await expect(res.json()).resolves.toEqual({ groups: [{ groupId: 'checkout', protocolType: 'consumer' }] });
     });
+  });
+
+  it('GET /api/groups?summary=true adds state, assigner, members and total lag from batched reads', async () => {
+    const listConsumerGroupOffsets = vi.fn(async () => ({
+      groups: [
+        {
+          groupId: 'checkout',
+          topics: [
+            {
+              topic: 'orders',
+              partitions: [
+                { partition: 0, offset: 5n, metadata: null },
+                { partition: 1, offset: 1n, metadata: null },
+              ],
+            },
+          ],
+        },
+        { groupId: 'billing', topics: [] },
+      ],
+    }));
+    const fetchTopicOffsets = vi.fn(async () => [
+      { partition: 0, offset: 10n, high: 10n, low: 0n },
+      { partition: 1, offset: 3n, high: 3n, low: 0n },
+    ]);
+    const context = buildContext({
+      listGroups: async () => ({
+        groups: [
+          { groupId: 'checkout', protocolType: 'consumer', groupState: 'Stable' },
+          { groupId: 'billing', protocolType: 'consumer' },
+          { groupId: 'shares', protocolType: 'share' },
+        ],
+      }),
+      describeGroups: async () => ({
+        groups: [
+          {
+            errorCode: 0,
+            groupId: 'checkout',
+            state: 'Stable',
+            protocolType: 'consumer',
+            protocol: 'range',
+            members: [classicMember],
+          },
+          { errorCode: 0, groupId: 'billing', state: 'Empty', protocolType: 'consumer', protocol: '', members: [] },
+        ],
+      }),
+      listConsumerGroupOffsets,
+      fetchTopicOffsets,
+    });
+
+    await withServer(context, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/groups?summary=true`);
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({
+        groups: [
+          {
+            groupId: 'checkout',
+            protocolType: 'consumer',
+            state: 'Stable',
+            assigner: 'range',
+            memberCount: 1,
+            totalLag: '7',
+          },
+          {
+            groupId: 'billing',
+            protocolType: 'consumer',
+            state: 'Empty',
+            assigner: '',
+            memberCount: 0,
+            totalLag: null,
+          },
+        ],
+      });
+    });
+    expect(listConsumerGroupOffsets).toHaveBeenCalledWith({
+      groups: [{ groupId: 'checkout' }, { groupId: 'billing' }],
+    });
+    expect(fetchTopicOffsets).toHaveBeenCalledTimes(1);
+  });
+
+  it('GET /api/groups?summary=true reads group by group after a protocol error, leaving unreadable figures null', async () => {
+    const describeGroups = vi.fn(async (groupIds: string[]) => {
+      if (groupIds.length > 1 || groupIds[0] === 'new-protocol') throw protocolError('GROUP_ID_NOT_FOUND', 'not found');
+      return {
+        groups: [
+          {
+            errorCode: 0,
+            groupId: 'checkout',
+            state: 'Stable',
+            protocolType: 'consumer',
+            protocol: 'range',
+            members: [],
+          },
+        ],
+      };
+    });
+    const context = buildContext({
+      listGroups: async () => ({
+        groups: [
+          { groupId: 'checkout', protocolType: 'consumer' },
+          { groupId: 'new-protocol', protocolType: 'consumer', groupState: 'Stable' },
+        ],
+      }),
+      describeGroups,
+      listConsumerGroupOffsets: async () => {
+        throw protocolError('GROUP_AUTHORIZATION_FAILED', 'denied');
+      },
+      fetchOffsets: async ({ groupId }) => {
+        if (groupId === 'new-protocol') throw protocolError('GROUP_AUTHORIZATION_FAILED', 'denied');
+        return [{ topic: 'orders', partitions: [{ partition: 0, offset: 2n, metadata: null }] }];
+      },
+      fetchTopicOffsets: async () => [{ partition: 0, offset: 10n, high: 10n, low: 0n }],
+    });
+
+    await withServer(context, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/groups?summary=true`);
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({
+        groups: [
+          {
+            groupId: 'checkout',
+            protocolType: 'consumer',
+            state: 'Stable',
+            assigner: 'range',
+            memberCount: 0,
+            totalLag: '8',
+          },
+          {
+            groupId: 'new-protocol',
+            protocolType: 'consumer',
+            state: 'Stable',
+            assigner: null,
+            memberCount: null,
+            totalLag: null,
+          },
+        ],
+      });
+    });
+    expect(describeGroups).toHaveBeenCalledTimes(3);
+  });
+
+  it('GET /api/groups?summary=true does not fan out after a non-protocol failure, and a bad topic only blanks its own groups', async () => {
+    const describeGroups = vi.fn(async () => {
+      throw new Error('Request timed out');
+    });
+    const context = buildContext({
+      listGroups: async () => ({
+        groups: [
+          { groupId: 'orders-reader', protocolType: 'consumer', groupState: 'Stable' },
+          { groupId: 'audit-reader', protocolType: 'consumer', groupState: 'Stable' },
+        ],
+      }),
+      describeGroups,
+      listConsumerGroupOffsets: async () => ({
+        groups: [
+          {
+            groupId: 'orders-reader',
+            topics: [{ topic: 'orders', partitions: [{ partition: 0, offset: 1n, metadata: null }] }],
+          },
+          {
+            groupId: 'audit-reader',
+            topics: [{ topic: 'audit', partitions: [{ partition: 0, offset: 1n, metadata: null }] }],
+          },
+        ],
+      }),
+      fetchTopicOffsets: async (topic) => {
+        if (topic === 'audit') throw protocolError('LEADER_NOT_AVAILABLE', 'no leader');
+        return [{ partition: 0, offset: 4n, high: 4n, low: 0n }];
+      },
+    });
+
+    await withServer(context, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/groups?summary=true`);
+      const body = (await res.json()) as {
+        groups: { groupId: string; memberCount: number | null; totalLag: string | null }[];
+      };
+      expect(body.groups.map(({ groupId, memberCount, totalLag }) => ({ groupId, memberCount, totalLag }))).toEqual([
+        { groupId: 'orders-reader', memberCount: null, totalLag: '3' },
+        { groupId: 'audit-reader', memberCount: null, totalLag: null },
+      ]);
+    });
+    expect(describeGroups).toHaveBeenCalledTimes(1);
   });
 
   it('GET /api/groups/:id returns members and computed per-partition lag', async () => {

@@ -3,6 +3,7 @@ import type {
   DeleteGroupOffsetsResponse,
   GroupDetailResponse,
   GroupListResponse,
+  GroupSummaryListResponse,
   RemoveGroupMembersRequest,
   RemoveGroupMembersResponse,
   ResetGroupOffsetsRequest,
@@ -19,6 +20,7 @@ import { apiUrl } from './base-path';
 export const groupQueryKeys = {
   all: ['groups'] as const,
   list: () => [...groupQueryKeys.all, 'list'] as const,
+  summaries: () => [...groupQueryKeys.all, 'summaries'] as const,
   detail: (groupId: string) => [...groupQueryKeys.all, 'detail', groupId] as const,
 };
 
@@ -42,6 +44,12 @@ async function parseJsonOrThrow<T>(res: Response, what: string): Promise<T> {
 export async function listGroups(): Promise<GroupListResponse> {
   const res = await fetch(apiUrl('/api/groups'), { headers: withAuthHeaders() });
   return parseJsonOrThrow(res, 'GET /api/groups');
+}
+
+/** The consumer groups with state, assigner, member count and total lag — heavier than {@link listGroups}, so only the pages that show those figures ask for it. */
+export async function listGroupSummaries(): Promise<GroupSummaryListResponse> {
+  const res = await fetch(apiUrl('/api/groups?summary=true'), { headers: withAuthHeaders() });
+  return parseJsonOrThrow(res, 'GET /api/groups?summary=true');
 }
 
 export async function getGroup(groupId: string): Promise<GroupDetailResponse> {

@@ -53,3 +53,8 @@ export function parseTimestamp(value: string): Date | undefined {
 export function formatTimestamp(date: Date): string {
   return TIMESTAMP_FORMAT.format(date);
 }
+
+/** Formats a count (a lag, a member count) with digit grouping, keeping full precision for decimal strings; `—` when unknown. */
+export function formatCount(value: string | number | bigint | null): string {
+  return value === null ? '—' : BigInt(value).toLocaleString();
+}

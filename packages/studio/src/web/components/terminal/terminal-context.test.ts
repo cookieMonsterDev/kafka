@@ -251,7 +251,11 @@ describe('TerminalProvider route synchronization', () => {
     expect(document.activeElement).toBe(terminalInput);
 
     await user.keyboard('{Meta>}k{/Meta}');
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Jump to a page' })));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('combobox', { name: 'Search pages, topics, groups and actions' }),
+      ),
+    );
     await user.keyboard('Security{Enter}');
 
     await screen.findByRole('heading', { name: 'Security page' });
@@ -325,7 +329,11 @@ describe('TerminalProvider route synchronization', () => {
     terminalInput.focus();
 
     await user.keyboard('{Meta>}k{/Meta}');
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Jump to a page' })));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('combobox', { name: 'Search pages, topics, groups and actions' }),
+      ),
+    );
     await user.keyboard('Topics{Enter}');
 
     expect(screen.getByTestId('terminal-panel').dataset.mode).toBe('docked');

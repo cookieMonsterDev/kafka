@@ -7,10 +7,12 @@ import { ComparePanel } from '../components/debug/compare-panel';
 import { ScenarioPanel } from '../components/debug/scenario-panel';
 import { SchemaPanel } from '../components/debug/schema-panel';
 import { ReplayPanel } from '../components/debug/replay-panel';
+import { TopicMultiSelect } from '../components/debug/topic-multi-select';
 import { useEffect, useRef, useState } from 'react';
 import { createLazyRoute } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
+  MAX_SCAN_TOPICS,
   scanRequestSchema,
   type DebugRecord,
   type ScanResult,
@@ -38,8 +40,13 @@ import { streamDebug, downloadJson } from '../lib/debug-api';
 import { fetchProfiles, profilesQueryKey } from '../lib/profiles-api';
 
 export const Route = createLazyRoute('/debug')({ component: DebugPage });
-const MODES = ['Search', 'Correlate', 'Replay', 'State', 'Partitions', 'Schemas', 'Scenarios', 'Compare'] as const;
-type Mode = (typeof MODES)[number];
+/** Modes grouped by intent: find messages, drive test traffic, then look at the cluster's state. */
+const MODE_GROUPS = [
+  { label: 'Query', modes: ['Search', 'Correlate'] },
+  { label: 'Test', modes: ['Replay', 'Scenarios'] },
+  { label: 'Inspect', modes: ['State', 'Partitions', 'Schemas', 'Compare'] },
+] as const;
+type Mode = (typeof MODE_GROUPS)[number]['modes'][number];
 const text = (value: string | null) => (value === null ? 'null' : decodeMessageField(value, 'utf8').text);
 const recordId = (record: DebugRecord) => JSON.stringify([record.topic, record.partition, record.offset]);
 
@@ -69,7 +76,7 @@ function DebugWorkspace({
   readonly profiles: readonly string[];
 }) {
   const [mode, setMode] = useState<Mode>('Search');
-  const [topics, setTopics] = useState('');
+  const [topics, setTopics] = useState<readonly string[]>([]);
   const [query, setQuery] = useState('');
   const [correlationField, setCorrelationField] = useState('value.orderId');
   const [correlation, setCorrelation] = useState('');
@@ -125,10 +132,7 @@ function DebugWorkspace({
     if (mode === 'Correlate') predicates = correlationPredicates(correlationField, correlation, correlationType);
     else if (mode === 'Search') predicates = parseMessageQuery(query);
     return scanRequestSchema.parse({
-      topics: topics
-        .split(',')
-        .map((entry) => entry.trim())
-        .filter(Boolean),
+      topics,
       predicates,
       maxRecords: Number(limit),
       maxResults: 1000,
@@ -158,7 +162,7 @@ function DebugWorkspace({
   function saveSearch() {
     try {
       const input = buildScan();
-      const name = `${topics}: ${query || 'all records'}`;
+      const name = `${topics.join(', ')}: ${query || 'all records'}`;
       const next = { ...saved, [name]: input };
       localStorage.setItem(storageKey, JSON.stringify(next));
       setSaved(next);
@@ -173,7 +177,7 @@ function DebugWorkspace({
       setError('This saved search is invalid');
       return;
     }
-    setTopics(parsed.data.topics.join(', '));
+    setTopics(parsed.data.topics);
     setLimit(String(parsed.data.maxRecords));
     const operators = { eq: '==', ne: '!=', contains: 'contains', gt: '>', gte: '>=', lt: '<', lte: '<=' };
     setQuery(
@@ -208,14 +212,28 @@ function DebugWorkspace({
   const displayed =
     mode === 'Correlate' ? [...records].sort((a, b) => Number(BigInt(a.timestamp) - BigInt(b.timestamp))) : records;
   const isScanMode = mode === 'Search' || mode === 'Correlate' || mode === 'State' || mode === 'Partitions';
+  // One tab list per group: each gets its own name for assistive technology, and the arrow keys
+  // move within a group while Tab moves between groups.
   const controls = (
-    <TabsList size="sm" aria-label="Debugger mode">
-      {MODES.map((item) => (
-        <TabsTrigger key={item} value={item} disabled={running}>
-          {item}
-        </TabsTrigger>
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      {MODE_GROUPS.map((group) => (
+        <div key={group.label} className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase"
+          >
+            {group.label}
+          </span>
+          <TabsList size="sm" aria-label={`${group.label} modes`}>
+            {group.modes.map((item) => (
+              <TabsTrigger key={item} value={item} disabled={running}>
+                {item}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
       ))}
-    </TabsList>
+    </div>
   );
   return (
     <Tabs
@@ -231,13 +249,13 @@ function DebugWorkspace({
           {isScanMode && (
             <TabsContent value={mode} className="flex flex-col gap-5">
               <section className="flex flex-col gap-4 rounded-xl border border-border p-4" aria-label="Scan options">
-                <Field label="Topics (comma separated, up to eight)">
-                  <Input
-                    value={topics}
-                    onChange={(event) => setTopics(event.target.value)}
-                    placeholder="orders, payments"
-                  />
-                </Field>
+                <TopicMultiSelect
+                  label="Topics"
+                  value={topics}
+                  onChange={setTopics}
+                  max={MAX_SCAN_TOPICS}
+                  disabled={running}
+                />
                 {mode === 'Search' && (
                   <Field label="Query (all conditions must match)">
                     <Input
@@ -486,7 +504,7 @@ function DebugWorkspace({
                             'POST',
                             '/api/debug/partition',
                             {
-                              topic: topics.split(',')[0]?.trim(),
+                              topic: topics[0],
                               key,
                               partitioner,
                             },

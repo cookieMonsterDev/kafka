@@ -1,17 +1,13 @@
 import { useId } from 'react';
 import { Server, TriangleAlert } from 'lucide-react';
 import { Select as SelectPrimitive } from 'radix-ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
-import { apiSend, clusterQueryKey } from '../../lib/api';
-import { fetchProfiles, profilesQueryKey, type ProfilesResponse } from '../../lib/profiles-api';
+import { fetchProfiles, profilesQueryKey, useSetActiveProfile } from '../../lib/profiles-api';
 import { errorMessage } from '../../lib/error-message';
 import { cn } from '../../lib/utils';
-
-const setActiveProfile = (profile: string | null): Promise<ProfilesResponse> =>
-  apiSend<ProfilesResponse>('POST', '/api/profiles/active', { profile });
 
 /** `Select` values must be non-empty strings, so "no profile" needs a sentinel of its own. */
 const DIRECT_CONNECTION = '__direct__';
@@ -28,16 +24,9 @@ export interface ProfileSwitcherProps {
  * switch between yet.
  */
 export function ProfileSwitcher({ collapsed = false, className }: ProfileSwitcherProps) {
-  const queryClient = useQueryClient();
   const errorId = useId();
   const { data } = useQuery({ queryKey: profilesQueryKey, queryFn: fetchProfiles });
-  const mutation = useMutation({
-    mutationFn: setActiveProfile,
-    onSuccess: (result) => {
-      queryClient.setQueryData(profilesQueryKey, result);
-      void queryClient.invalidateQueries({ queryKey: clusterQueryKey });
-    },
-  });
+  const mutation = useSetActiveProfile();
 
   const names = data ? Object.keys(data.profiles) : [];
   if (names.length === 0) return null;

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { cn } from '../../lib/utils';
 
 interface PageLayoutProps {
   /** Control row directly under the top bar — filters, view switchers, page-level actions. */
@@ -9,6 +10,8 @@ interface PageLayoutProps {
    */
   readonly rail?: ReactNode;
   readonly railLabel?: string;
+  /** Lets the content stretch to the canvas height on `xl` (a board, a map) instead of sizing to its own content. */
+  readonly fill?: boolean;
   readonly children: ReactNode;
 }
 
@@ -16,7 +19,7 @@ interface PageLayoutProps {
  * The work canvas: optional toolbar, scrolling content, optional detail rail. Routes compose
  * this instead of re-deriving the grid, so the three-column shape stays consistent.
  */
-export function PageLayout({ toolbar, rail, railLabel, children }: PageLayoutProps) {
+export function PageLayout({ toolbar, rail, railLabel, fill = false, children }: PageLayoutProps) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {toolbar !== undefined && (
@@ -25,8 +28,15 @@ export function PageLayout({ toolbar, rail, railLabel, children }: PageLayoutPro
         </div>
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-stable xl:flex-row xl:overflow-hidden">
-        <div className="min-w-0 shrink-0 overflow-y-auto p-4 max-xl:overflow-y-visible lg:p-6 xl:flex-1 xl:shrink xl:scrollbar-gutter-stable">
-          <div className="mx-auto w-full max-w-[110rem]">{children}</div>
+        <div
+          className={cn(
+            'min-w-0 shrink-0 overflow-y-auto p-4 max-xl:overflow-y-visible lg:p-6 xl:flex-1 xl:shrink xl:scrollbar-gutter-stable',
+            fill && 'xl:flex xl:flex-col',
+          )}
+        >
+          <div className={cn('mx-auto w-full max-w-[110rem]', fill && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col')}>
+            {children}
+          </div>
         </div>
         {rail !== undefined && (
           <aside

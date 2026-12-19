@@ -85,6 +85,10 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
 - **Live** selects the new-message stream; switch to **History** to stop it. After a dropped
   connection it resumes from the last record shown on each partition and names any offsets it
   could not recover.
+- The Messages URL holds the topic, mode, partition, read position, filter text, and decoder; share
+  it to reopen the same view. Opening Messages from the sidebar returns to that tab's last view.
+- A record's detail closes with **×** or Escape. JSON keys and values are indented; **Raw** shows
+  them as stored.
 - **Studio uptime** describes the local process, not broker uptime.
 - Opening the `#token=…` URL exchanges it once for an `HttpOnly; SameSite=Strict` session cookie,
   so reloads and new tabs keep working without keeping the token in Web Storage. If the sign-in

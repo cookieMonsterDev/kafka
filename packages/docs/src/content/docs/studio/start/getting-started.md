@@ -39,7 +39,7 @@ _Produce: choose the demo topic and send a single record before trying burst mod
 ## 3. Read it back
 
 Open **Messages**, choose the same topic, and use **History** to read stored records.
-Find `hello`, expand the record, and inspect its key, partition, offset, and headers.
+Find `hello`, select its offset to open the record, and inspect its key, partition, offset, and headers.
 **Live** watches new records; return to History to stop tailing.
 
 <img src="../../../../images/studio-messages.png" alt="Studio messages view showing records from the demo topic" loading="lazy" width="1200" height="800" />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatTimestamp, parseTimestamp } from './utils';
+import { formatBytes, formatTimestampWithoutZone, formatTimestamp, localTimeZoneName, parseTimestamp } from './utils';
 
 describe('formatBytes', () => {
   it('formats null as an em dash', () => {
@@ -49,5 +49,22 @@ describe('formatTimestamp', () => {
       .formatToParts(new Date(Date.UTC(2026, 0, 1)))
       .find((part) => part.type === 'timeZoneName')?.value;
     expect(text).toContain(zoneName);
+  });
+});
+
+describe('formatTimestampWithoutZone', () => {
+  it('keeps milliseconds and leaves the time zone to the caller', () => {
+    const date = new Date(Date.UTC(2026, 0, 1, 0, 0, 0, 123));
+    const text = formatTimestampWithoutZone(date);
+    expect(text).toMatch(/\.123\b/);
+    expect(text).not.toContain(localTimeZoneName(date));
+  });
+});
+
+describe('localTimeZoneName', () => {
+  it('names the zone that formatTimestamp appends', () => {
+    const date = new Date(Date.UTC(2026, 6, 1));
+    expect(localTimeZoneName(date)).not.toBe('');
+    expect(formatTimestamp(date)).toContain(localTimeZoneName(date));
   });
 });

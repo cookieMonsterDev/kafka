@@ -11,10 +11,11 @@ export interface TopicPickerProps {
   readonly value: string | null;
   readonly onChange: (topic: string) => void;
   readonly disabled?: boolean;
+  readonly size?: 'default' | 'sm';
 }
 
 /** A topic select fed by the same topic list the Topics page uses, plus an inline "create topic" escape hatch. */
-export function TopicPicker({ value, onChange, disabled = false }: TopicPickerProps) {
+export function TopicPicker({ value, onChange, disabled = false, size = 'sm' }: TopicPickerProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: topicQueryKeys.list(),
@@ -40,7 +41,7 @@ export function TopicPicker({ value, onChange, disabled = false }: TopicPickerPr
         </div>
       ) : (
         <Select value={value ?? undefined} onValueChange={onChange} disabled={disabled || isPending}>
-          <SelectTrigger className="w-56 max-w-full" aria-label="Topic">
+          <SelectTrigger size={size} className="w-56 max-w-full" aria-label="Topic">
             <SelectValue placeholder={isPending ? 'Loading topics…' : 'Select a topic'} />
           </SelectTrigger>
           <SelectContent>
@@ -52,7 +53,7 @@ export function TopicPicker({ value, onChange, disabled = false }: TopicPickerPr
           </SelectContent>
         </Select>
       )}
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setCreateOpen(true)}>
+      <Button type="button" variant="outline" size={size} disabled={disabled} onClick={() => setCreateOpen(true)}>
         <Plus className="size-4" aria-hidden="true" />
         New topic
       </Button>

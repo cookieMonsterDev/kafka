@@ -5,6 +5,7 @@ import type { MessageRecord } from '../../../shared/contracts/message';
 import { decodeMessage } from '../../lib/decoded-message';
 import type { MissedOffsetRange } from '../../lib/message-tail';
 import { MessageTimestamp } from './message-timestamp';
+import { dataTableCellClass, dataTableHeadClass } from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 import type { MessageFiltersValue } from './filters';
@@ -94,19 +95,19 @@ export function MessagesTable({
                 role="row"
                 className="flex border-b border-border bg-muted/40 text-left text-xs font-medium text-muted-foreground"
               >
-                <th role="columnheader" scope="col" className="w-20 shrink-0 px-3 py-2">
+                <th role="columnheader" scope="col" className={dataTableHeadClass(true, 'w-20 shrink-0')}>
                   Partition
                 </th>
-                <th role="columnheader" scope="col" className="w-24 shrink-0 px-3 py-2">
+                <th role="columnheader" scope="col" className={dataTableHeadClass(true, 'w-24 shrink-0')}>
                   Offset
                 </th>
-                <th role="columnheader" scope="col" className="w-60 shrink-0 px-3 py-2">
+                <th role="columnheader" scope="col" className={dataTableHeadClass(false, 'w-60 shrink-0')}>
                   Timestamp
                 </th>
-                <th role="columnheader" scope="col" className="w-1/4 shrink-0 px-3 py-2">
+                <th role="columnheader" scope="col" className={dataTableHeadClass(false, 'w-1/4 shrink-0')}>
                   Key
                 </th>
-                <th role="columnheader" scope="col" className="flex-1 px-3 py-2">
+                <th role="columnheader" scope="col" className={dataTableHeadClass(false, 'flex-1')}>
                   Value
                 </th>
               </tr>
@@ -139,10 +140,10 @@ export function MessagesTable({
                     className="flex cursor-pointer items-center border-b border-border last:border-0 hover:bg-muted/40 data-[selected=true]:bg-accent focus-within:bg-muted/40"
                     onClick={() => toggleSelected(key)}
                   >
-                    <td role="cell" className="w-20 shrink-0 px-3 py-1.5">
+                    <td role="cell" className={dataTableCellClass(true, 'w-20 shrink-0 py-1.5')}>
                       {message.partition}
                     </td>
-                    <td role="cell" className="w-24 shrink-0 px-3 py-1.5 tabular-nums">
+                    <td role="cell" className={dataTableCellClass(true, 'w-24 shrink-0 py-1.5')}>
                       <button
                         type="button"
                         aria-label={`Show message at partition ${String(message.partition)}, offset ${message.offset}`}
@@ -156,13 +157,22 @@ export function MessagesTable({
                         {message.offset}
                       </button>
                     </td>
-                    <td role="cell" className="w-60 shrink-0 px-3 py-1.5 text-muted-foreground tabular-nums">
+                    <td
+                      role="cell"
+                      className={dataTableCellClass(false, 'w-60 shrink-0 py-1.5 text-muted-foreground tabular-nums')}
+                    >
                       <MessageTimestamp value={message.timestamp} />
                     </td>
-                    <td role="cell" className="w-1/4 shrink-0 min-w-0 truncate px-3 py-1.5 font-mono text-xs">
+                    <td
+                      role="cell"
+                      className={dataTableCellClass(false, 'w-1/4 shrink-0 min-w-0 truncate py-1.5 font-mono text-xs')}
+                    >
                       {decoded.key ?? 'null'}
                     </td>
-                    <td role="cell" className="min-w-0 flex-1 truncate px-3 py-1.5 font-mono text-xs">
+                    <td
+                      role="cell"
+                      className={dataTableCellClass(false, 'min-w-0 flex-1 truncate py-1.5 font-mono text-xs')}
+                    >
                       {decoded.value ?? 'null'}
                     </td>
                   </tr>

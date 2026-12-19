@@ -13,6 +13,7 @@ import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
 import { ErrorState } from '../components/ui/error-state';
 import { Skeleton } from '../components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { matchesSearch } from '../lib/decoded-message';
 import { listMessages, messagesQueryKeys, tailUrl } from '../lib/messages-api';
 import { useMessageTail } from '../lib/sse';
@@ -98,27 +99,13 @@ function MessagesPage() {
           setSelectedKey(null);
         }}
       />
-      <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border p-0.5">
-        <Button
-          type="button"
-          size="sm"
-          variant={mode === 'history' ? 'secondary' : 'ghost'}
-          onClick={() => setMode('history')}
-          aria-pressed={mode === 'history'}
-        >
-          History
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={mode === 'live' ? 'secondary' : 'ghost'}
-          onClick={() => setMode('live')}
-          aria-pressed={mode === 'live'}
-        >
-          <Play className="size-4" aria-hidden="true" />
+      <TabsList size="sm" aria-label="Messages mode" className="shrink-0">
+        <TabsTrigger value="history">History</TabsTrigger>
+        <TabsTrigger value="live">
+          <Play className="size-3.5" aria-hidden="true" />
           Live
-        </Button>
-      </div>
+        </TabsTrigger>
+      </TabsList>
       <Button
         type="button"
         variant="outline"
@@ -134,78 +121,86 @@ function MessagesPage() {
   );
 
   return (
-    <PageLayout toolbar={toolbar} rail={rail} railLabel="Message detail">
-      <section aria-label="Messages" className="flex flex-col gap-4">
-        {topic !== null && (
-          <MessageFilters
-            value={filters}
-            onChange={setFilters}
-            partitions={partitions}
-            showFrom={mode === 'history'}
-            historyLimit={HISTORY_LIMIT}
-          />
-        )}
-
-        {topic === null && (
-          <EmptyState
-            icon={Inbox}
-            title="Choose a topic"
-            description="Pick a topic above to browse or tail its messages."
-          />
-        )}
-
-        {topic !== null && mode === 'history' && historyQuery.isPending && (
-          <div
-            className="flex flex-col gap-1 overflow-hidden rounded-xl border border-border p-2"
-            role="status"
-            aria-busy="true"
-          >
-            <span className="sr-only">Loading messages…</span>
-            {[0, 1, 2, 3, 4, 5].map((row) => (
-              <Skeleton key={row} className="h-9 w-full" />
-            ))}
-          </div>
-        )}
-        {topic !== null && mode === 'history' && historyQuery.isError && (
-          <div className="rounded-xl border border-border">
-            <ErrorState
-              title="Could not load messages"
-              error={historyQuery.error}
-              onRetry={() => void historyQuery.refetch()}
-            />
-          </div>
-        )}
-        {topic !== null && mode === 'live' && tail.error !== null && (
-          <div className="rounded-xl border border-destructive/30">
-            <ErrorState title="The live tail stopped" error={tail.error} />
-          </div>
-        )}
-
-        {topic !== null && (mode === 'history' ? historyQuery.data !== undefined : true) && (
-          <MessagesTable
-            mode={mode}
-            filtered={filtered}
-            decoder={filters.decoder}
-            selectedKey={selectedKey}
-            onSelectKey={setSelectedKey}
-            droppedCount={tail.droppedCount}
-            missedRanges={tail.missedRanges}
-            emptyState={
-              <MessagesEmptyState
-                topic={topic}
-                mode={mode}
-                from={filters.from}
-                partition={filters.partition}
-                search={filters.search}
-                totalMessages={messages.length}
-                onClearFilter={() => setFilters((current) => ({ ...current, search: '' }))}
-                onLoadFromEarliest={() => setFilters((current) => ({ ...current, from: 'earliest' }))}
-                onSwitchToLive={() => setMode('live')}
+    <Tabs
+      value={mode}
+      onValueChange={(next) => setMode(next as MessagesMode)}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <PageLayout toolbar={toolbar} rail={rail} railLabel="Message detail">
+        <TabsContent value={mode}>
+          <section aria-label="Messages" className="flex flex-col gap-4">
+            {topic !== null && (
+              <MessageFilters
+                value={filters}
+                onChange={setFilters}
+                partitions={partitions}
+                showFrom={mode === 'history'}
+                historyLimit={HISTORY_LIMIT}
               />
-            }
-          />
-        )}
-      </section>
-    </PageLayout>
+            )}
+
+            {topic === null && (
+              <EmptyState
+                icon={Inbox}
+                title="Choose a topic"
+                description="Pick a topic above to browse or tail its messages."
+              />
+            )}
+
+            {topic !== null && mode === 'history' && historyQuery.isPending && (
+              <div
+                className="flex flex-col gap-1 overflow-hidden rounded-xl border border-border p-2"
+                role="status"
+                aria-busy="true"
+              >
+                <span className="sr-only">Loading messages…</span>
+                {[0, 1, 2, 3, 4, 5].map((row) => (
+                  <Skeleton key={row} className="h-9 w-full" />
+                ))}
+              </div>
+            )}
+            {topic !== null && mode === 'history' && historyQuery.isError && (
+              <div className="rounded-xl border border-border">
+                <ErrorState
+                  title="Could not load messages"
+                  error={historyQuery.error}
+                  onRetry={() => void historyQuery.refetch()}
+                />
+              </div>
+            )}
+            {topic !== null && mode === 'live' && tail.error !== null && (
+              <div className="rounded-xl border border-destructive/30">
+                <ErrorState title="The live tail stopped" error={tail.error} />
+              </div>
+            )}
+
+            {topic !== null && (mode === 'history' ? historyQuery.data !== undefined : true) && (
+              <MessagesTable
+                mode={mode}
+                filtered={filtered}
+                decoder={filters.decoder}
+                selectedKey={selectedKey}
+                onSelectKey={setSelectedKey}
+                droppedCount={tail.droppedCount}
+                missedRanges={tail.missedRanges}
+                emptyState={
+                  <MessagesEmptyState
+                    topic={topic}
+                    mode={mode}
+                    from={filters.from}
+                    partition={filters.partition}
+                    search={filters.search}
+                    totalMessages={messages.length}
+                    onClearFilter={() => setFilters((current) => ({ ...current, search: '' }))}
+                    onLoadFromEarliest={() => setFilters((current) => ({ ...current, from: 'earliest' }))}
+                    onSwitchToLive={() => setMode('live')}
+                  />
+                }
+              />
+            )}
+          </section>
+        </TabsContent>
+      </PageLayout>
+    </Tabs>
   );
 }

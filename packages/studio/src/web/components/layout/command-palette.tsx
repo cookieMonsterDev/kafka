@@ -75,7 +75,7 @@ export function CommandPalette() {
 
   return (
     <>
-      <Button type="button" variant="outline" size="lg" onClick={openPalette}>
+      <Button type="button" variant="outline" onClick={openPalette}>
         <Command className="size-4" aria-hidden="true" />
         <span className="max-lg:sr-only">Jump to…</span>
         <kbd

@@ -1,5 +1,13 @@
 import { ArrowLeftRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import {
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableHeaderRow,
+  DataTableRow,
+} from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { ErrorState } from '../ui/error-state';
 import { listTransactions, settingsQueryKeys } from '../../lib/settings-api';
@@ -25,28 +33,22 @@ export function TransactionTable() {
 
   return (
     <TableShell label="Transactions">
-      <thead>
-        <tr className="border-b border-border text-left text-xs text-muted-foreground">
-          <th scope="col" className="px-3 py-2 font-medium">
-            Transactional ID
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            Producer ID
-          </th>
-          <th scope="col" className="px-3 py-2 font-medium">
-            State
-          </th>
-        </tr>
-      </thead>
-      <tbody>
+      <DataTableHeader>
+        <DataTableHeaderRow>
+          <DataTableHead>Transactional ID</DataTableHead>
+          <DataTableHead numeric>Producer ID</DataTableHead>
+          <DataTableHead>State</DataTableHead>
+        </DataTableHeaderRow>
+      </DataTableHeader>
+      <DataTableBody>
         {data.transactions.map((transaction) => (
-          <tr key={transaction.transactionalId} className="border-b border-border last:border-0">
-            <td className="px-3 py-2 font-mono text-xs">{transaction.transactionalId}</td>
-            <td className="px-3 py-2">{transaction.producerId}</td>
-            <td className="px-3 py-2">{transaction.transactionState}</td>
-          </tr>
+          <DataTableRow key={transaction.transactionalId}>
+            <DataTableCell className="font-mono text-xs">{transaction.transactionalId}</DataTableCell>
+            <DataTableCell numeric>{transaction.producerId}</DataTableCell>
+            <DataTableCell>{transaction.transactionState}</DataTableCell>
+          </DataTableRow>
         ))}
-      </tbody>
+      </DataTableBody>
     </TableShell>
   );
 }

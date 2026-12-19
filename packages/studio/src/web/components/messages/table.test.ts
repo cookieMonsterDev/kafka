@@ -88,6 +88,13 @@ describe('MessagesTable accessibility', () => {
     expect(html).toContain('Custom recovery action');
     expect(html).not.toContain('No messages found');
   });
+
+  it('right-aligns Partition and Offset columns with tabular-nums', () => {
+    const html = render(null);
+    expect(html).toMatch(/<th[^>]*text-right[^>]*>Partition<\/th>/);
+    expect(html).toMatch(/<th[^>]*text-right[^>]*>Offset<\/th>/);
+    expect(html).toMatch(/<td[^>]*text-right[^>]*tabular-nums[^>]*>2<\/td>/);
+  });
 });
 
 describe('MessagesTable live notices', () => {

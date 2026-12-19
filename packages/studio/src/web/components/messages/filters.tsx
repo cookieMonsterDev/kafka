@@ -87,6 +87,7 @@ export function MessageFilters({
       <label className="flex min-w-0 flex-1 items-center sm:max-w-xs">
         <span className="sr-only">Filter messages</span>
         <Input
+          size="sm"
           type="search"
           placeholder="Filter key, value, headers…"
           value={value.search}

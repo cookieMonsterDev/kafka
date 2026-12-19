@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DateTimePicker } from './date-time-picker';
-import { SelectInput } from './base-select';
+import { SelectInput } from './select';
 import { ResetOffsetsDialog } from '../groups/reset-dialog';
 import { browserTimeZone } from '../../lib/local-date-time';
 
@@ -57,7 +57,7 @@ describe('picker keyboard and popup interactions', () => {
     await user.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByRole('button', { name: 'From time (local)' }).textContent).toContain('Pick date and time');
   });
-  it('selects a Base UI option while preserving labels and an empty default value', async () => {
+  it('selects a SelectInput option while preserving labels and an empty default value', async () => {
     const user = userEvent.setup();
     render(createElement(SelectField));
     const trigger = screen.getByRole('combobox', { name: 'Partitioner' });

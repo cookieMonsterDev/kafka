@@ -66,3 +66,36 @@ it('keeps periodic sample counts out of the live region and lets the user pause 
   expect(status.textContent).toBe('Lag sampling resumed');
   client.clear();
 });
+
+it('shows structural skeleton rows while collecting initial samples and replaces them once two samples arrive', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  const groupId = 'reader';
+  client.setQueryData(profilesQueryKey, { active: null, profiles: {} });
+  client.setQueryData(
+    ['lag-diagnostics', null, groupId],
+    { partitionLag: [{ topic: 'orders', partition: 0, committedOffset: '10', logEndOffset: '20', lag: '10' }] },
+    { updatedAt: 1000 },
+  );
+
+  const { container } = render(
+    createElement(QueryClientProvider, { client }, createElement(LagDiagnostics, { groupId })),
+  );
+
+  await waitFor(() => {
+    expect(container.querySelectorAll('[data-slot="lag-diagnostics-skeleton"]')).toHaveLength(3);
+  });
+
+  act(() => {
+    client.setQueryData(
+      ['lag-diagnostics', null, groupId],
+      { partitionLag: [{ topic: 'orders', partition: 0, committedOffset: '15', logEndOffset: '25', lag: '10' }] },
+      { updatedAt: 6000 },
+    );
+  });
+
+  await waitFor(() => {
+    expect(container.querySelectorAll('[data-slot="lag-diagnostics-skeleton"]')).toHaveLength(0);
+    expect(screen.getByText('orders / 0')).toBeTruthy();
+  });
+  client.clear();
+});

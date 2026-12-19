@@ -1,4 +1,4 @@
-import { SelectInput } from '../ui/base-select';
+import { SelectInput } from '../ui/select';
 import { useState } from 'react';
 import { Field, type OperationProps } from './fields';
 import { Button } from '../ui/button';

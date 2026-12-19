@@ -96,7 +96,7 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
       <Button
         type="button"
         variant="outline"
-        size="sm"
+        size="icon-sm"
         disabled={builtInTemplate === undefined}
         onClick={randomizeTemplate}
         aria-label="Regenerate from the selected template"
@@ -108,7 +108,7 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="icon-sm"
             onClick={() => setNameDialog({ mode: 'rename', id: savedTemplate.id })}
             aria-label="Rename this saved template"
           >
@@ -117,7 +117,7 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="icon-sm"
             onClick={() => removeSavedTemplate(savedTemplate.id)}
             aria-label="Delete this saved template"
           >
@@ -128,7 +128,7 @@ export function PayloadTemplatePicker({ currentKey, currentValue, onApply }: Pay
       <Button
         type="button"
         variant="outline"
-        size="sm"
+        size="icon-sm"
         onClick={() => setNameDialog({ mode: 'save' })}
         aria-label="Save the current payload as a template"
       >

@@ -281,9 +281,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node-pnpm
+      # The Bun the executables embed; keep it in step with release.yml's binaries-build job.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.x
+          bun-version: 1.5.x
       - run: pnpm --filter "@cookiemonsterdev/kafka-studio..." build
       - run: node scripts/build-binaries.mjs cli
       - run: node scripts/build-binaries.mjs studio

@@ -82,7 +82,7 @@ compression) load on Bun through N-API, with two caveats:
   }
   ```
 
-- An addon built for Node.js 24 doesn't load on Bun 1.4, which reports `NODE_MODULE_VERSION` 147.
+- An addon built for Node.js 24 doesn't load on Bun 1.4 or 1.5, which report `NODE_MODULE_VERSION` 147.
   If you switch runtimes on an existing install, reinstall or rebuild the addon under Bun.
 
 Without the native `snappy` and `lz4` packages, the client uses its built-in pure-JS codecs. Those

@@ -122,7 +122,7 @@ export function SidebarNav({ collapsed, onNavigate }: SidebarNavProps) {
   return (
     <ul className="flex flex-col gap-0.5">
       {!collapsed && (
-        <li className="px-3 pt-1 pb-1.5 text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase">
+        <li className="px-3 pt-1 pb-1.5 text-xs font-medium tracking-widest text-muted-foreground uppercase">
           Workspace
         </li>
       )}

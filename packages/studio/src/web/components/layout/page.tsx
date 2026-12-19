@@ -44,7 +44,7 @@ export function PageLayout({ toolbar, rail, railLabel, fill = false, children }:
         {rail !== undefined && (
           <aside
             aria-label={railLabel ?? 'Details'}
-            className="flex shrink-0 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 max-xl:overflow-y-visible lg:px-6 lg:pt-0 lg:pb-6 xl:w-80 xl:bg-sidebar xl:p-4 xl:scrollbar-gutter-stable"
+            className="flex shrink-0 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 max-xl:overflow-y-visible lg:px-6 lg:pt-0 lg:pb-6 xl:w-80 xl:bg-sidebar xl:p-4 xl:scrollbar-gutter-stable"
           >
             {rail}
           </aside>

@@ -218,10 +218,7 @@ function DebugWorkspace({
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {MODE_GROUPS.map((group) => (
         <div key={group.label} className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase"
-          >
+          <span aria-hidden="true" className="text-xs font-medium tracking-widest text-muted-foreground uppercase">
             {group.label}
           </span>
           <TabsList size="sm" aria-label={`${group.label} modes`}>
@@ -261,6 +258,8 @@ function DebugWorkspace({
                     <Input
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
+                      spellCheck={false}
+                      autoComplete="off"
                       placeholder={'value.orderId == "123" AND headers.source == "checkout"'}
                     />
                   </Field>
@@ -268,7 +267,12 @@ function DebugWorkspace({
                 {mode === 'Correlate' && (
                   <div className="grid gap-4 sm:grid-cols-3">
                     <Field label="Correlation field">
-                      <Input value={correlationField} onChange={(event) => setCorrelationField(event.target.value)} />
+                      <Input
+                        value={correlationField}
+                        onChange={(event) => setCorrelationField(event.target.value)}
+                        spellCheck={false}
+                        autoComplete="off"
+                      />
                     </Field>
                     <Field label="Correlation value type">
                       <SelectInput
@@ -282,7 +286,12 @@ function DebugWorkspace({
                       />
                     </Field>
                     <Field label="Exact correlation value">
-                      <Input value={correlation} onChange={(event) => setCorrelation(event.target.value)} />
+                      <Input
+                        value={correlation}
+                        onChange={(event) => setCorrelation(event.target.value)}
+                        spellCheck={false}
+                        autoComplete="off"
+                      />
                     </Field>
                   </div>
                 )}
@@ -296,6 +305,7 @@ function DebugWorkspace({
                   <Field label="Maximum scanned records">
                     <Input
                       type="number"
+                      inputMode="numeric"
                       min={1}
                       max={10000}
                       value={limit}
@@ -482,7 +492,12 @@ function DebugWorkspace({
                     cannot be predicted from a key alone.
                   </p>
                   <Field label="Key (UTF-8)">
-                    <Input value={key} onChange={(event) => setKey(event.target.value)} />
+                    <Input
+                      value={key}
+                      onChange={(event) => setKey(event.target.value)}
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
                   </Field>
                   <Field label="Partitioner">
                     <SelectInput

@@ -100,9 +100,7 @@ export function ProfileSwitcher({ collapsed = false, className }: ProfileSwitche
 
   return (
     <div className={className}>
-      <p className="px-3 pb-1.5 text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase">
-        Environment
-      </p>
+      <p className="px-3 pb-1.5 text-xs font-medium tracking-widest text-muted-foreground uppercase">Environment</p>
       <Select value={selectedValue} disabled={mutation.isPending} onValueChange={selectProfile}>
         {/* Radix's `Select.Value` drops `className`, so the value span is stretched from the trigger;
             without it the trigger's `justify-between` centres the label between the dot and chevron. */}

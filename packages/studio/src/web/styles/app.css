@@ -11,9 +11,19 @@
   outline-offset: -2px;
 }
 
+/* Forced colors drop backgrounds and shadows, so anything drawn only with them needs a border or outline. */
 @media (forced-colors: active) {
   :focus-visible {
     outline: 2px solid CanvasText !important;
+  }
+
+  [data-slot='button'] {
+    border-color: ButtonText;
+  }
+
+  :is([aria-current='page'], [aria-selected='true'], [aria-pressed='true'], [role='tab'][data-state='active']) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

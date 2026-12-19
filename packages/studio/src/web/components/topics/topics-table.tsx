@@ -78,7 +78,7 @@ export function TopicsTable({ topics, emptyState }: TopicsTableProps) {
       surface="background"
       viewportRef={scrollRef}
       className="overflow-hidden rounded-xl border border-border"
-      viewportClassName="max-h-[60vh] scroll-pt-10 overflow-auto"
+      viewportClassName="max-h-[60dvh] scroll-pt-10 overflow-auto"
     >
       <div className="min-w-lg">
         {/* Explicit roles keep table semantics that display: grid/flex/block would otherwise drop. */}

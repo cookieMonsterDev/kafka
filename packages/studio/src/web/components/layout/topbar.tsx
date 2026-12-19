@@ -82,7 +82,7 @@ export function Topbar() {
   }, [title]);
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/80 px-4 shadow-[0_8px_16px_-12px_rgba(0,0,0,0.6)] backdrop-blur lg:px-6">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/80 px-4 shadow-header backdrop-blur lg:px-6">
       <div className="flex min-w-0 items-center gap-2">
         {isMobile ? (
           <Button type="button" variant="ghost" size="icon" onClick={openMobileNav} aria-label="Open navigation menu">

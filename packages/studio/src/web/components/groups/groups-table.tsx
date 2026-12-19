@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ConsumerGroupSummary, GroupListEntry } from '../../../shared/contracts/group';
 import { formatCount } from '../../lib/utils';
-import { Badge } from '../ui/badge';
+import { Badge, type BadgeVariant } from '../ui/badge';
 import {
   DataTable,
   DataTableBody,
@@ -15,8 +15,13 @@ import { HorizontalScrollRegion } from '../ui/horizontal-scroll-region';
 
 export type GroupDetailRoute = '/groups/$groupId' | '/share-groups/$groupId' | '/streams-groups/$groupId';
 
-const STATE_VARIANT: Readonly<Record<string, 'accent' | 'outline' | 'destructive'>> = {
-  Stable: 'accent',
+const STATE_VARIANT: Readonly<Record<string, BadgeVariant>> = {
+  Stable: 'success',
+  PreparingRebalance: 'warning',
+  CompletingRebalance: 'warning',
+  Assigning: 'warning',
+  Reconciling: 'warning',
+  NotReady: 'warning',
   Empty: 'outline',
   Dead: 'destructive',
 };

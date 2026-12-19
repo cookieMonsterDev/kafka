@@ -69,6 +69,8 @@ export function PayloadEditor({ value, onChange, disabled = false, onSubmit }: P
             value={value.key}
             disabled={disabled}
             onChange={(event) => onChange({ ...value, key: event.target.value })}
+            spellCheck={false}
+            autoComplete="off"
             placeholder="no key"
           />
         </div>
@@ -79,6 +81,7 @@ export function PayloadEditor({ value, onChange, disabled = false, onSubmit }: P
           <Input
             id={partitionId}
             type="number"
+            inputMode="numeric"
             min={0}
             step={1}
             value={value.partition}
@@ -106,6 +109,8 @@ export function PayloadEditor({ value, onChange, disabled = false, onSubmit }: P
               value={row.key}
               disabled={disabled}
               onChange={(event) => updateHeaderRow(row.id, { key: event.target.value })}
+              spellCheck={false}
+              autoComplete="off"
             />
             <Input
               aria-label="header value"
@@ -113,6 +118,8 @@ export function PayloadEditor({ value, onChange, disabled = false, onSubmit }: P
               value={row.value}
               disabled={disabled}
               onChange={(event) => updateHeaderRow(row.id, { value: event.target.value })}
+              spellCheck={false}
+              autoComplete="off"
             />
             <Button
               type="button"
@@ -179,6 +186,7 @@ export function PayloadEditor({ value, onChange, disabled = false, onSubmit }: P
           aria-invalid={displayedError !== null}
           aria-describedby={displayedError !== null ? `${valueId}-error` : undefined}
           spellCheck={false}
+          autoComplete="off"
         />
         {displayedError !== null && (
           <p id={`${valueId}-error`} className="text-sm text-destructive" role="alert">

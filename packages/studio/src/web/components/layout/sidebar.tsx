@@ -70,7 +70,7 @@ function DocumentationLink({ collapsed, onNavigate }: SidebarContentProps) {
 export function SidebarContent({ collapsed, onNavigate }: SidebarContentProps) {
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         <SidebarNav collapsed={collapsed} onNavigate={onNavigate} />
         {/* Renders nothing at all when no profiles are configured — a section heading with no
             control under it reads as something failing to load. */}

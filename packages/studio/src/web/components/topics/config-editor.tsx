@@ -105,6 +105,8 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
           <span className="sr-only">Filter configuration keys</span>
           <Input
             type="search"
+            spellCheck={false}
+            autoComplete="off"
             placeholder="Filter configuration keys…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -162,6 +164,8 @@ export function ConfigEditor({ configs, onSave, pending = false }: ConfigEditorP
                       disabled={entry.readOnly}
                       placeholder={isUnsetQueued ? 'reverting to default…' : undefined}
                       onChange={(event) => setValue(entry.name, event.target.value)}
+                      spellCheck={false}
+                      autoComplete="off"
                       aria-invalid={error !== null}
                       aria-describedby={duration === null ? undefined : hintId}
                     />

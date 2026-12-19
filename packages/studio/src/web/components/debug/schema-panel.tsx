@@ -81,7 +81,13 @@ export function SchemaPanel({
         <Input value={messageType} onChange={(event) => setMessageType(event.target.value)} />
       </Field>
       <Field label="Schema ID">
-        <Input type="number" min={1} value={schemaId} onChange={(event) => setSchemaId(event.target.value)} />
+        <Input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          value={schemaId}
+          onChange={(event) => setSchemaId(event.target.value)}
+        />
       </Field>
       <Field label="JSON payload to validate and encode">
         <Textarea value={schemaPayload} onChange={(event) => setSchemaPayload(event.target.value)} />

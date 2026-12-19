@@ -151,7 +151,9 @@ console.log(kafka.configSource());
 - **MEDIUM — A stray config file from a parent directory.** Discovery walks upward. In CI, pass
   `brokers` explicitly and assert `kafka.configSource().path === null` if no file should apply.
 - **MEDIUM — Older Node.js.** The package declares `engines.node >= 24` and relies on
-  `zlib.zstd*`. Upgrade Node rather than pinning an older client.
+  `zlib.zstd*`. Upgrade Node rather than pinning an older client, and stay on the latest patch:
+  24.24.0+ or 26.15.1+ carry the December 2026 TLS and `JSON.parse` fixes that broker connections
+  and SASL/OAUTHBEARER rely on. Source: core start/installation.
 
 ## Completion
 

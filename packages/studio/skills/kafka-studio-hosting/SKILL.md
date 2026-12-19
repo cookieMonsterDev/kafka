@@ -104,6 +104,9 @@ Preserve `Host` and `Origin`, turn off buffering for SSE streams, and pass `--pu
   `--token-file` / `KAFKA_STUDIO_TOKEN_FILE` from a Secret (or `KAFKA_STUDIO_TOKEN` from a secret
   manager). Studio never prints a configured token to stdout, and browser sessions use an `HttpOnly`
   cookie rather than `?token=` query params.
+- **HIGH — Hosting Studio on an unpatched Node.js.** Run a reachable instance on Node.js 24.24.0+ or
+  26.15.1+ (December 2026 TLS, HTTP/2, and `JSON.parse` fixes). Floating tags such as
+  `node:24-slim` pick up a patch only after a fresh pull and a recreated container.
 - **HIGH — Tunneling or port-mapping to a different local port without `--public-url`.**
   `ssh -L 15790:127.0.0.1:5757` or `docker -p 8080:5757` returns `403 forbidden_origin` unless
   `--public-url http://localhost:15790` (or `http://localhost:8080`) is configured.

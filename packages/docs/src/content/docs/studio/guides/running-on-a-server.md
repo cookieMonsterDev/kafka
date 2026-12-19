@@ -15,6 +15,15 @@ explicitly.
 > production instance unless operators specifically need to create topics, produce messages, or
 > reset consumer group offsets from the UI. Read-only mode is enforced on the server.
 
+> **Patched Node.js:** a Studio that other machines can reach should run on Node.js 24.24.0 or
+> later, or 26.15.1 or later. These releases fix the
+> [December 2026 Node.js vulnerabilities](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+> in TLS, HTTP/2, and
+> [`JSON.parse`](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
+> A floating image tag such as `node:24-slim`, used in the examples below, gets a patch only after
+> the image is pulled again and the container is recreated, so do both after each Node.js security
+> release.
+
 ## Configuration and precedence
 
 Every hosting setting can be passed as a CLI flag, an environment variable, or a `studio` key in

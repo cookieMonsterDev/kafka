@@ -8,6 +8,12 @@ section: start
 Node.js **24 or newer** is required (tested on 24 and 26); `zlib.zstd*` is used for ZSTD. It also
 runs on Bun **1.4 or newer**; see [Bun](../../reference/bun/) for what differs there.
 
+Run the latest patch release of your Node.js line. Broker connections use Node's TLS stack, and
+SASL/OAUTHBEARER parses broker JSON, both of which the
+[December 2026 Node.js security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+fixed: use Node.js 24.24.0 or later, or
+[26.15.1](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) or later.
+
 ```sh
 npm install @cookiemonsterdev/kafka-core
 ```

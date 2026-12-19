@@ -66,6 +66,14 @@ describe('MessageDetailRail', () => {
     expect(value.textContent).toBe('plain text');
     expect(value.className).toContain('whitespace-pre-wrap');
   });
+
+  it('wraps the delete button label instead of clipping it in the narrow rail', () => {
+    renderRail(message);
+
+    const button = screen.getByRole('button', { name: 'Delete this record and everything before it' });
+    expect(button.className).toContain('whitespace-normal');
+    expect(button.className).not.toContain('whitespace-nowrap');
+  });
 });
 
 function renderRail(record: MessageRecord, onClose: () => void = () => undefined): void {

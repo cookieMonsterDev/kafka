@@ -184,7 +184,13 @@ export function MessageDetailRail({ topic, message, decoder, onClose }: MessageD
       <div className="mt-2 border-t border-border pt-4">
         <ConfirmDialog
           trigger={
-            <Button type="button" variant="destructive" size="sm">
+            // The label is wider than the xl rail; wrap it instead of letting the rail clip it.
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="h-auto min-h-8 w-full justify-start py-1.5 text-left whitespace-normal"
+            >
               <Trash2 className="size-4" aria-hidden="true" />
               Delete this record and everything before it
             </Button>

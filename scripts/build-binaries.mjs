@@ -16,7 +16,8 @@ import { parseArgs } from 'node:util';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// No `bun-darwin-x64`: Bun 1.4.4 cross-compiles it with an invalid code signature.
+// No `bun-darwin-x64`: Bun cross-compiles it with an invalid code signature (last checked: 1.5.0). Add it back,
+// with a smoke runner in release.yml and without bun.md's Intel macOS note, once `codesign --verify` passes.
 export const BINARY_TARGETS = ['bun-linux-x64', 'bun-linux-arm64', 'bun-darwin-arm64', 'bun-windows-x64'];
 
 // `workers` are compiled as extra entrypoints so `new Worker(new URL('./<name>', import.meta.url))`

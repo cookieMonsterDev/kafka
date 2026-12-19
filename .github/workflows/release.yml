@@ -215,7 +215,7 @@ jobs:
       # The executables embed this Bun; the same version CI's binaries job builds and tests with.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.x
+          bun-version: 1.5.x
       - run: pnpm --filter "@cookiemonsterdev/kafka-${PACKAGE}..." build
       - run: node scripts/build-binaries.mjs "$PACKAGE" --target all --outdir binaries
       - uses: actions/upload-artifact@v7

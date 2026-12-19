@@ -1,18 +1,25 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { apiSend } from '../../lib/api';
+import { usePrefersReducedMotion } from '../../lib/use-prefers-reduced-motion';
 import { subscribeStream } from '../../lib/streams';
 import type { TerminalMode } from './terminal-context';
 import { ErrorState } from '../ui/error-state';
+
+const FONT_SIZE_PX = 13;
+
+function cssVariable(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
 
 function themeColor(name: string): string {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1;
   const context = canvas.getContext('2d');
   if (context === null) return '#ffffff';
-  context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  context.fillStyle = cssVariable(name);
   context.fillRect(0, 0, 1, 1);
   const pixel = context.getImageData(0, 0, 1, 1).data;
   return `rgb(${String(pixel[0])},${String(pixel[1])},${String(pixel[2])})`;
@@ -37,6 +44,11 @@ export default function TerminalSurface({
     }
   }, [mode]);
   const host = useRef<HTMLDivElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const cursorBlink = useEffectEvent(() => !reducedMotion);
+  useEffect(() => {
+    if (currentTerminal.current !== null) currentTerminal.current.options.cursorBlink = !reducedMotion;
+  }, [reducedMotion]);
   const [error, setError] = useState<unknown>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -57,19 +69,24 @@ export default function TerminalSurface({
           if (!disposed) setError(failure);
         });
     };
+    const fontFamily = cssVariable('--font-mono') || 'monospace';
     void (async () => {
-      const session = await apiSend<{ id: string }>('POST', '/api/terminal/sessions');
+      const [session] = await Promise.all([
+        apiSend<{ id: string }>('POST', '/api/terminal/sessions'),
+        // xterm measures its cell size once, on open, so the font has to be ready by then.
+        document.fonts.load(`${String(FONT_SIZE_PX)}px ${fontFamily}`).catch(() => []),
+      ]);
       id = session.id;
       if (disposed) {
         await apiSend('DELETE', `/api/terminal/sessions/${id}`);
         return;
       }
       terminal = new Terminal({
-        fontFamily: 'Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-        fontSize: 13,
+        fontFamily,
+        fontSize: FONT_SIZE_PX,
         lineHeight: 1.25,
         cursorStyle: 'block',
-        cursorBlink: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        cursorBlink: cursorBlink(),
         screenReaderMode: true,
         minimumContrastRatio: 4.5,
         scrollback: 5000,

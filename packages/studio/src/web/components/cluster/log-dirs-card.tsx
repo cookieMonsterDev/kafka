@@ -39,7 +39,7 @@ function UsedSpace({ logDir }: { readonly logDir: LogDirView }) {
 
 function CordonedCell({ isCordoned }: { readonly isCordoned: boolean | null }) {
   if (isCordoned === null) return <span className="whitespace-nowrap text-muted-foreground">Not reported</span>;
-  return isCordoned ? <Badge variant="accent">Cordoned</Badge> : <span className="text-muted-foreground">No</span>;
+  return isCordoned ? <Badge variant="warning">Cordoned</Badge> : <span className="text-muted-foreground">No</span>;
 }
 
 function LogDirsTable({ logDirs }: { readonly logDirs: readonly LogDirView[] }) {

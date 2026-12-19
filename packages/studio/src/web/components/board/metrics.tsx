@@ -1,7 +1,7 @@
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Send } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import type { StudioEvent } from '../../../shared/contracts/event';
-import { Badge } from '../ui/badge';
+import { Badge, type BadgeVariant } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { EmptyState } from '../ui/empty-state';
@@ -12,8 +12,8 @@ const RECENT_ACTIVITY_LIMIT = 25;
 type FeedStatus = 'live' | 'listening' | 'disconnected';
 
 // "Live" only once traffic actually flows; a connected feed with nothing on it is listening.
-const FEED_STATUS: Record<FeedStatus, { readonly label: string; readonly variant: 'accent' | 'outline' }> = {
-  live: { label: 'Live', variant: 'accent' },
+const FEED_STATUS: Record<FeedStatus, { readonly label: string; readonly variant: BadgeVariant }> = {
+  live: { label: 'Live', variant: 'success' },
   listening: { label: 'Listening', variant: 'outline' },
   disconnected: { label: 'Disconnected', variant: 'outline' },
 };

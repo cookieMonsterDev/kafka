@@ -19,7 +19,7 @@ import { FilteredTable, LoadingRows, type SecurityTableProps } from './table-she
 function PermissionBadge({ permission }: { readonly permission: string }) {
   if (permission === 'ALLOW') {
     return (
-      <Badge variant="accent">
+      <Badge variant="success">
         <Check className="size-3" aria-hidden="true" />
         {permission}
       </Badge>

@@ -220,7 +220,7 @@ export function CommandPalette() {
         <span className="max-lg:sr-only">Jump to…</span>
         <kbd
           aria-hidden="true"
-          className="ml-1 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground lg:inline-block"
+          className="ml-1 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground lg:inline-block"
         >
           ⌘K
         </kbd>
@@ -228,6 +228,8 @@ export function CommandPalette() {
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
           showClose={false}
+          // Opened many times a session to jump somewhere, so it appears and leaves at once.
+          instant
           className="top-[20%] max-w-lg translate-y-0 gap-0 p-0"
           // The WAI-ARIA dialog pattern moves focus onto the dialog's primary control when it opens
           // (a modal the user just explicitly opened is supposed to be ready for input immediately),
@@ -287,7 +289,7 @@ export function CommandPalette() {
             id="command-palette-list"
             role="listbox"
             aria-label="Results"
-            className="max-h-96 overflow-y-auto p-2"
+            className="max-h-96 overflow-y-auto overscroll-contain p-2"
           >
             {filtered.length === 0 && <p className="px-3 py-6 text-center text-sm text-muted-foreground">No matches</p>}
             {SECTION_ORDER.map((section) => {
@@ -299,7 +301,7 @@ export function CommandPalette() {
                   <div
                     id={headingId}
                     role="presentation"
-                    className="px-3 pt-1 pb-1.5 text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase"
+                    className="px-3 pt-1 pb-1.5 text-xs font-medium tracking-widest text-muted-foreground uppercase"
                   >
                     {section}
                   </div>

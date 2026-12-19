@@ -117,7 +117,7 @@ function BoardPage() {
     <PageLayout toolbar={toolbar} rail={isWide ? rail : undefined} railLabel="Cluster activity" fill>
       <section
         aria-label="Flow board"
-        className="relative h-144 max-h-[70vh] w-full min-w-0 shrink-0 xl:h-auto xl:max-h-none xl:min-h-96 xl:flex-1"
+        className="relative h-144 max-h-[70dvh] w-full min-w-0 shrink-0 xl:h-auto xl:max-h-none xl:min-h-96 xl:flex-1"
       >
         <Topology
           layout={layout}

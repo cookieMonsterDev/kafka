@@ -8,7 +8,7 @@ import { PayloadEditor } from '../components/producer/payload-editor';
 import { PayloadTemplatePicker } from '../components/producer/payload-template-picker';
 import { TopicPicker } from '../components/producer/topic-picker';
 import { PageLayout } from '../components/layout/page';
-import { Badge } from '../components/ui/badge';
+import { Badge, type BadgeVariant } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { errorMessage } from '../lib/error-message';
@@ -28,9 +28,9 @@ export const Route = createLazyRoute('/producer')({
 
 let nextHistoryId = 0;
 
-const BURST_STATUS_VARIANT: Record<BurstProgress['status'], 'default' | 'accent' | 'destructive'> = {
-  running: 'accent',
-  completed: 'default',
+const BURST_STATUS_VARIANT: Record<BurstProgress['status'], BadgeVariant> = {
+  running: 'info',
+  completed: 'success',
   cancelled: 'default',
   failed: 'destructive',
 };

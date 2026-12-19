@@ -31,6 +31,10 @@
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
+  --color-scrim: var(--scrim);
+  --color-status-info: var(--status-info);
+  --color-status-warning: var(--status-warning);
+  --color-status-success: var(--status-success);
   --color-border-strong: var(--border-strong);
   --color-border: var(--border);
   --color-destructive-foreground: var(--destructive-foreground);
@@ -77,6 +81,10 @@
   --accent-foreground: oklch(0.98 0.004 160);
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.913 0.051 16.5);
+  --status-success: oklch(0.78 0.15 152);
+  --status-warning: oklch(0.82 0.15 78);
+  --status-info: oklch(0.76 0.12 235);
+  --scrim: oklch(0 0 0 / 70%);
   --border: oklch(1 0 0 / 9%);
   --border-strong: oklch(1 0 0 / 36%);
   --input: oklch(1 0 0 / 38%);

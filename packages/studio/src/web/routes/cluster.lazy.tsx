@@ -32,7 +32,7 @@ function Stat({
 }) {
   return (
     <div className="min-w-0 rounded-xl border border-border bg-card p-3">
-      <p className="truncate text-[0.6875rem] font-medium tracking-widest text-muted-foreground uppercase">{label}</p>
+      <p className="truncate text-xs font-medium tracking-widest text-muted-foreground uppercase">{label}</p>
       {pending ? (
         <Skeleton className="mt-1.5 h-6 w-20" />
       ) : (

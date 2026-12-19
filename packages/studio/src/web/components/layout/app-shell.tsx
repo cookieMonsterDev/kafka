@@ -1,5 +1,6 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from '@tanstack/react-router';
+import { useMediaQuery } from '../../lib/use-media-query';
 import { TooltipProvider } from '../ui/tooltip';
 import { MobileNavSheet } from './mobile-nav-sheet';
 import { Sidebar } from './sidebar';
@@ -18,22 +19,6 @@ const SIDEBAR_STORAGE_KEY = 'kafka-studio-sidebar:v1';
 const NOT_MOBILE_QUERY = '(min-width: 768px)';
 /** At or above this width, a first-ever visit defaults the sidebar to expanded instead of collapsed. */
 const DESKTOP_QUERY = '(min-width: 1024px)';
-
-function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
-
-  useEffect(() => {
-    const list = window.matchMedia(query);
-    setMatches(list.matches);
-    function handleChange(event: MediaQueryListEvent) {
-      setMatches(event.matches);
-    }
-    list.addEventListener('change', handleChange);
-    return () => list.removeEventListener('change', handleChange);
-  }, [query]);
-
-  return matches;
-}
 
 function readStoredCollapsed(): boolean | null {
   try {

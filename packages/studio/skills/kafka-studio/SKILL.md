@@ -85,6 +85,10 @@ docker compose -f docker-compose.dev.yml down -v   # tear down and drop data
 - **Live** selects the new-message stream; switch to **History** to stop it. After a dropped
   connection it resumes from the last record shown on each partition and names any offsets it
   could not recover.
+- The Messages URL holds the topic, mode, partition, read position, filter text, and decoder; share
+  it to reopen the same view. Opening Messages from the sidebar returns to that tab's last view.
+- A record's detail closes with **×** or Escape. JSON keys and values are indented; **Raw** shows
+  them as stored.
 - The overview's **Total consumer lag** and the **Consumer groups** table sum lag only over
   partitions a group has committed an offset on; a `—` means the group has no committed offsets
   or Studio could not read them.

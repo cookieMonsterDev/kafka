@@ -10,7 +10,12 @@ interface PageLayoutProps {
    */
   readonly rail?: ReactNode;
   readonly railLabel?: string;
-  /** Lets the content stretch to the canvas height on `xl` (a board, a map) instead of sizing to its own content. */
+  /**
+   * Bounds the content to the canvas height so a child with its own scrolling region, such as a
+   * virtualized table, can take the space left over. The content scrolls only when that child's
+   * minimum height does not fit. Below `xl` a `rail` would squeeze the content, so with `fill` pass
+   * `rail` only at `xl`.
+   */
   readonly fill?: boolean;
   readonly children: ReactNode;
 }
@@ -30,13 +35,11 @@ export function PageLayout({ toolbar, rail, railLabel, fill = false, children }:
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-stable xl:flex-row xl:overflow-hidden">
         <div
           className={cn(
-            'min-w-0 shrink-0 overflow-y-auto p-4 max-xl:overflow-y-visible lg:p-6 xl:flex-1 xl:shrink xl:scrollbar-gutter-stable',
-            fill && 'xl:flex xl:flex-col',
+            'min-w-0 overflow-y-auto p-4 lg:p-6 xl:scrollbar-gutter-stable',
+            fill ? 'flex min-h-0 flex-1 flex-col' : 'shrink-0 max-xl:overflow-y-visible xl:flex-1 xl:shrink',
           )}
         >
-          <div className={cn('mx-auto w-full max-w-[110rem]', fill && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col')}>
-            {children}
-          </div>
+          <div className={cn('mx-auto w-full max-w-[110rem]', fill && 'flex min-h-0 flex-1 flex-col')}>{children}</div>
         </div>
         {rail !== undefined && (
           <aside

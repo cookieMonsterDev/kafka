@@ -42,6 +42,13 @@ a mode selector, not a pause button; switch to History to stop tailing. After a 
 Live continues from the last record it showed on each partition, and names any offsets it could not
 recover.
 
+Select a record's offset to open its detail beside the table, or in a side sheet on narrower
+screens. Close it with **×** or Escape. A JSON object or array in the key or value is indented by
+default; switch to **Raw** to see the bytes as stored. The timestamp column names your time zone
+once in its header. The URL holds the topic, mode, partition, read position, filter text, and
+decoder, so a link reopens the same view. Opening Messages from the sidebar returns to the last view
+in that browser tab.
+
 Open **Security & quotas** for the cluster's ACLs, client quota overrides, and transactions. All
 three are read-only. One filter, shared by the three tabs, keeps the entries whose text columns
 contain every word you type (quota values are not searched), and a count shows how many entries

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeMessageField } from './decode';
+import { decodeMessageField, formatJsonPayload } from './decode';
 
 function toBase64(text: string): string {
   return btoa(text);
@@ -41,5 +41,29 @@ describe('decodeMessageField', () => {
   it('reports invalid base64 rather than throwing', () => {
     const result = decodeMessageField('not-base64!!', 'utf8');
     expect(result.error).toBe('not valid base64');
+  });
+});
+
+describe('formatJsonPayload', () => {
+  it('indents a minified object the way JSON.stringify does', () => {
+    const value = { customerId: 'c-1', items: [{ sku: 'A', qty: 2 }], tags: [], meta: {}, note: 'a, b: {c}' };
+    expect(formatJsonPayload(JSON.stringify(value))).toBe(JSON.stringify(value, null, 2));
+  });
+
+  it('keeps every digit of numbers JSON.parse would round', () => {
+    expect(formatJsonPayload('{"id":9007199254740993,"price":1.10}')).toBe(
+      '{\n  "id": 9007199254740993,\n  "price": 1.10\n}',
+    );
+  });
+
+  it('keeps escaped quotes and backslashes inside strings', () => {
+    const text = String.raw`{"path":"C:\\tmp","quote":"say \"hi\", ok"}`;
+    expect(JSON.parse(formatJsonPayload(text) ?? '')).toEqual(JSON.parse(text));
+  });
+
+  it('returns null for scalars, invalid JSON, and text that is already indented', () => {
+    for (const text of ['42', '"text"', 'null', 'plain text', '{"a":', JSON.stringify({ a: 1 }, null, 2)]) {
+      expect(formatJsonPayload(text)).toBeNull();
+    }
   });
 });

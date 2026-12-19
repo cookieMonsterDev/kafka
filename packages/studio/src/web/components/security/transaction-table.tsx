@@ -10,12 +10,13 @@ import {
 } from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { ErrorState } from '../ui/error-state';
-import { listTransactions, settingsQueryKeys } from '../../lib/settings-api';
-import { LoadingRows, TableShell } from './table-shell';
+import { listTransactions, securityQueryKeys } from '../../lib/security-api';
+import { filterTransactions } from '../../lib/security-filters';
+import { FilteredTable, LoadingRows, type SecurityTableProps } from './table-shell';
 
-export function TransactionTable() {
+export function TransactionTable({ search, onClearSearch }: SecurityTableProps) {
   const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: settingsQueryKeys.transactions,
+    queryKey: securityQueryKeys.transactions,
     queryFn: listTransactions,
   });
 
@@ -31,8 +32,18 @@ export function TransactionTable() {
     );
   }
 
+  const visible = filterTransactions(data.transactions, search);
+
   return (
-    <TableShell label="Transactions">
+    <FilteredTable
+      label="Transactions"
+      singular="transaction"
+      plural="transactions"
+      shown={visible.length}
+      total={data.transactions.length}
+      search={search}
+      onClearSearch={onClearSearch}
+    >
       <DataTableHeader>
         <DataTableHeaderRow>
           <DataTableHead>Transactional ID</DataTableHead>
@@ -41,7 +52,7 @@ export function TransactionTable() {
         </DataTableHeaderRow>
       </DataTableHeader>
       <DataTableBody>
-        {data.transactions.map((transaction) => (
+        {visible.map((transaction) => (
           <DataTableRow key={transaction.transactionalId}>
             <DataTableCell className="font-mono text-xs">{transaction.transactionalId}</DataTableCell>
             <DataTableCell numeric>{transaction.producerId}</DataTableCell>
@@ -49,6 +60,6 @@ export function TransactionTable() {
           </DataTableRow>
         ))}
       </DataTableBody>
-    </TableShell>
+    </FilteredTable>
   );
 }

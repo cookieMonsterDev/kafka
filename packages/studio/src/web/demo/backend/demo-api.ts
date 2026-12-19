@@ -9,7 +9,7 @@ import {
 } from '../../../shared/contracts/group';
 import { deleteRecordsRequestSchema, messagesQuerySchema, tailQuerySchema } from '../../../shared/contracts/message';
 import { burstRequestSchema, produceRequestSchema } from '../../../shared/contracts/produce';
-import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../../shared/contracts/settings';
+import type { AclListResponse, QuotaListResponse, TransactionListResponse } from '../../../shared/contracts/security';
 import {
   STREAM_CHANNEL_PATH,
   streamSubscriptionSchema,

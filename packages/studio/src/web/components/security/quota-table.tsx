@@ -10,12 +10,13 @@ import {
 } from '../ui/data-table';
 import { EmptyState } from '../ui/empty-state';
 import { ErrorState } from '../ui/error-state';
-import { listQuotas, settingsQueryKeys } from '../../lib/settings-api';
-import { LoadingRows, TableShell } from './table-shell';
+import { listQuotas, securityQueryKeys } from '../../lib/security-api';
+import { filterQuotas, quotaEntityLabel } from '../../lib/security-filters';
+import { FilteredTable, LoadingRows, type SecurityTableProps } from './table-shell';
 
-export function QuotaTable() {
+export function QuotaTable({ search, onClearSearch }: SecurityTableProps) {
   const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: settingsQueryKeys.quotas,
+    queryKey: securityQueryKeys.quotas,
     queryFn: listQuotas,
   });
 
@@ -27,8 +28,18 @@ export function QuotaTable() {
     );
   }
 
+  const visible = filterQuotas(data.quotas, search);
+
   return (
-    <TableShell label="Quotas">
+    <FilteredTable
+      label="Quotas"
+      singular="quota entity"
+      plural="quota entities"
+      shown={visible.length}
+      total={data.quotas.length}
+      search={search}
+      onClearSearch={onClearSearch}
+    >
       <DataTableHeader>
         <DataTableHeaderRow>
           <DataTableHead>Entity</DataTableHead>
@@ -37,16 +48,11 @@ export function QuotaTable() {
         </DataTableHeaderRow>
       </DataTableHeader>
       <DataTableBody>
-        {data.quotas.flatMap((entry, entryIndex) => {
-          const entityLabel =
-            entry.entity.length === 0
-              ? '(cluster default)'
-              : entry.entity
-                  .map((component) => `${component.entityType}=${component.entityName ?? '(default)'}`)
-                  .join(', ');
+        {visible.flatMap((entry) => {
+          const entityLabel = quotaEntityLabel(entry);
           if (entry.values.length === 0) {
             return (
-              <DataTableRow key={entryIndex}>
+              <DataTableRow key={entityLabel}>
                 <DataTableCell>{entityLabel}</DataTableCell>
                 <DataTableCell className="text-muted-foreground" colSpan={2}>
                   (none)
@@ -55,7 +61,7 @@ export function QuotaTable() {
             );
           }
           return entry.values.map((value, valueIndex) => (
-            <DataTableRow key={`${String(entryIndex)}:${value.key}`}>
+            <DataTableRow key={`${entityLabel}:${value.key}`}>
               {valueIndex === 0 && (
                 <DataTableCell className="align-top" rowSpan={entry.values.length}>
                   {entityLabel}
@@ -67,6 +73,6 @@ export function QuotaTable() {
           ));
         })}
       </DataTableBody>
-    </TableShell>
+    </FilteredTable>
   );
 }

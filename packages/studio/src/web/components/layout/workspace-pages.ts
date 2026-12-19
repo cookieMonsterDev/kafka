@@ -4,7 +4,7 @@ import {
   MessageSquare,
   Send,
   Server,
-  Settings,
+  ShieldCheck,
   Terminal,
   Users,
   Workflow,
@@ -31,5 +31,5 @@ export const WORKSPACE_PAGES: readonly WorkspacePage[] = [
   { label: 'Board', icon: Workflow, to: '/board' },
   { label: 'Consumer groups', icon: Users, to: '/groups' },
   { label: 'Terminal', icon: Terminal, to: '/terminal' },
-  { label: 'Settings', icon: Settings, to: '/settings' },
+  { label: 'Security & quotas', icon: ShieldCheck, to: '/security' },
 ];

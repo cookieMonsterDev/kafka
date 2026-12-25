@@ -3,11 +3,6 @@
 # forcing a re-review. Never ignore a MAL-* (malicious package) id.
 
 [[IgnoredVulns]]
-id = "GHSA-rj75-hqrm-r3gf"
-effectiveUntil = 2027-01-20
-reason = "postcss-selector-parser@6.0.10 via @tailwindcss/typography, docs-site build only on trusted CSS; the fix is 7.x, which that plugin does not accept."
-
-[[IgnoredVulns]]
 id = "GHSA-c6wh-w8c3-cv3g"
 effectiveUntil = 2027-02-05
 reason = "glob@7.2.3 via semantic-release-monorepo > tempy@1.0.1 (pinned) > del@6 > rimraf@3, release tooling only; del calls rimraf with glob: false, so glob never runs there; the fix is 14.x, which rimraf 3 does not accept."

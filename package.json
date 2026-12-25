@@ -52,7 +52,7 @@
     "husky": "^9.1.7",
     "lint-staged": "^17.7.0",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "^7.0.2009",
+    "oxlint-tsgolint": "^7.1.2000",
     "prettier": "^3.10.3",
     "semantic-release": "^25.0.9",
     "semantic-release-monorepo": "^8.0.2",

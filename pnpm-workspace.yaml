@@ -30,11 +30,17 @@ engineStrict: true
 # explicitly also turns on minimumReleaseAgeStrict, so install fails
 # instead of falling back to a too-new release.
 minimumReleaseAge: 1440
-# astro > svgo 4.1 and its css-select 6 still ask for css-what ^7; 8.1 fixes GHSA-4x64-245j-54h4,
-# GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. 8.x only drops CommonJS, and both consumers are
-# ESM. Drop this once svgo and css-select accept css-what >=8.1.
+# astro > svgo 4.1 still asks for css-select ^6 and css-what ^7. css-select 7 allows domutils 4, locked
+# at 4.1.2; 4.1.0 fixes GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr and four moderate advisories.
+# css-what 8.1 fixes GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. svgo is
+# ESM and uses none of the exports css-select 7 removes. Drop both once svgo accepts css-select >=7
+# and css-what >=8.1.
+# @tailwindcss/typography pins postcss-selector-parser 6.0.10; 6.1.6 fixes GHSA-67xj-gfww-g738.
+# Drop this once the plugin accepts >=6.1.6.
 overrides:
+  css-select@<7.0.0: ^7.0.0
   css-what@<8.1.0: ^8.1.0
+  postcss-selector-parser@<6.1.6: ^6.1.6
 # esbuild ships a platform-specific binary and needs its install script to run.
 allowBuilds:
   protobufjs: false
@@ -43,5 +49,4 @@ allowBuilds:
 # Keep in sync with osv-scanner.toml, which holds each entry's reason and expiry date.
 audit:
   ignore:
-    - GHSA-rj75-hqrm-r3gf
     - GHSA-c6wh-w8c3-cv3g

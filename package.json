@@ -50,7 +50,7 @@
     "@tanstack/intent": "^0.5.7",
     "@types/node": "catalog:",
     "husky": "^9.1.7",
-    "lint-staged": "^17.7.0",
+    "lint-staged": "^17.7.1",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "^7.1.2000",
     "prettier": "^3.10.3",

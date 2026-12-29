@@ -5,13 +5,13 @@ packages:
 # Single source of truth for shared dependency versions.
 # Packages reference these with "typescript": "catalog:".
 catalog:
-  typescript: ^7.1.2
-  astro: ^7.5.1
-  vite: ^8.4.4
+  typescript: ^7.0.2
+  astro: ^7.5.3
+  vite: ^8.4.6
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
   '@types/node': ^26.6.12
-  oxlint: ^1.97.0
+  oxlint: ^1.98.0
 
 # Astro's current checker requires TypeScript 6; runtime packages retain the main catalog.
 catalogs:

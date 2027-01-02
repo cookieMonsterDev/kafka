@@ -186,27 +186,27 @@ importers:
   .:
     dependencies:
       '@platformatic/kafka':
-        specifier: 2.22.0
-        version: 2.22.0
+        specifier: 2.24.0
+        version: 2.24.0
       kafkajs:
         specifier: 2.2.4
         version: 2.2.4
     devDependencies:
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       typescript:
         specifier: 7.1.2
         version: 7.1.2
     optionalDependencies:
       '@confluentinc/kafka-javascript':
-        specifier: 1.11.0
-        version: 1.11.0
+        specifier: 1.11.1
+        version: 1.11.1
 
 packages:
 
-  '@confluentinc/kafka-javascript@1.11.0':
-    resolution: {integrity: sha512-DKv7bvUiT60UlBEBNYq54v8kKaRlN/zMhZFTtkjm/qXDxiUSkiEP1JQRncr2I9QEa9Tq51kuDTyVnR4ZQFzmMw==}
+  '@confluentinc/kafka-javascript@1.11.1':
+    resolution: {integrity: sha512-jx2428jbVRA4IbRdRyypyn85BLuRGE07FeCnhnGn4AlW/UM8RShCs8EtK9/nr3qbDhxv3g/5+5qgufH2ilQ0Hw==}
     engines: {node: '>=18.0.0'}
 
   '@isaacs/fs-minipass@4.0.1':
@@ -308,16 +308,16 @@ packages:
     resolution: {integrity: sha512-EhSFuWB7UJ5rRu0BWHo7p/fkiNbPAR4WMTtxoLLy24LsjT4Zae3Z6q/rY+TT0sqhr8OKaveTbEwsceJobD2FOQ==}
     engines: {node: '>= 22.19.0'}
 
-  '@platformatic/kafka@2.22.0':
-    resolution: {integrity: sha512-Ixaepp4qDiYmNt+daAnGdvdsnBvnCnHSl8eIGQnTxj4t/XK9XyD9t5LwQOthNMcx7ROOTlyztsFt9Mc5av3nkw==}
+  '@platformatic/kafka@2.24.0':
+    resolution: {integrity: sha512-enuE61yohW4qYAo/fYdbJ4jPEDRlwi+lxLstFjdSPTqq+3Pram2AYp4qWssGncS3szk6ru+Et0Xl+Yc/lW/zQg==}
     engines: {node: '>= 22.22.0 || >= 24.6.0'}
 
   '@platformatic/wasm-utils@0.5.0':
     resolution: {integrity: sha512-u3AYabIiZDvkxeP0IJw/bDqwH32+mFzDc7rwWYmywGakKM2Pez0MLTd+Eq1RHAQKc4sixZxmlSh0TDj80nnCsA==}
     engines: {node: '>= 22.19.0'}
 
-  '@types/node@26.6.11':
-    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
+  '@types/node@26.6.12':
+    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
   '@typescript/typescript-aix-ppc64@7.1.2':
     resolution: {integrity: sha512-YsNgZa+GznqU44qLeZgixR7cwSCJO9WHuI0bf7CtPV8Z1knfzy5kIU/I+P5b4BLtNNLyz6OAbDHLzCFN+jJLpg==}
@@ -615,7 +615,7 @@ packages:
 
 snapshots:
 
-  '@confluentinc/kafka-javascript@1.11.0':
+  '@confluentinc/kafka-javascript@1.11.1':
     dependencies:
       '@mapbox/node-pre-gyp': 2.0.3
       bindings: 1.5.0
@@ -706,7 +706,7 @@ snapshots:
     dependencies:
       buffer: 6.0.3
 
-  '@platformatic/kafka@2.22.0':
+  '@platformatic/kafka@2.24.0':
     dependencies:
       '@platformatic/dynamic-buffer': 0.6.0
       '@platformatic/wasm-utils': 0.5.0
@@ -727,7 +727,7 @@ snapshots:
     dependencies:
       '@platformatic/dynamic-buffer': 0.6.0
 
-  '@types/node@26.6.11':
+  '@types/node@26.6.12':
     dependencies:
       undici-types: 8.9.0
 

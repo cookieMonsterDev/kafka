@@ -20,14 +20,14 @@
     "test": "node --test runner/*.test.ts"
   },
   "dependencies": {
-    "@platformatic/kafka": "2.22.0",
+    "@platformatic/kafka": "2.24.0",
     "kafkajs": "2.2.4"
   },
   "optionalDependencies": {
-    "@confluentinc/kafka-javascript": "1.11.0"
+    "@confluentinc/kafka-javascript": "1.11.1"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "typescript": "7.1.2"
   }
 }
